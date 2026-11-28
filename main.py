@@ -2731,6 +2731,21 @@ class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, Repl
                         _jobs.append(("direction", _arg))
                     else:
                         _jobs.append(("policy", _arg))
+                # 公司融资总线：模型只提出业务意图，Terminal 负责实际审批/放款/还款。
+                _finance_jobs = []
+                for _fm in _re_d.finditer(
+                        r"(?mi)^\s*\**\s*FINANCE\s*\**\s*[:：]?\s*(apply|loan|disburse|receive|repay|还款|申请|放款)\s*(.*?)\s*$",
+                        _raw2):
+                    _op = (_fm.group(1) or "").lower()
+                    _arg = (_fm.group(2) or "").strip()
+                    if _op in ("apply", "loan", "申请"):
+                        _finance_jobs.append(("loan_apply", _arg))
+                    elif _op in ("disburse", "receive", "放款"):
+                        _finance_jobs.append(("loan_disburse", _arg))
+                    else:
+                        _finance_jobs.append(("loan_repay", _arg))
+                if _finance_jobs:
+                    _jobs.extend(_finance_jobs)
                 for _tm in _re_d.finditer(
                         r"(?m)^\s*\**\s*TRADE\s*\**\s*[:：]?\s*(buy|sell|买|卖)\s*"
                         r"([\u4e00-\u9fffA-Za-z]{1,8})\s*(\d{1,6})?", _raw2):
@@ -2761,7 +2776,7 @@ class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, Repl
                 # 这条正则漏了 SPEND；而且原来只在解析到 jobs/trades/spends 时才剥，
                 # 报价没通过校验（没扣款）时会原样漏出去。改成无条件剥。
                 _body2 = _re_d.sub(
-                    r"(?m)^\s*\**\s*(DECIDE|DIRECTION|POLICY|TRADE|SPEND)\s*\**.*$", "", _raw2).strip()
+                    r"(?m)^\s*\**\s*(DECIDE|DIRECTION|POLICY|TRADE|SPEND|FINANCE)\s*\**.*$", "", _raw2).strip()
                 _proto_stripped = _body2 != str(_raw2 or "").strip()
                 if _jobs or _trades or _spends or _proto_stripped:
                     for _attr in ("completion_text", "text", "content"):
