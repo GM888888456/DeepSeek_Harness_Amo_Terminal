@@ -1,18 +1,20 @@
-# -*- coding: utf-8 -*-
-"""Amo 终端 · text
 
-从 main.py 平移而来（阶段 1 拆分），函数体与原文逐行一致，不要在这里改行为。
-"""
-from __future__ import annotations
+def strip_action_library_leak(text: str) -> str:
+    """剥除混在回复中的内部接话动作库泄漏行或模板"""
+    if not text:
+        return ""
+    lines = text.split("\n")
+    cleaned = []
+    pat_template = re.compile(r"^(?:半信半疑|吃瓜追问|追问细节|接软的|起哄|跟着骂|撒娇)\s*[（(][^）)]*[）)]\s*$", re.I)
+    pat_label = re.compile(r"^\s*【?\s*(?:接话动作|吃瓜追问|追问细节|半信半疑|接软的|起哄|跟着骂|撒娇)\s*】?\s*$", re.I)
+    pat_rule = re.compile(r"(?:【接话动作】|·\s*他[^\n\r]+→|回之前先挑一个动作)", re.I)
+    for line in lines:
+        l_str = line.strip()
+        if pat_template.match(l_str) or pat_label.match(l_str) or pat_rule.search(l_str):
+            continue
+        cleaned.append(line)
+    return "\n".join(cleaned).strip()
 
-import asyncio
-import difflib
-import hashlib
-import inspect
-import json
-import math
-import os
-import random
 import re
 import sqlite3
 import threading
@@ -180,7 +182,8 @@ def strip_chat_format(text):
 def clean_reply(text, limit=300):
     if not text:
         return ""
-    text = strip_chat_format(str(text).strip())
+    text = strip_action_library_leak(str(text).strip())
+    text = strip_chat_format(text)
     text = strip_pseudo_tags(text)
     text = re.sub(r"^(?:Amo|amo|核心|我|助手|assistant|AI|机器人)\s*[:：]\s*", "", text)
     if len(text) >= 2 and text[0] in "\"'“‘" and text[-1] in "\"'”’":

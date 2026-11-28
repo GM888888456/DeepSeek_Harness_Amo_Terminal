@@ -348,8 +348,28 @@ class LLMService:
             except Exception as exc2:
                 logger.error("[amo] 回退主模型也失败: %s" % exc2)
                 return ""
+        # 第一层/底层响应守卫：拦截任何异常对象、错误码、错误文本
+        try:
+            from .llm_guard import is_llm_error_response, log_llm_blocked
+        except Exception:
+            try:
+                from amo_core.llm_guard import is_llm_error_response, log_llm_blocked
+            except Exception:
+                is_llm_error_response = None
+        if is_llm_error_response and is_llm_error_response(response):
+            try:
+                _p_id = getattr(provider, "id", "") or getattr(provider, "name", "") or "unknown"
+                _m_id = getattr(provider, "model", "") or "unknown"
+                log_llm_blocked(response, provider=_p_id, model=_m_id, route=str(kind))
+            except Exception:
+                pass
+            return ""
+
         self.p._record_tokens(kind, provider, response)
-        return str(getattr(response, "completion_text", "") or "").strip()
+        text = str(getattr(response, "completion_text", "") or "").strip()
+        if is_llm_error_response and is_llm_error_response(text):
+            return ""
+        return text
 
     async def chat(self, umo, system, prompt, contexts=None, limit=300, kind="other"):
         return clean_reply(await self.chat_raw(umo, system, prompt, contexts, kind=kind), limit)

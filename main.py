@@ -1486,7 +1486,9 @@ class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, Repl
                     continue
                 c = m.get("content")
                 if isinstance(c, str):
-                    new = "\n".join(l for l in c.split("\n") if not pat.match(l.strip())).strip()
+                    # 协议行 + 动作库泄露行双重过滤
+                    pat_leak = _re.compile(r"^(?:半信半疑|吃瓜追问|追问细节|接软的|起哄|跟着骂|撒娇)\s*[（(][^）)]*[）)]\s*$", _re.I)
+                    new = "\n".join(l for l in c.split("\n") if not pat.match(l.strip()) and not pat_leak.match(l.strip())).strip()
                     if new != c:
                         m["content"] = new
                         changed = True
@@ -2476,7 +2478,41 @@ class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, Repl
             self._trim_contexts(req)
             self._scrub_speak_contexts(req)
             self._flatten_self_history(req)
+            # ContextState 结构化时空与事实上下文挂载（支持群聊拓扑与动态预算）
+            try:
+                try:
+                    from .context_state import on_user_input as _cs_on_input
+                except Exception:
+                    from context_state import on_user_input as _cs_on_input
+                _sender_id = str(getattr(event, 'unified_msg_origin', '') or getattr(event, 'sender_id', '') or 'default')
+                _group_info = None
+                try:
+                    _is_grp = not event.is_private_chat()
+                    if _is_grp:
+                        _speaker = str(event.get_sender_name() or getattr(event, 'sender_id', ''))
+                        _target_u = ""
+                        _is_to_amo = False
+                        if hasattr(event, 'message_obj') and hasattr(event.message_obj, 'message'):
+                            for _comp in event.message_obj.message:
+                                if hasattr(_comp, 'qq') and str(_comp.qq) in ('3889004568', str(getattr(event, 'self_id', ''))):
+                                    _is_to_amo = True
+                                elif hasattr(_comp, 'qq') and str(_comp.qq):
+                                    _target_u = str(_comp.qq)
+                        _group_info = {
+                            "speaker": _speaker,
+                            "speaker_id": str(getattr(event, 'sender_id', '')),
+                            "target_user": _target_u,
+                            "is_to_amo": _is_to_amo
+                        }
+                except Exception:
+                    _group_info = None
+                _cs_block = _cs_on_input(_sender_id, event.message_str or '', group_event_info=_group_info)
+            except Exception as _cs_exc:
+                logger.debug('[amo] ContextState 注入异常: %s' % _cs_exc)
+                _cs_block = ''
             context_text = await self._dynamic_context(event)
+            if _cs_block:
+                context_text = context_text + '\n' + _cs_block
             # 只走官方推荐的 extra_user_content_parts（临时 part）注入。
             # 绝不能改 req.system_prompt：那里放每轮都变的内容会打散系统提示词前缀，
             # 破坏模型侧缓存（成本涨 7-20 倍），上架审核也会因此被拒。
@@ -2645,6 +2681,58 @@ class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, Repl
 
     @filter.on_llm_response()
     async def on_llm_response(self, event: AstrMessageEvent, resp):
+        # 第二层：LLM Response Guard 统一错误防线
+        try:
+            try:
+                from .amo_core.llm_guard import is_llm_error_response, log_llm_blocked
+            except Exception:
+                from amo_core.llm_guard import is_llm_error_response, log_llm_blocked  # type: ignore
+            if is_llm_error_response(resp):
+                # 记录脱敏日志
+                try:
+                    log_llm_blocked(resp, route="on_llm_response")
+                except Exception:
+                    pass
+                # 标记该轮已被拦截
+                try:
+                    event.set_extra("amo_llm_blocked", True)
+                except Exception:
+                    pass
+                # 抹掉异常文本，严禁写入历史和记忆
+                for _attr in ("completion_text", "text", "content"):
+                    if hasattr(resp, _attr):
+                        try:
+                            setattr(resp, _attr, "")
+                        except Exception:
+                            pass
+                _res = getattr(resp, "result", None)
+                if _res is not None and hasattr(_res, "chain"):
+                    try:
+                        _res.chain = []
+                    except Exception:
+                        pass
+                # 阻断后续指令解析与人格后处理
+                return
+        except Exception as _guard_exc:
+            logger.debug("[amo] on_llm_response guard error: %s" % _guard_exc)
+
+        # 语义一致性与认知冲突静默监测（约束 5：只记录冲突日志，不修改人格回复）
+        try:
+            try:
+                from .context_state import ContextStateManager as _CSMgr
+            except Exception:
+                from context_state import ContextStateManager as _CSMgr
+            _sender_id = str(getattr(event, 'unified_msg_origin', '') or getattr(event, 'sender_id', '') or 'default')
+            _reply_text = ""
+            for _attr in ("completion_text", "text", "content"):
+                _v = getattr(resp, _attr, None)
+                if isinstance(_v, str) and _v.strip():
+                    _reply_text = _v
+                    break
+            if _reply_text:
+                _CSMgr.get_instance().check_semantic_conflict(_sender_id, _reply_text)
+        except Exception as _chk_exc:
+            logger.debug("[amo] 语义冲突监测异常: %s" % _chk_exc)
         # SPEAK 协议就地抹掉：这是存库前最后一个钩子。不清掉的话，
         # 「SPEAK 1」会跟着 assistant 消息进历史，她下一轮照着学，越学越脏。
         _speak_dec = ""
@@ -3062,6 +3150,23 @@ class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, Repl
             _raw_text = strip_chat_format("".join(
                 comp.text for comp in result.chain if isinstance(comp, Comp.Plain)
             ))
+            # 第三层：最终发送前保险 Guard（统一 LLM 错误防线）
+            try:
+                try:
+                    from .amo_core.llm_guard import is_llm_error_response, log_llm_blocked
+                except Exception:
+                    from amo_core.llm_guard import is_llm_error_response, log_llm_blocked  # type: ignore
+                _is_blocked = bool(event.get_extra("amo_llm_blocked"))
+                if not _is_blocked and is_llm_error_response(_raw_text):
+                    _is_blocked = True
+                    log_llm_blocked(_raw_text, route="on_decorating_result")
+                if _is_blocked:
+                    logger.warning("[amo] 最终发送前保险拦截：阻断 LLM 报错回复吐给用户: %s" % _raw_text[:120])
+                    result.chain = []
+                    event.stop_event()
+                    return
+            except Exception as _guard_final_exc:
+                logger.debug("[amo] final guard check failed: %s" % _guard_final_exc)
             # SPEAK 协议行也可能从这里漏出去：整条只有「SPEAK 1」时 chain 直接清空＝不发
             text = _raw_text
             try:
@@ -3097,6 +3202,27 @@ class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, Repl
             # 上游连续 504 重试之后，模型把工具调用整段当正文吐了，而这条发送链路
             # 只过了「语音伪标签」一道，没走 clean_reply，守护侧也没有这类清洗。
             # 这里宁可整条不发，也不能把代码发进群。
+            # 输出卫生拦截：检测并剥除内部动作库模板与心理活动泄露
+            try:
+                try:
+                    from .amo_core.llm_guard import is_action_library_leak
+                    from .amo_core.text import strip_action_library_leak
+                except Exception:
+                    from amo_core.llm_guard import is_action_library_leak  # type: ignore
+                    from amo_core.text import strip_action_library_leak  # type: ignore
+                if is_action_library_leak(text):
+                    logger.warning("[amo] 拦截到内部接话动作库泄漏回复，整条阻断: %r" % text[:100])
+                    result.chain = []
+                    event.stop_event()
+                    return
+                _stripped_act = strip_action_library_leak(text)
+                if _stripped_act != text:
+                    text = _stripped_act
+                    _at_keep = [comp for comp in result.chain if isinstance(comp, Comp.At)]
+                    result.chain = _at_keep + ([Comp.Plain(text)] if text else [])
+            except Exception as _act_exc:
+                logger.debug("[amo] 动作库泄露检测异常: %s" % _act_exc)
+
             _clean_text = strip_pseudo_tags(text)
             if _clean_text != text:
                 logger.debug("[amo] 剥掉工具调用标记：%s -> %s"
