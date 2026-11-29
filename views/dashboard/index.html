@@ -592,7 +592,7 @@ input,select,textarea{background:#0b0f0d!important;color:#dce7df!important;borde
           <div class="label">日程一览</div>
         </div>
         <div class="sub" id="scheduleDay"></div>
-        <div id="scheduleList" class="schedule-groups"><div class="sub">加载中…</div></div>
+        <div id="scheduleList" class="schedule-groups" aria-live="polite"><div class="sub">加载中…</div></div>
       </section>
     </div>
 
@@ -603,7 +603,7 @@ input,select,textarea{background:#0b0f0d!important;color:#dce7df!important;borde
           <div class="sub" id="billsCount">—</div>
         </div>
         <div class="sub">她买了什么、进账多少，都记在这里。</div>
-        <div id="billsList"></div>
+        <div id="billsList" aria-live="polite"></div>
       </section>
     </div>
 
@@ -614,7 +614,7 @@ input,select,textarea{background:#0b0f0d!important;color:#dce7df!important;borde
           <button id="btnProfileSearch">搜索</button>
           <button id="btnNewProfile">新建档案</button>
         </div>
-        <div id="profileList" class="profile-list"><div class="sub">加载中…</div></div>
+        <div id="profileList" class="profile-list" aria-live="polite"><div class="sub">加载中…</div></div>
       </section>
       <section class="card" id="profileEditor" hidden>
         <div class="row between">
@@ -796,7 +796,7 @@ input,select,textarea{background:#0b0f0d!important;color:#dce7df!important;borde
     </div>
   </div>
 
-  <div class="toast" id="toast"></div>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
   <script>
     const PLUGIN_NAME = "Astrbot_Amo_forever";
