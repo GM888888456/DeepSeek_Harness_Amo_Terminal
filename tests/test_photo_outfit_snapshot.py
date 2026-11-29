@@ -159,4 +159,5 @@ def test_panel_photo_captures_and_passes_outfit_to_async_draw():
         and node.name == "photo_self"
     )
     source = ast.unparse(api)
-    assert "outfit=scene['outfit']" in source
+    assert "photo_outfit = scene['outfit'] if kind == 'self' else (clothes or '白衬衫')" in source
+    assert "outfit=photo_outfit" in source
