@@ -358,12 +358,15 @@ class MediaMixin:
         place = str((scene or {}).get("place") or "").strip()
         activity = str((scene or {}).get("activity") or "").strip()
         zone = str((scene or {}).get("zone") or "").strip()
+        outfit = self._complete_outfit(str((scene or {}).get("outfit") or "").strip())
+        if isinstance(scene, dict):
+            scene["outfit"] = outfit
         logger.debug("[amo] 出图场景：%s / %s" % (place or "未定", activity or "未定"))
         try:
             return await asyncio.wait_for(
                 plugin.draw_for(str(umo or ""), str(uid or ""), prompt, selfie=selfie,
                                 place=place, activity=activity, zone=zone,
-                                outfit=str((scene or {}).get("outfit") or "")),
+                                outfit=outfit),
                 timeout=180,
             )
         except Exception as exc:
@@ -409,12 +412,7 @@ class MediaMixin:
         return any(word in text for word in self.PRIVATE_OUTFIT_WORDS)
 
     def _image_share_prompt(self, scene=None):
-        """按她此刻在干嘛拼提示词；拿不到状态就用一句通用的自拍。
-
-        衣服必须写进来：以前这个模板只有「{activity}，{place}」，没有衣服这一项，
-        于是主动分享那张图生图插件读到空穿搭、模型自己配一套 —— 同一次对话里
-        主动分享穿一套、要照片又穿另一套。
-        """
+        """只组装本次照片的场景提示词；穿搭由 draw_for 的快照参数单独注入。"""
         activity = ""
         place = ""
         outfit = ""
@@ -423,6 +421,8 @@ class MediaMixin:
             activity = str((current or {}).get("activity") or "").strip()
             place = str((current or {}).get("place") or "").strip()
             outfit = self._complete_outfit(str((current or {}).get("outfit") or "").strip())
+            if isinstance(current, dict):
+                current["outfit"] = outfit
         except Exception:
             pass
         # 穿搭只由生图引擎的 outfit 快照注入一次；不要再拼进自然语言提示词，
