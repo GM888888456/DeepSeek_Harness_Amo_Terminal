@@ -128,8 +128,23 @@ class HumanState:
             logger.debug("[amo] 读取情绪快照失败: %s" % exc)
             return {}
 
+    def feel_event(self, event, severity=None, relation_weight=None) -> dict:
+        """将明确的世界/关系/生理事件交给 Heartflow 统一评估。"""
+        engine = self.feelings_obj()
+        if engine is None:
+            return {}
+        try:
+            physiology = self.physiology_info() if self.physiology is not None else None
+            return engine.apply(
+                event, severity=severity, physiology=physiology,
+                relation_weight=relation_weight,
+            )
+        except Exception as exc:
+            logger.debug("[amo] 情绪事件处理失败: %s" % exc)
+            return {}
+
     def feel_bump(self, steps, weight=1.0) -> dict:
-        """兼容旧事件调用；旧维度只在入口映射，不再作为状态存储。"""
+        """旧插件数据入口适配器；仅映射输入，不再保存七情六欲字段。"""
         engine = self.feelings_obj()
         if engine is None or not steps:
             return {}
@@ -599,9 +614,9 @@ class HumanState:
         self.db.kv_set("weather", data)
         if data.get("tag") != old_tag:
             if data.get("tag") in ("rain", "storm", "snow"):
-                self.feel_bump({"sadness": 1.2, "joy": -0.6})
+                self.feel_event("weather_bad")
             elif data.get("tag") == "clear":
-                self.feel_bump({"joy": 1.2})
+                self.feel_event("weather_clear")
         return data
 
     def weather_text(self):
