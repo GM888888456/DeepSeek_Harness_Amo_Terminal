@@ -1797,7 +1797,14 @@ class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, Repl
                                 _weight = self.state.relation_feel_weight(_uid, _profile.get("relation", ""))
                             except Exception:
                                 pass
-                            self.feelings.apply(_event_key, relation_weight=_weight)
+                            _physiology = {}
+                            try:
+                                _physiology = self.state.physiology_info()
+                            except Exception:
+                                pass
+                            self.state.feel_event(
+                                _event_key, relation_weight=_weight, physiology=_physiology
+                            )
                             _marks[_mark_key] = _now_feel
                             if len(_marks) > 500:
                                 _marks = dict(sorted(_marks.items(), key=lambda pair: pair[1])[-300:])
