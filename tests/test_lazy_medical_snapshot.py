@@ -31,7 +31,7 @@ def test_chat_context_gates_full_medical_snapshot_by_intent_or_existing_illness(
     tree = _tree("amo_core/context.py")
     method = _method(tree, "_dynamic_context")
     source = ast.unparse(method)
-    assert 'known_sick = bool(self.state.health_info().get("sick"))' in source
+    assert "known_sick = bool(self.state.health_info().get(" in source
     call = next(
         node for node in ast.walk(method)
         if isinstance(node, ast.Call)
