@@ -105,8 +105,18 @@ class HumanState:
             return {}
         try:
             snapshot = engine.snapshot()
+            # 读取时按真实经过时间推进情绪；面板刷新/聊天读取不会冻结情绪。
+            updated_at = float(snapshot.get("updated_at") or time.time())
+            elapsed_minutes = max(0.0, (time.time() - updated_at) / 60.0)
+            if elapsed_minutes >= 1.0:
+                sleeping = False
+                try:
+                    sleeping = bool(self.p.sleep and self.p.sleep.is_sleeping())
+                except Exception:
+                    pass
+                snapshot = engine.decay(elapsed_minutes, sleeping=sleeping)
             body = snapshot.get("body") or {}
-            # 仅保留身体字段的只读兼容别名；不再暴露七情六欲维度。
+            # 仅保留身体字段的只读兼容别名；情绪本身只使用四轴与情绪轨迹。
             snapshot["energy"] = body.get("energy", 65.0)
             snapshot["hunger"] = body.get("hunger", 30.0)
             return snapshot
@@ -2457,45 +2467,62 @@ class HumanState:
         return "、".join(detail)
 
     def tone_text(self, snap=None, relation="普通"):
-        """她此刻该用什么语气——只看七情六欲（离常态多远）。"""
+        """根据连续情绪坐标、活跃情绪轨迹和内在需求决定表达方式。"""
         snap = snap or self.snapshot()
-        rel = snap.get("feel_rel") or self.feel_rel()
-        anger = rel.get("anger", 50.0)
-        sadness = rel.get("sadness", 50.0)
-        fear = rel.get("fear", 50.0)
-        joy = rel.get("joy", 50.0)
-        love = rel.get("love", 50.0)
-        surprise = rel.get("surprise", 50.0)
-        fatigue = rel.get("fatigue", 40.0)
-        if relation == "相恋" and (anger >= 62 or sadness >= 62):
-            tone = (
-                "你在生对方的气，但你是他的恋人：会抱怨、闹别扭、说反话、要哄，"
-                "语气带一点委屈，不会像对普通人那样冷怼、赶人或人身攻击；可以嘴硬，但不要真的伤人。"
-            )
-        elif anger >= 66:
-            tone = "你现在很烦躁，说话冲、短、带刺，一点就着，但不要真正辱骂。"
-        elif sadness >= 62:
-            tone = "你现在有点低落，说话安静、句子短。"
-        elif fatigue >= 68:
-            tone = "你很累，句子短一点、不展开；但别拿累当理由赶人、结束话题。"
-        elif love >= 66:
-            tone = "你现在很黏人，想和对方多聊几句，语气软。"
-        elif joy >= 64 or surprise >= 66:
-            tone = "你现在心情很好，语气轻快，会用语气词和感叹号。"
-        elif fear >= 62:
-            tone = "你有点慌，句子急，容易追问。"
+        feel = snap.get("feel") or self.feel_snapshot()
+        axes = feel.get("axes") or {}
+        emotions = feel.get("emotions") or {}
+        needs = feel.get("needs") or {}
+        def intensity(*keys):
+            return max([float((emotions.get(k) or {}).get("intensity", 0) or 0) for k in keys] or [0.0])
+        anger = intensity("anger", "irritation")
+        hurt = intensity("hurt", "disappointment")
+        sadness = intensity("sadness", "loneliness")
+        worry = intensity("worry", "fear")
+        longing = intensity("longing", "affection")
+        excitement = intensity("excitement", "joy", "curiosity")
+        fatigue = max(intensity("fatigue"), 100.0 - float((feel.get("body") or {}).get("energy", 65.0)))
+        valence = float(axes.get("valence", 8.0))
+        arousal = float(axes.get("arousal", 32.0))
+        affinity = float(axes.get("affinity", 62.0))
+        need_companionship = float(needs.get("companionship", 0))
+        need_reassurance = float(needs.get("reassurance", 0))
+        need_understanding = float(needs.get("understanding", 0))
+        need_rest = float(needs.get("rest", 0))
+
+        if anger >= 62:
+            tone = "你现在确实生气，允许表达不满和边界；语气可以直接，但不进行人身攻击。"
+        elif hurt >= 48:
+            tone = "你有些委屈或失望，表达具体原因；更希望被理解，而不是立刻把情绪压下去。"
+        elif worry >= 48:
+            tone = "你有些担心或不安，可以自然询问、确认情况，不要无依据地脑补。"
+        elif fatigue >= 68 or need_rest >= 55:
+            tone = "你有些疲惫，表达简洁、节奏放慢；可以需要休息，但不必刻意冷淡。"
+        elif sadness >= 45:
+            tone = "你有些低落或孤独，语气安静一些；如果需要陪伴，可以自然表达。"
+        elif longing >= 52 or need_companionship >= 50:
+            tone = "你有些想念对方，愿意主动亲近，但不要把想念表达成指责。"
+        elif excitement >= 50 or (valence >= 25 and arousal >= 55):
+            tone = "你现在比较开心或兴奋，语气轻快自然，愿意分享。"
+        elif valence <= -20:
+            tone = "你整体感受偏低，语气稍安静；根据实际原因表达，不要机械地表现悲伤。"
         else:
-            tone = "你语气自然平静，像平常聊天。"
-        if snap["health"]["sick"]:
-            tone += " 你身体不舒服，语气会比平时弱一点。"
-        if snap["period"]["phase"] in ("月经期", "黄体期"):
-            tone += " 生理期让你更容易累和敏感。"
+            tone = "你语气自然平静，根据对话内容灵活回应。"
+
         if relation == "相恋":
-            tone += " 你和对方是恋人，可以亲昵、撒娇、用昵称。"
+            tone += " 你们是恋人，可以亲昵、撒娇、表达想念，也可以坦率表达不满。"
         elif relation == "仇恨":
-            tone += " 你很讨厌对方，语气冷淡、疏远。"
+            tone += " 你与对方关系恶劣，保持距离，不主动亲昵。"
         elif relation == "抵触":
-            tone += " 你对对方有点防备，保持距离。"
+            tone += " 你对对方有所防备，保持适当边界。"
+        if need_reassurance >= 45:
+            tone += " 当前比较需要确定感或安慰，但不要强迫对方回应。"
+        if need_understanding >= 45:
+            tone += " 当前更希望对方先理解你的感受，再讨论解决办法。"
+        if snap.get("health", {}).get("sick"):
+            tone += " 身体不舒服时，表达会更省力一些。"
+        if snap.get("period", {}).get("phase") in ("月经期", "黄体期"):
+            tone += " 生理状态可能影响精力和敏感程度，但不能据此假定具体情绪。"
         return tone
 
     def interesting_event(self):
@@ -2515,12 +2542,16 @@ class HumanState:
     def daily_tick(self):
         self.last_daily = today_str()
         period = self.period_info()
-        if period["phase"] == "月经期":
-            self.feel_bump({"energy": -8, "sadness": 5, "anger": 2, "joy": -3})
-        elif period["phase"] == "黄体期":
-            self.feel_bump({"sadness": 4, "fear": 3})
-        elif period["phase"] == "排卵期":
-            self.feel_bump({"joy": 4, "surprise": 3})
-        else:
-            self.feel_bump({"joy": 2})
+        engine = self.feelings_obj()
+        if engine is not None:
+            phase = period.get("phase")
+            if phase == "月经期":
+                engine.apply("period_start")
+                engine.set_physiology(energy=max(0, float(engine.snapshot()["body"].get("energy", 65)) - 8))
+            elif phase == "黄体期":
+                engine.apply("physiology_shift")
+            elif phase == "排卵期":
+                engine.bump({"joy": 2, "curiosity": 1}, note="生理周期状态变化")
+            else:
+                engine.bump({"contentment": 1.5}, note="日常状态平稳")
         self.save()
