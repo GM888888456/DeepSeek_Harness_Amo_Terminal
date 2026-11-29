@@ -2944,6 +2944,10 @@ body{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","N
     function renderSettings() {
       const box = document.getElementById("settingsList");
       box.textContent = "";
+      const allInputItems = configItems.filter((item) => item && item.type !== "bool"
+        && item.key !== "weather_city" && item.key !== "weather_city_name");
+      const count = document.getElementById("settingsCount");
+      if (count) count.textContent = "（" + allInputItems.length + "）";
       const term = (document.getElementById("settingsSearch").value || "").trim().toLowerCase();
       const groups = new Map();
       configItems.forEach((item) => {
