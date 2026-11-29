@@ -585,9 +585,10 @@ body{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","N
     <div id="tab-switches" class="tab-panel" hidden>
       <section class="card">
         <div class="row between" style="align-items:center">
-          <div class="label">设置</div>
+          <div class="label">全部开关 <span class="hint" id="switchCount"></span></div>
           <button class="tab" id="switchesSave" type="button">保存</button>
         </div>
+        <input id="switchSearch" class="input" type="search" placeholder="搜索所有开关" autocomplete="off" />
         <div class="settings-list" id="switchList"><div class="sub">读取中…</div></div>
         <div class="settings-list" id="ownedRows">
           <div class="setting-row">
@@ -1805,52 +1806,82 @@ body{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","N
       box.textContent = "读取中…";
       try {
         const payload = objectFrom(await call("config")) || {};
-        const items = (payload.items || []).filter((item) =>
-          item && item.type === "bool");
+        const items = (payload.items || []).filter((item) => item && item.type === "bool");
+        const count = document.getElementById("switchCount");
+        if (count) count.textContent = "（" + items.length + "）";
+        const term = String((document.getElementById("switchSearch") || {}).value || "").trim().toLowerCase();
+        const filtered = items.filter((item) => !term || (
+          String(item.key || "") + " " + String(item.description || "") + " " +
+          String(item.hint || "") + " " + String(item.group || "")
+        ).toLowerCase().includes(term));
         box.textContent = "";
         if (!items.length) {
           box.innerHTML = '<div class="sub">没有可切换的开关。</div>';
           return;
         }
-        items.forEach((item) => {
-          const row = document.createElement("div");
-          row.className = "setting-row";
-          const left = document.createElement("div");
-          const name = document.createElement("div");
-          name.className = "name";
-          name.textContent = item.description || item.key;
-          left.appendChild(name);
-          const control = document.createElement("div");
-          control.className = "control";
-          const toggle = document.createElement("div");
-          toggle.className = "toggle-switch";
-          toggle.style.width = "96px";
-          toggle.style.height = "30px";
-          const on = item.value === true || item.value === "true" || item.value === 1;
-          toggle.dataset.key = item.key;
-          toggle.dataset.checked = on ? "1" : "0";
-          [["off", "关"], ["on", "开"]].forEach(([value, label]) => {
-            const button = document.createElement("button");
-            button.type = "button";
-            button.className = value + (on === (value === "on") ? " active" : "");
-            button.textContent = label;
-            button.addEventListener("click", () => {
-              toggle.dataset.checked = value === "on" ? "1" : "0";
-              toggle.querySelectorAll("button").forEach((node) => {
-                node.classList.toggle("active", node === button);
+        if (!filtered.length) {
+          box.innerHTML = '<div class="sub">没有匹配的开关。</div>';
+          return;
+        }
+        const groups = new Map();
+        filtered.forEach((item) => {
+          const group = item.group || "其他";
+          if (!groups.has(group)) groups.set(group, []);
+          groups.get(group).push(item);
+        });
+        groups.forEach((groupItems, groupName) => {
+          const heading = document.createElement("div");
+          heading.className = "settings-group-title";
+          heading.textContent = groupName;
+          box.appendChild(heading);
+          groupItems.forEach((item) => {
+            const row = document.createElement("div");
+            row.className = "setting-row";
+            const left = document.createElement("div");
+            const name = document.createElement("div");
+            name.className = "name";
+            name.textContent = item.description || item.key;
+            left.appendChild(name);
+            if (item.hint) {
+              const hint = document.createElement("div");
+              hint.className = "hint";
+              hint.textContent = item.hint;
+              left.appendChild(hint);
+            }
+            const control = document.createElement("div");
+            control.className = "control";
+            const toggle = document.createElement("div");
+            toggle.className = "toggle-switch";
+            toggle.style.width = "96px";
+            toggle.style.height = "30px";
+            const on = item.value === true || item.value === "true" || item.value === 1;
+            toggle.dataset.key = item.key;
+            toggle.dataset.checked = on ? "1" : "0";
+            [["off", "关"], ["on", "开"]].forEach(([value, label]) => {
+              const button = document.createElement("button");
+              button.type = "button";
+              button.className = value + (on === (value === "on") ? " active" : "");
+              button.textContent = label;
+              button.addEventListener("click", () => {
+                toggle.dataset.checked = value === "on" ? "1" : "0";
+                toggle.querySelectorAll("button").forEach((node) => {
+                  node.classList.toggle("active", node === button);
+                });
               });
+              toggle.appendChild(button);
             });
-            toggle.appendChild(button);
+            control.appendChild(toggle);
+            row.appendChild(left);
+            row.appendChild(control);
+            box.appendChild(row);
           });
-          control.appendChild(toggle);
-          row.appendChild(left);
-          row.appendChild(control);
-          box.appendChild(row);
         });
       } catch (error) {
         box.textContent = "读取失败：" + (error.message || error);
       }
     }
+    const switchSearch = document.getElementById("switchSearch");
+    if (switchSearch) switchSearch.addEventListener("input", loadSwitches);
 
     async function saveSwitches() {
       const box = document.getElementById("switchList");
