@@ -98,8 +98,8 @@ def test_outfit_is_not_duplicated_inside_natural_language_photo_prompt():
     tree = _tree("amo_core/media.py")
     method = _function(tree, "_image_share_prompt")
     source = ast.unparse(method)
-    assert '.replace("{outfit}", "")' in source
-    assert 'current["outfit"] = outfit' in source
+    assert ".replace('{outfit}', '')" in source
+    assert "current['outfit'] = outfit" in source
 
 
 def test_manual_photo_path_completes_outfit_before_sending_snapshot():
@@ -107,4 +107,4 @@ def test_manual_photo_path_completes_outfit_before_sending_snapshot():
     method = _function(tree, "_image_bytes")
     source = ast.unparse(method)
     assert "outfit = self._complete_outfit" in source
-    assert 'scene["outfit"] = outfit' in source
+    assert "scene['outfit'] = outfit" in source
