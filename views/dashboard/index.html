@@ -3301,5 +3301,21 @@ new MutationObserver(records=>records.forEach(r=>{if(r.type==="characterData")wa
 })();
 
 </script>
+
+<style id="amo-no-glass-final">
+/* 暖白极简最终覆盖：保留原控件尺寸与布局，只移除毛玻璃和半透明层 */
+:root{--amo-bg:#f7f5f0;--amo-card:#fff;--amo-ink:#292720;--amo-muted:#827c72;--amo-line:#e9e3d9;--amo-accent:#a88b72;--amo-soft:#f2ede5}
+html,body,.app,.wrap.app{background:#f7f5f0!important;color:#292720!important}
+.top,.tabs,.card,.side-card,.pane>.card,.amo-state .cell,.hf-row{
+  backdrop-filter:none!important;-webkit-backdrop-filter:none!important
+}
+.top{background:#fff!important;box-shadow:none!important;border-bottom:1px solid #e9e3d9!important}
+.tabs{background:#f7f5f0!important;box-shadow:none!important}
+.card,.side-card,.pane>.card{background:#fff!important;box-shadow:none!important;border-color:#e9e3d9!important}
+.amo-state .cell,.hf-row{background:#fff!important;border-color:#e9e3d9!important}
+.amo-state .k,.hf-group-title,.hf-name{color:#827c72!important}
+.hf-num,.hf-row .fill{color:#a88b72!important;background:#a88b72!important}
+.dot{background:#a88b72!important;box-shadow:none!important}
+</style>
 </body>
 </html>
