@@ -425,15 +425,15 @@ class MediaMixin:
             outfit = self._complete_outfit(str((current or {}).get("outfit") or "").strip())
         except Exception:
             pass
+        # 穿搭只由生图引擎的 outfit 快照注入一次；不要再拼进自然语言提示词，
+        # 否则同一套衣服会重复出现，也可能和任务执行时重新读取的日程冲突。
         template = self.cfg_str(
             "image_share_prompt_template",
-            "自拍，{activity}，{place}，{outfit}，自然光，看向镜头",
+            "自拍，{activity}，{place}，自然光，看向镜头",
         )
-        if "{outfit}" not in template:
-            template += "，{outfit}"
         text = (template.replace("{activity}", activity)
                         .replace("{place}", place)
-                        .replace("{outfit}", ("穿着" + outfit) if outfit else ""))
+                        .replace("{outfit}", ""))
         text = re.sub(r"[，,]{2,}", "，", text).strip("，, ")
         return text or "自拍，日常光线，看向镜头"
 
