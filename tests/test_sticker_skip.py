@@ -34,6 +34,13 @@ def test_explicit_sticker_markers_are_detected():
         assert detect(event), marker
 
 
+def test_text_labeled_sticker_attachment_is_detected_even_if_adapter_calls_it_image():
+    detect = _sticker_detector()
+    image = SimpleNamespace(type="image", data={})
+    event = SimpleNamespace(message_str="这个表情包太离谱了", message_obj=SimpleNamespace(message=[image]))
+    assert detect(event)
+
+
 def test_sticker_segment_types_are_detected():
     detect = _sticker_detector()
     for kind in ("face", "mface", "sticker", "emoji", "marketface"):
