@@ -1925,7 +1925,8 @@ class AmoImageEngine:
             self._mark_call(str(uid or ""), str(umo or ""), group, cooldown=False)
             self._record(uid or "share", prompt, True, 0, len(data))
             self._archive_self_photo(data, final_prompt, prompt,
-                                     selfie=selfie, place=place, activity=activity)
+                                     selfie=selfie, place=place, activity=activity,
+                                     outfit_snapshot=outfit)
             self._freeze_face()
             chain.step("receipt", bytes=len(data), scene="group" if group else "private")
             chain.done(image_bytes=len(data))
@@ -2069,7 +2070,7 @@ class AmoImageEngine:
     # 所以存档只挂在这一处，任何一条路径都不会漏。
 
     def _archive_self_photo(self, raw, final_prompt="", prompt="", selfie=False,
-                            place="", activity=""):
+                            place="", activity="", outfit_snapshot=None):
         """出图即永久存档：他以后把这张发回来，她要认得。
 
         注意：元数据（穿搭）取不到就留空，绝不能因为一个名字写错整张图都不进档案
@@ -2077,18 +2078,21 @@ class AmoImageEngine:
         """
         if not raw:
             return None
-        outfit = ""
-        for name in ("_scheduled_outfit", "_outfit_now"):
-            getter = getattr(self, name, None)
-            if not callable(getter):
-                continue
-            try:
-                outfit = str(getter() or "").strip()
-            except Exception as exc:
-                logger.debug("[amo_image] 取穿搭失败（%s）: %s" % (name, exc))
-                outfit = ""
-            if outfit:
-                break
+        # 调用方已在任务入队时捕获穿搭；显式空值代表当时没有确认穿搭。
+        # 不在图片生成完成后重新读取实时衣柜，避免排队期间换装造成档案错配。
+        outfit = str(outfit_snapshot or "").strip() if outfit_snapshot is not None else ""
+        if outfit_snapshot is None:
+            for name in ("_scheduled_outfit", "_outfit_now"):
+                getter = getattr(self, name, None)
+                if not callable(getter):
+                    continue
+                try:
+                    outfit = str(getter() or "").strip()
+                except Exception as exc:
+                    logger.debug("[amo_image] 取穿搭失败（%s）: %s" % (name, exc))
+                    outfit = ""
+                if outfit:
+                    break
         try:
             row = self_face.archive(
                 self,
