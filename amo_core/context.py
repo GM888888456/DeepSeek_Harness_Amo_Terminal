@@ -83,7 +83,7 @@ class ContextMixin:
             out.append(p)
 
         # 动态事实优先；固定规则已经压缩。最后一道预算避免偶发模块把整轮撑爆。
-        budget = 8000
+        budget = 3600
         if len("\n".join(out)) <= budget:
             return out
 
