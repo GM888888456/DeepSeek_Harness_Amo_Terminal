@@ -82,31 +82,12 @@ class HumanState:
         self.last_daily = self.db.kv_get("last_daily", "")
         self.last_health_roll = self.db.kv_get("last_health_roll", "")
 
-    # ---------- 心情（七情六欲，唯一来源）----------
-    #
-    # 2026-11-18：这里原来还有一套十维心情（开心/平静/郁闷/生气/暴躁/委屈/疲惫/焦虑/兴奋/依恋），
-    # 自己漂移、自己衰减、自己写库，跟七情六欲并行——提示词里两段互相矛盾，
-    # 语气判定读的还是十维，七情六欲等于被架空。现在心情只有一个来源：
-    # ``self.p.feelings``（heartflow）。
-
-    #: 七情六欲的维度 → 中文（提示词/面板共用）
+    # ---------- 情绪动力学（Heartflow 2.0，唯一来源） ----------
     FEEL_NAMES = {
-        "joy": "喜", "anger": "怒", "sadness": "哀", "fear": "惧", "love": "爱",
-        "disgust": "恶", "surprise": "惊",
-        "desire_eye": "想看", "desire_ear": "想被哄", "desire_nose": "想闻",
-        "desire_tongue": "想吃", "desire_body": "想被抱", "desire_mind": "想被理解",
-        "hunger": "饿", "energy": "精力",
+        "valence": "愉悦度", "arousal": "唤醒度",
+        "agency": "掌控感", "affinity": "亲近感",
     }
-
-    #: 七情六欲的维度名（写库/换算都只认这些）
-    FEEL_DIMS = ("joy", "anger", "sadness", "fear", "love", "disgust", "surprise",
-                 "desire_eye", "desire_ear", "desire_nose", "desire_tongue",
-                 "desire_body", "desire_mind", "hunger", "energy")
-
-    #: 「离常态多远」→ 0-100、50=平常 的刻度，给语气/门控的阈值用。
-    #: 以前是 2.2：比常态高 23 分就顶到 100，面板上怒/哀/惧永远显示 100，
-    #: 看着像坏掉。1.2 是「高 40 分才算顶」。
-    FEEL_GAIN = 1.2
+    FEEL_DIMS = ("valence", "arousal", "agency", "affinity")
 
     def save(self):
         self.db.kv_set("health", self.health)
@@ -115,30 +96,21 @@ class HumanState:
         self.db.kv_set("last_health_roll", self.last_health_roll)
 
     def feelings_obj(self):
-        """心流本体（挂在插件上）；没装/关了就是 None。"""
+        """Heartflow 2.0 本体；情绪只允许这一处持久化。"""
         return getattr(self.p, "feelings", None)
 
     def feel_snapshot(self) -> dict:
-        """七情六欲此刻的读数 + 此刻的常态 ``base``。这是她唯一的心情。"""
         engine = self.feelings_obj()
         if engine is None:
             return {}
         try:
-            values = dict(engine.values())
-        except Exception:
+            return engine.snapshot()
+        except Exception as exc:
+            logger.debug("[amo] 读取情绪快照失败: %s" % exc)
             return {}
-        try:
-            values["base"] = round(float(engine.drift_baseline()), 2)
-        except Exception:
-            values["base"] = 34.0
-        return values
 
     def feel_bump(self, steps, weight=1.0) -> dict:
-        """把增量写进七情六欲（没有对应事件时用）。
-
-        ``weight`` 是关系权重：同一件事，恋人/仇人做出来，情绪起伏更大；
-        陌生人几乎搅不动她（2026-11-18 用户要求「七情六欲要随关系变」）。
-        """
+        """兼容旧事件调用；旧维度只在入口映射，不再作为状态存储。"""
         engine = self.feelings_obj()
         if engine is None or not steps:
             return {}
@@ -146,18 +118,15 @@ class HumanState:
             factor = max(0.0, min(2.0, float(weight)))
         except (TypeError, ValueError):
             factor = 1.0
-        scaled = {dim: value * factor for dim, value in steps.items()}
         try:
-            return engine.bump(scaled)
+            return engine.bump(steps, relation_weight=factor)
         except Exception as exc:
-            logger.debug("[amo] 心流写入失败: %s" % exc)
+            logger.debug("[amo] 情绪更新失败: %s" % exc)
             return {}
 
-    #: 这个人能搅动她多少：越亲近/越对立越大，陌生人几乎不动。
     RELATION_FEEL_WEIGHT = {
         "相恋": 1.8, "仇恨": 1.8, "抵触": 1.5, "熟识": 0.9, "普通": 0.5,
     }
-    #: 连画像都没有的人（真·陌生人）
     STRANGER_FEEL_WEIGHT = 0.3
 
     def relation_feel_weight(self, uid="", relation="") -> float:
@@ -173,83 +142,51 @@ class HumanState:
         return float(self.RELATION_FEEL_WEIGHT.get(rel, self.STRANGER_FEEL_WEIGHT))
 
     def feel_rel(self, feel=None) -> dict:
-        """七情六欲 → 「50 = 平常」的刻度，给阈值判断用（不是另一套心情）。"""
+        """为旧阈值调用方提供只读投影；底层状态仍是四轴与情绪轨迹。"""
         feel = feel if isinstance(feel, dict) and feel else self.feel_snapshot()
         if not feel:
             return {}
-        base = to_float(feel.get("base"), 34.0)
-        rel = {}
-        for key, value in feel.items():
-            if key == "base" or key in ("hunger", "energy") or key.startswith("desire_"):
-                continue
-            rel[key] = clamp(50.0 + (to_float(value, base) - base) * self.FEEL_GAIN)
-        rel["fatigue"] = clamp(100.0 - to_float(feel.get("energy"), 60.0))
-        rel["calm"] = clamp(100.0 - max(rel.get("anger", 50.0), rel.get("sadness", 50.0),
-                                       rel.get("fear", 50.0)))
+        axes = feel.get("axes") or {}
+        emotions = feel.get("emotions") or {}
+        def intensity(*keys):
+            return max([float((emotions.get(k) or {}).get("intensity", 0) or 0) for k in keys] or [0.0])
+        valence = float(axes.get("valence", 8.0))
+        arousal = float(axes.get("arousal", 32.0))
+        energy = float((feel.get("body") or {}).get("energy", 65.0))
+        rel = {
+            "joy": clamp(50.0 + max(0.0, valence) * 0.45),
+            "sadness": clamp(50.0 + max(0.0, -valence) * 0.45),
+            "anger": clamp(50.0 + intensity("anger", "irritation") * 0.5),
+            "fear": clamp(50.0 + intensity("fear", "worry") * 0.5),
+            "love": clamp(50.0 + intensity("affection", "longing") * 0.5),
+            "surprise": clamp(50.0 + intensity("surprise") * 0.5),
+            "fatigue": clamp(100.0 - energy),
+            "calm": clamp(100.0 - max(arousal, intensity("anger", "fear"))),
+            "valence": clamp(50.0 + valence * 0.5),
+            "arousal": arousal,
+            "agency": float(axes.get("agency", 12.0)),
+            "affinity": float(axes.get("affinity", 62.0)),
+        }
         return rel
 
     def feel_text(self) -> str:
-        """把七情六欲写成一句人话（提示词用）。"""
-        feel = self.feel_snapshot()
-        if not feel:
-            return "心情：平常（心流没开）。"
-        base = to_float(feel.get("base"), 34.0)
-
-        def dev(key):
-            return to_float(feel.get(key), base) - base
-
-        words = []
-        if dev("anger") >= 18:
-            words.append("有点上火，容易不耐烦")
-        elif dev("anger") >= 9:
-            words.append("有一点点烦")
-        if dev("sadness") >= 15:
-            words.append("低落")
-        if dev("fear") >= 15:
-            words.append("心里发虚、有点慌")
-        if dev("love") >= 16:
-            words.append("很想他、黏人")
-        if dev("joy") >= 14:
-            words.append("开心")
-        if dev("surprise") >= 15:
-            words.append("被惊到")
-        energy = to_float(feel.get("energy"), 60.0)
-        hunger = to_float(feel.get("hunger"), 40.0)
-        if energy < 28:
-            words.append("很累")
-        elif energy > 82:
-            words.append("精神很足")
-        if hunger > 72:
-            words.append("饿")
-        desires = [(key, value) for key, value in feel.items() if key.startswith("desire_")]
-        if desires:
-            top_key, top_value = max(desires, key=lambda item: to_float(item[1], base) - base)
-            if to_float(top_value, base) - base >= 12:
-                words.append("最想要的是%s" % self.FEEL_NAMES.get(top_key, top_key))
-        state = "、".join(words) if words else "和平常一样，没什么起伏"
-        return (
-            "心情（七情六欲，0-100，此刻常态约 %.0f）：%s。"
-            "离常态远近才是情绪；不用报数字，也别把常态当成心情好。" % (base, state)
-        )
+        engine = self.feelings_obj()
+        if engine is None:
+            return "情绪：平稳（情绪引擎未启用）。"
+        try:
+            return engine.prompt_summary(self.feel_snapshot(), max_chars=180)
+        except Exception as exc:
+            logger.debug("[amo] 情绪摘要生成失败: %s" % exc)
+            return "情绪：平稳。"
 
     def feel_word(self) -> str:
-        """一个词概括她此刻的心情（提示词里想省字数时用）。"""
-        rel = self.feel_rel()
-        if not rel:
-            return "平静"
-        if rel.get("anger", 50.0) >= 62:
-            return "烦躁"
-        if rel.get("sadness", 50.0) >= 62:
-            return "低落"
-        if rel.get("fatigue", 40.0) >= 68:
-            return "累"
-        if rel.get("love", 50.0) >= 66:
-            return "黏人"
-        if rel.get("joy", 50.0) >= 64 or rel.get("surprise", 50.0) >= 66:
-            return "开心"
-        if rel.get("fear", 50.0) >= 62:
-            return "不安"
-        return "平静"
+        feel = self.feel_snapshot()
+        emotions = feel.get("emotions") or {}
+        ranked = sorted(emotions.items(), key=lambda item: float((item[1] or {}).get("intensity", 0)), reverse=True)
+        if ranked and float(ranked[0][1].get("intensity", 0)) >= 12:
+            return str(ranked[0][1].get("label") or ranked[0][0])
+        axes = feel.get("axes") or {}
+        return "轻松" if float(axes.get("valence", 0)) >= 20 else ("低落" if float(axes.get("valence", 0)) <= -20 else "平稳")
 
     # ---------- 生理期 ----------
     def physiology_info(self) -> dict:
