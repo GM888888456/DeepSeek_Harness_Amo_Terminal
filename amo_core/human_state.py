@@ -2271,10 +2271,10 @@ class HumanState:
             "joy", "anger", "sadness", "fear", "love", "disgust", "surprise",
             "desire_eye", "desire_ear", "desire_nose", "desire_tongue", "desire_body", "desire_mind",
             "energy", "hunger", "rest", "companionship", "reassurance",
-            "understanding", "closeness", "autonomy", "expression", "resolution",
+            "understanding", "closeness", "autonomy", "expression", "resolution", "comfort",
             "hurt", "longing", "jealousy", "worry", "irritation", "contentment",
             "relief", "curiosity", "confusion", "surprise", "fatigue", "excitement",
-            "calm", "disappointment", "loneliness", "affection",
+            "calm", "disappointment", "loneliness", "affection", "amusement", "anticipation",
         }
         for mood_key, delta in effects.items():
             if mood_key in supported:
