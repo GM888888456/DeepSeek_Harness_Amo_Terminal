@@ -1239,28 +1239,18 @@ class ContextMixin:
                 parts.append(pending_hint)
         except Exception as exc:
             logger.debug("[amo] 回家换装补做失败: %s" % exc)
-        # 2026-11-23（用户口径）：不许点评表情包/图片。真人不会对着表情包评头论足。
+        # 表情包已在消息入口静默跳过，不再给模型注入任何表情包解释提示。
+        # 普通图片只保留一句归属约束，避免把别人发来的照片误认成自己。
         try:
-            _raw_now = str(getattr(event, "message_str", "") or "")
-            _is_face = bool(__import__("re").search(r"\[图片\]|<image_caption>|表情包|表情", _raw_now))
-            if not _is_face:
-                _flat = _raw_now.strip()
-                if _flat and len(_flat) <= 16 and not __import__("re").search(r"[\u4e00-\u9fff]", _flat):
-                    _is_face = True
+            _is_sticker = bool(self._is_sticker_message(event))
+            _has_image = bool(getattr(event, "message_obj", None) and any(
+                str(getattr(seg, "type", "") or (seg.get("type") if isinstance(seg, dict) else "")).lower() == "image"
+                for seg in (getattr(getattr(event, "message_obj", None), "message", None) or [])
+            ))
+            if _has_image and not _is_sticker:
+                parts.append("【图片归属】对方发来的图片不是你本人；只按图片内容回应，不认领画面中的人物、外貌或衣着。")
         except Exception:
-            _is_face = False
-        if _is_face:
-            parts.append(
-                "【表情包】这是对方发的表情/图片/颜文字。你一眼看得懂它的意思"
-                "（撒娇、无语、得意、求关注、敷衍、挑衅），就按这个意思接话——"
-                "但不用把画面描述出来，也别念「这只猫/这张图」，更别研究它是什么符号、怎么打的。"
-                "别人光发表情包的时候，你不用去读它、也不用接——那不是一句要回的话。"
-                "只有他配了文字，才按文字接。别描述画面，也别研究这是什么符号。"
-                "【图片都不是你】群里别人发的图、别家机器人生成的照片、图生图的英文提示词"
-                "（masterpiece/1girl/blue hair 这类标签），**全都不是你本人**：不要认领长相和衣着，"
-                "不要说「我什么时候染过」「下次不染了」这种话。你长什么样，只看【我自己的样子】。"
-                "实在要接，就按「他发了张图」来评一句，别往自己身上安。"
-            )
+            pass
 
         try:
             _desk = self._desk_line(event)
