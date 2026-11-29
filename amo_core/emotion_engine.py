@@ -418,8 +418,8 @@ class Heartflow:
             if sleeping:
                 rate *= 1.2
             state["needs"][key] = _clamp(value * math.exp(-rate * hours))
-        state["body"]["hunger"] = _clamp(state["body"]["hunger"] + 0.25 * span)
-        state["body"]["energy"] = _clamp(state["body"]["energy"] + (0.8 if sleeping else -0.09) * span)
+        state["body"]["hunger"] = _clamp(state["body"]["hunger"] + 0.035 * span)
+        state["body"]["energy"] = _clamp(state["body"]["energy"] + (0.8 if sleeping else -0.035) * span)
         state["last_event"] = {"key": "time_tick", "cause": "时间自然流逝", "ts": now}
         return self._save_state()
 
