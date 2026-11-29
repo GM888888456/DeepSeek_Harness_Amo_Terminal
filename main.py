@@ -2127,7 +2127,7 @@ class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, Repl
     INSULT_WORDS = ("滚", "闭嘴", "烦死了", "讨厌你", "别说话", "废物", "傻", "丑",
                     "不想理你", "走开")
 
-    #: 聊这些会让她的七情六欲真的动。
+    #: 这些关键词只用于识别明确的互动事件，实际情绪由 Heartflow 2.0 计算。
     #: 13.0.0 的规矩：**一条消息最多推动一个方向**（取最先命中的那一类），
     #: 而且有独立的冷却——不是每句话都能把她往上顶一格。
     CHAT_GREED_WORDS = ("股票", "股市", "杠杆", "期货", "梭哈", "发财", "暴富",
@@ -2138,27 +2138,6 @@ class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, Repl
                        "小龙虾", "零食", "夜宵", "螺蛳粉", "串串")
     CHAT_AFFECTION_WORDS = ("想你", "爱你", "喜欢你", "宝贝", "老婆", "抱抱", "亲亲",
                             "心疼", "哄你", "乖乖", "在等你", "最爱你")
-
-    #: 每一类的冷却（秒）。普通聊天 20 分钟才推一点，被夸 15 分钟一次，
-    #: 撩/吃 半小时一次——聊一整天也堆不出一个「开心上天」。
-    #: 一条消息能推多少（13.4.0：每一句都算，所以量必须小）。
-    #: 靠累积出情绪、靠自然回落散掉；单条再重也推不穿 100。
-    CHAT_FEEL_WEIGHTS = {
-        "insult": {"anger": 2.0, "sadness": 1.2, "love": -1.0},
-        "praise": {"joy": 1.2, "love": 0.6, "desire_ear": 0.8},
-        "tease": {"love": 1.0, "desire_body": 1.2, "desire_eye": 0.8},
-        "food": {"desire_tongue": 1.5, "joy": 0.5},
-        "affection": {"love": 1.2, "desire_ear": 1.0, "desire_mind": 0.6},
-        "greed": {"joy": 0.8, "desire_eye": 1.2, "desire_mind": 0.6},
-        "reply": {"joy": 0.4, "desire_ear": 0.3, "desire_mind": 0.3},
-        # 群里别人之间的闲聊：只是「热闹」，极少量，防止几百条/小时把她顶死
-        "ambient": {"joy": 0.03, "desire_ear": 0.02, "desire_mind": 0.02},
-    }
-
-
-
-
-
 
 
 
@@ -2695,7 +2674,7 @@ class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, Repl
             except Exception:
                 urge = 0.0
             if urge <= 0:
-                # 私聊没有心流小模型打分：用七情六欲算出来的冲动；群聊打分失败时也走这条
+                # 私聊没有心流小模型打分：用当前情绪与内在需求计算出的冲动；群聊打分失败时也走这条
                 urge = self._voice_urge_from_state()
             asked_voice = self._user_asks_voice(event.message_str or "")
             if asked_voice:
@@ -3129,7 +3108,7 @@ class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, Repl
                 parts = [_drop_dot(p) for p in parts] or parts
             except Exception:
                 pass
-            # 颜文字：按此刻七情六欲挑，18% 概率，上一条带过就跳过
+            # 颜文字：按此刻情绪状态挑，18% 概率，上一条带过就跳过
             try:
                 try:
                     from .amo_core.kaomoji import maybe_append as _kao_append
