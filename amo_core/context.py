@@ -440,7 +440,7 @@ class ContextMixin:
             # 用户主动说出所在城市时，写入当天空间事实。只认明确句式，避免从闲聊地名误判。
             city_names = ("金华","贵阳","杭州","上海","北京","广州","深圳","成都","重庆","东莞","苏州","南京","武汉","西安","长沙","昆明","厦门","福州","宁波","温州","台州","义乌","绍兴","嘉兴","合肥","南昌","济南","青岛","郑州","天津","大连","沈阳","长春","哈尔滨","海口","珠海","佛山","中山","惠州","香港","澳门")
             city_hit = ""
-            m = re.search(r"(?:我|我现在|我人在|我在)\\s*(%s)" % "|".join(map(re.escape, city_names)), text)
+            m = re.search(r"(?:我|我现在|我人在|我在)\s*(%s)" % "|".join(map(re.escape, city_names)), text)
             if m:
                 city_hit = m.group(1)
             if city_hit:
@@ -482,7 +482,7 @@ class ContextMixin:
                     lines.append("空间事实：用户和角色当前都在%s。" % user_city)
             elif user_city:
                 lines.append("空间事实：用户当前明确在%s；角色所在地没有足够可靠的新事实，不要擅自假设两人同城。" % user_city)
-            return "【世界状态·当天有效】\\n" + "\\n".join(lines) if lines else ""
+            return "【世界状态·当天有效】\n" + "\n".join(lines) if lines else ""
         except Exception:
             return ""
 
