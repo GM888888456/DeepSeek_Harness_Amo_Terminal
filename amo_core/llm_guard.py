@@ -141,6 +141,11 @@ DIRECT_ERROR_PHRASES = (
     "authentication error",
     "unauthorized request",
     "request failed",
+    "client has been closed",
+    "client is closed",
+    "transport closed",
+    "runtime client is closed",
+    "runtime has been closed",
 )
 
 HTTP_STATUS_CODES = {400, 401, 403, 404, 408, 409, 429, 500, 502, 503, 504}
@@ -189,7 +194,9 @@ def classify_error_detail(text_or_obj: Any) -> Tuple[str, Optional[int]]:
         return "TimeoutError", status or 504
     if status in (401, 403) or "unauthorized" in s_lower or "forbidden" in s_lower or "api key" in s_lower:
         return "AuthenticationError", status or (status or 401)
-    if "all chat models failed" in s_lower or "model unavailable" in s_lower or "models are unavailable" in s_lower:
+    if ("all chat models failed" in s_lower or "model unavailable" in s_lower or "models are unavailable" in s_lower
+            or "client has been closed" in s_lower or "client is closed" in s_lower
+            or "transport closed" in s_lower or "runtime client is closed" in s_lower):
         return "ModelUnavailableError", status or 503
     if status in (500, 503) or "internalservererror" in s_lower or "internal server error" in s_lower or "service unavailable" in s_lower:
         return "ProviderError", status or 500
