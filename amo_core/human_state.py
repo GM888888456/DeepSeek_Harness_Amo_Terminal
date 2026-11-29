@@ -43,7 +43,9 @@ except ImportError:
         from emotion_engine import LEGACY_EMOTION_MAP, LEGACY_NEED_MAP
         from emotion_interpreter import EmotionInterpreter
     except Exception:
-        PhysiologyAdapter = EmotionInterpreter = None  # noqa: F401,F403  用到：clamp, md5_int, schedule_category_feel, to_float, to_int
+        PhysiologyAdapter = EmotionInterpreter = None
+        LEGACY_EMOTION_MAP = {}
+        LEGACY_NEED_MAP = {}
 __all__ = [
     "HumanState",
 ]
