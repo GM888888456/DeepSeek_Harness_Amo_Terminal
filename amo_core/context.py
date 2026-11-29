@@ -103,6 +103,34 @@ class ContextMixin:
             return tiers[0]
         return keep[0]
 
+    def _outfit_change_line(self, uid, outfit, allowed=False, force=False):
+        """衣服只在变化时注入一次；用户问穿搭时才主动读取当前穿着。"""
+        if not allowed:
+            return ""
+        current = str(outfit or "").strip()
+        key = "outfit_prompt_seen:%s" % str(uid or "default")
+        try:
+            previous = self.db.kv_get(key, None)
+        except Exception:
+            previous = None
+        if previous is None:
+            # 首次只建立基线，不把整套衣服塞进第一次普通聊天。
+            try:
+                self.db.kv_set(key, current)
+            except Exception:
+                pass
+            return ("【当前穿搭】" + current + "。只在他问起或话题相关时提到。") if (force and current) else ""
+        changed = str(previous or "") != current
+        if changed or force:
+            try:
+                self.db.kv_set(key, current)
+            except Exception:
+                pass
+            if current:
+                label = "穿搭更新" if changed else "当前穿搭"
+                return "【%s】%s。未涉及穿搭时不要主动提起。" % (label, current)
+        return ""
+
     def _draw_live_line(self, umo):
         """【你正在出图】：她得知道自己手上还有一张在画（2026-11-27 用户口径）。
 
@@ -795,6 +823,18 @@ class ContextMixin:
             "不因为一句闲话就开始怀疑自己。他凶你可以更凶（不骂脏字），他哄你可以得意，不必卑微。",
             *([self._speech_samples_line()] if self._speech_samples_line() else []),
         ]
+        # 衣柜是本地状态：普通聊天只比较穿搭指纹，变化时注入一次；问穿搭才读取当前值。
+        try:
+            _outfit_line = self._outfit_change_line(
+                uid, (snap.get("activity") or {}).get("outfit"),
+                allowed=(private_chat and str(relation or "") == "相恋"),
+                force=("wardrobe" in capabilities),
+            )
+            if _outfit_line:
+                parts.append(_outfit_line)
+        except Exception as exc:
+            logger.debug("[amo] 穿搭变化状态注入失败: %s" % exc)
+
         if not is_group:
             # 2026-11-21：私聊也得知道自己在哪些群、有多少好友、最近谁新来。
             try:
