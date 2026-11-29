@@ -141,6 +141,8 @@ class ReplyMixin:
             "【关系】你和" + name + "的关系是「" + relation + "」。",
             "【说话】不念 @昵称、账号、群号、ID 这些字段。",
         ]
+        if emotion_text:
+            system_parts.append("【情绪引擎】" + emotion_text + "；这是内部情绪状态，不要机械复述标签，结合当前对话自然表达。")
         if group:
             target = str(getattr(event, "heartflow_target", "") or "")
             angle = str(getattr(event, "heartflow_angle", "") or "")
