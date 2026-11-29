@@ -616,15 +616,20 @@ class ContextMixin:
             wander_text = await self._maybe_wander(event, uid, profile)
         except Exception as exc:
             logger.debug("[amo] 旅游意愿失败: %s" % exc)
-        snap = self.state.snapshot()
+        message_text = str(event.message_str or "")
+        capabilities = detect_capabilities(message_text)
+        # 医疗的完整内分泌快照只在健康话题或已知生病时读取；日常聊天只用本地健康状态。
+        try:
+            known_sick = bool(self.state.health_info().get("sick"))
+        except Exception:
+            known_sick = False
+        snap = self.state.snapshot(include_physiology=("medical" in capabilities or known_sick))
         # 这一轮「她在哪、在干嘛」只取一次：聊天注入和随后那张照片必须用同一份，
         # 否则她刚说在酒店，下一分钟出图按新日程换成景区，看起来就是骗人。
         try:
             self._remember_turn_activity(umo, snap.get("activity") or {})
         except Exception:
             pass
-        message_text = str(event.message_str or "")
-        capabilities = detect_capabilities(message_text)
         # 长期记忆默认只写不读；明确回忆、追问过去事实时才检索。
         memory_text = ""
         if needs_memory_recall(message_text):
