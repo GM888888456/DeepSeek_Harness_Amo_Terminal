@@ -2267,7 +2267,7 @@ class HumanState:
         applied = False
         clean = {}
         # 活动影响直接进入 Heartflow 2.0：四轴、独立情绪轨迹、需求和身体状态。
-        supported = set(self.FEEL_DIMS) | set(LEGACY_EMOTION_MAP) | set(LEGACY_NEED_MAP) | {
+        supported = set(self.FEEL_DIMS) | {\n            "joy", "anger", "sadness", "fear", "love", "disgust", "surprise",\n            "desire_eye", "desire_ear", "desire_nose", "desire_tongue", "desire_body", "desire_mind",
             "energy", "hunger", "rest", "companionship", "reassurance",
             "understanding", "closeness", "autonomy", "expression", "resolution",
             "hurt", "longing", "jealousy", "worry", "irritation", "contentment",
