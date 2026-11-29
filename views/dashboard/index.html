@@ -572,7 +572,8 @@ body{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","N
       <button class="tab" data-tab="actions">操作</button>
       <button class="tab" data-tab="bills">账单</button>
       <button class="tab" data-tab="usage">用量</button>
-      <button class="tab" data-tab="switches">设置</button>
+      <button class="tab" data-tab="switches">开关</button>
+      <button class="tab" data-tab="settings">参数</button>
     </nav>
     <div class="quick-actions" aria-label="影像与语音快捷入口">
       <button type="button" id="quickPhoto" class="quick-action"><span aria-hidden="true">▣</span> 拍照</button>
@@ -1805,7 +1806,7 @@ body{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","N
       try {
         const payload = objectFrom(await call("config")) || {};
         const items = (payload.items || []).filter((item) =>
-          item && item.type === "bool" && !SWITCH_SKIP_GROUPS.has(String(item.group || "")));
+          item && item.type === "bool");
         box.textContent = "";
         if (!items.length) {
           box.innerHTML = '<div class="sub">没有可切换的开关。</div>';
@@ -2887,88 +2888,56 @@ body{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","N
       const box = document.getElementById("settingsList");
       box.textContent = "";
       const term = (document.getElementById("settingsSearch").value || "").trim().toLowerCase();
-      const activeGroup = settingsGroupFilter || "基础";
-      const groups = {};
+      const groups = new Map();
       configItems.forEach((item) => {
-        const groupName = item.group || "基础";
-        if (groupName !== activeGroup) return;
-        if (term) {
-          const haystack = (item.key + " " + (item.description || "") + " " + (item.hint || "")).toLowerCase();
-          if (!haystack.includes(term)) return;
-        }
-        if (!groups[groupName]) groups[groupName] = [];
-        groups[groupName].push(item);
+        // 参数页只放非布尔配置；所有开关统一收在「开关」页。
+        if (!item || item.type === "bool") return;
+        if (item.key === "weather_city" || item.key === "weather_city_name") return;
+        const haystack = (item.key + " " + (item.description || "") + " " + (item.hint || "")).toLowerCase();
+        if (term && !haystack.includes(term)) return;
+        const groupName = item.group || "其他";
+        if (!groups.has(groupName)) groups.set(groupName, []);
+        groups.get(groupName).push(item);
       });
-      const items = (groups[activeGroup] || []).filter((item) =>
-        item.key !== "weather_city" && item.key !== "weather_city_name"
-      );
-      if (activeGroup === "基础") {
-        const themeRow = document.createElement("div");
-        themeRow.className = "setting-row";
-        const left = document.createElement("div");
-        const name = document.createElement("div");
-        name.className = "name";
-        name.textContent = "面板主题";
-        const hint = document.createElement("div");
-        hint.className = "hint";
-        hint.textContent = "只影响当前浏览器，立即切换";
-        left.appendChild(name);
-        left.appendChild(hint);
-        themeRow.appendChild(left);
-        const control = document.createElement("div");
-        control.className = "control";
-        const select = document.createElement("select");
-        select.id = "themeSelect";
-        select.className = "input";
-        [["light", "白色"], ["dark", "深色"]].forEach(([value, label]) => {
-          const option = document.createElement("option");
-          option.value = value;
-          option.textContent = label;
-          select.appendChild(option);
-        });
-        select.value = document.documentElement.dataset.theme === "dark" ? "dark" : "light";
-        select.addEventListener("change", () => applyTheme(select.value, true));
-        control.appendChild(select);
-        themeRow.appendChild(control);
-        box.appendChild(themeRow);
-      }
-      if (activeGroup === "时间天气" && !term) box.appendChild(buildCityRow());
-      if (!term && configGroupNotes[activeGroup]) {
-        const note = document.createElement("div");
-        note.className = "sub";
-        note.textContent = configGroupNotes[activeGroup];
-        box.appendChild(note);
-      }
-      if (!items.length) {
-        if (activeGroup !== "基础") box.textContent = "这个分组没有匹配的配置";
+      if (!term && groups.has("时间天气")) box.appendChild(buildCityRow());
+      if (!groups.size) {
+        box.textContent = "没有匹配的参数";
         return;
       }
-      items.forEach((item) => {
-        const row = document.createElement("div");
-        row.className = "setting-row" + (item.type === "template_list" ? " wide" : "");
-        const left = document.createElement("div");
-        const name = document.createElement("div");
-        name.className = "name";
-        name.textContent = item.description || item.key;
-        left.appendChild(name);
-        if (item.hint || item.type === "list" || item.type === "template_list") {
-          const hint = document.createElement("div");
-          hint.className = "hint";
-          hint.textContent = (item.hint || "") + (item.type === "list" ? "（一行一个，直接输入，不用加引号/JSON）" : (item.type === "template_list" ? "（在下面逐项填写）" : ""));
-          left.appendChild(hint);
+      groups.forEach((items, groupName) => {
+        const heading = document.createElement("div");
+        heading.className = "settings-group-title";
+        heading.textContent = groupName;
+        box.appendChild(heading);
+        if (!term && configGroupNotes[groupName]) {
+          const note = document.createElement("div");
+          note.className = "sub";
+          note.textContent = configGroupNotes[groupName];
+          box.appendChild(note);
         }
-        row.appendChild(left);
-        const control = settingControl(item);
-        if (item.external === "voice") {
-          const input = control.querySelector("[data-config-key]");
-          if (input) {
-            // 只加 voiceKey，不要删 configKey：data-config-type 靠它保留，
-            // 删了类型就变成 undefined，布尔开关读成空字符串->永远存成 false
-            input.dataset.voiceKey = input.dataset.configKey;
+        items.forEach((item) => {
+          const row = document.createElement("div");
+          row.className = "setting-row" + (item.type === "template_list" ? " wide" : "");
+          const left = document.createElement("div");
+          const name = document.createElement("div");
+          name.className = "name";
+          name.textContent = item.description || item.key;
+          left.appendChild(name);
+          if (item.hint || item.type === "list" || item.type === "template_list") {
+            const hint = document.createElement("div");
+            hint.className = "hint";
+            hint.textContent = (item.hint || "") + (item.type === "list" ? "（一行一个，直接输入，不用加引号/JSON）" : (item.type === "template_list" ? "（在下面逐项填写）" : ""));
+            left.appendChild(hint);
           }
-        }
-        row.appendChild(control);
-        box.appendChild(row);
+          row.appendChild(left);
+          const control = settingControl(item);
+          if (item.external === "voice") {
+            const input = control.querySelector("[data-config-key]");
+            if (input) input.dataset.voiceKey = input.dataset.configKey;
+          }
+          row.appendChild(control);
+          box.appendChild(row);
+        });
       });
     }
 
