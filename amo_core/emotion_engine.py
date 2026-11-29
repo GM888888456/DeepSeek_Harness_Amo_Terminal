@@ -54,13 +54,11 @@ AXIS_DEFAULTS = {"valence": 8.0, "arousal": 32.0, "agency": 12.0, "affinity": 62
 NEED_DEFAULTS = {
     "companionship": 12.0, "reassurance": 8.0, "understanding": 10.0,
     "closeness": 14.0, "autonomy": 35.0, "rest": 12.0,
-    "expression": 8.0, "resolution": 5.0, "comfort": 8.0, "comfort": 8.0,
+    "expression": 8.0, "resolution": 5.0, "comfort": 8.0,
 }
 BODY_DEFAULTS = {"hunger": 30.0, "energy": 65.0}
 EMOTION_META = {
     "joy": ("开心", 0.0, 0.0, 1.5),
-    "amusement": ("觉得有趣", 0.4, 0.6, 1.0),
-    "anticipation": ("期待", 0.4, 0.5, 3.0),
     "contentment": ("满足", 0.0, 0.0, 3.0),
     "excitement": ("兴奋", 0.0, 1.0, 1.0),
     "calm": ("安心", 0.0, -0.5, 4.0),
@@ -380,9 +378,9 @@ class Heartflow:
                 axes[name] = _signed(axes[name] + delta) if name in ("valence", "agency") else _clamp(axes[name] + delta)
             elif name in ("energy", "hunger"):
                 self._state["body"][name] = _clamp(self._state["body"][name] + delta)
-            elif name in ("rest", "companionship", "reassurance", "understanding", "closeness", "autonomy", "expression", "resolution"):
+            elif name in ("rest", "companionship", "reassurance", "understanding", "closeness", "autonomy", "expression", "resolution", "comfort"):
                 self._state["needs"][name] = _clamp(self._state["needs"].get(name, 0) + delta)
-            elif name in ("hurt", "longing", "jealousy", "worry", "irritation", "contentment", "relief", "curiosity", "confusion", "surprise", "fatigue", "excitement", "calm", "disappointment", "loneliness", "fear", "anger", "joy", "sadness", "affection"):
+            elif name in ("hurt", "longing", "jealousy", "worry", "irritation", "contentment", "relief", "curiosity", "confusion", "surprise", "fatigue", "excitement", "calm", "disappointment", "loneliness", "fear", "anger", "joy", "sadness", "affection", "amusement", "anticipation"):
                 self._upsert_emotion(self._state, name, delta, note or "互动事件", now)
                 meta = EMOTION_META.get(name, (name, 0, 0, 2))
                 axes["valence"] = _signed(axes["valence"] + meta[1] * delta * 0.25)
