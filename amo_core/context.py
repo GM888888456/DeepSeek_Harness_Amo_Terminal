@@ -784,7 +784,7 @@ class ContextMixin:
             *([self._borrow_line(can_ask_money)] if "finance" in capabilities and self._borrow_line(can_ask_money) else []),
             *([self._debt_line(can_ask_money)] if "finance" in capabilities and self._debt_line(can_ask_money) else []),
             *([self._repay_line(private_chat)] if "finance" in capabilities and self._repay_line(private_chat) else []),
-            *([self._invest_line(detailed=True)] if "finance" in capabilities else []),
+            *([self._invest_line(detailed=True)] if "investment" in capabilities else []),
             "【怎么说】地点用口语（“商场餐厅”“家”），不念“城市·地点”；"
             "不点评他这个人（“还算稳”“不添乱”“合格了”这种评语出戏），只接他说的事；日记、日程、账本、记录是真实发生过的事，"
             "里面没有的地点、行程、承诺就是没有，拿不准就按【正在】说；"
