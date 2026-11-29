@@ -1823,10 +1823,11 @@ class AmoImageEngine:
         hairstyle = (str(self._cfg("character_hairstyle", "") or "").strip()
                      if scheduled else "")
         # 每次出图换一个自拍机位/姿势（同一秒内重复才可能撞），别让每张都像同一张
-        style_seed = "%s|%s|%s|%s" % (prompt, place, activity_text, int(time.time()))
-        # 他已经指定了姿势（拍照会带「自拍姿势：」）就不再叠自拍池的随机姿势
+        # 固定种子：相同请求/场景不因时间变化而随机换机位和姿势。
+        style_seed = "amo-stable-photo|%s|%s|%s" % (str(prompt or ""), place, activity_text)
+        # 用户明确指定姿势时完全遵从；否则使用固定自然姿势，不抽随机姿势池。
         pose_text = ("" if "自拍姿势" in str(prompt or "")
-                     else pose_clause(selfie_flag, with_prop=with_prop, seed=style_seed))
+                     else "自然放松的生活化姿势，肩颈舒展，头部端正，面部朝向镜头；不夸张摆拍。")
         if not pose_text:
             # 他已经指定了姿势（「自拍姿势：…」）：不覆盖他的姿势，但仍要
             # 说明参考图只定长相、头别歪——歪头就是从母图抄来的。
@@ -1931,12 +1932,9 @@ class AmoImageEngine:
             return None
         chain.step("quota", scene="group" if group else "private")
         try:
-            context_lines = self._clean_context(
-                await self._context_lines(str(umo or ""), str(uid or "")), group
-            )
-            # 2026-11-23：画面里出现的吃喝必须先记账，别让她白喝（用户口径）
-            prompt = await self._bill_photo_props(prompt, activity=activity, place=place)
-            final_prompt = self._final_prompt(prompt, context_lines, selfie=selfie,
+            # 媒体任务不读取聊天历史，也不调用聊天记忆；只使用本次请求和可信场景状态。
+            # 拍照只负责生成图片，不在生成过程中触发消费/账本副作用。
+            final_prompt = self._final_prompt(prompt, [], selfie=selfie,
                                              place=place, activity=activity, zone=zone)
             chain.step("prompt", chars=len(final_prompt or ""), place=place, zone=zone)
             data = await self._generate(final_prompt)
@@ -1948,7 +1946,6 @@ class AmoImageEngine:
             # 主动分享算群额度，但不占用户的下一次冷却
             self._mark_call(str(uid or ""), str(umo or ""), group, cooldown=False)
             self._record(uid or "share", prompt, True, 0, len(data))
-            self._record_memory(prompt, final_prompt)
             self._archive_self_photo(data, final_prompt, prompt,
                                      selfie=selfie, place=place, activity=activity)
             self._freeze_face()
