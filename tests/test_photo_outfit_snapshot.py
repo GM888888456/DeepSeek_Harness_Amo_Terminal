@@ -26,7 +26,9 @@ def test_photo_engine_uses_captured_outfit_instead_of_rereading_schedule():
     )
     assert isinstance(scheduled.value, ast.IfExp)
     assert isinstance(scheduled.value.test, ast.Compare)
-    assert isinstance(scheduled.value.body, ast.Call) is False
+    assert isinstance(scheduled.value.body, ast.Call)
+    assert isinstance(scheduled.value.body.func, ast.Attribute)
+    assert scheduled.value.body.func.attr == "strip"
     assert isinstance(scheduled.value.orelse, ast.Call)
     assert isinstance(scheduled.value.orelse.func, ast.Attribute)
     assert scheduled.value.orelse.func.attr == "_scheduled_outfit"
