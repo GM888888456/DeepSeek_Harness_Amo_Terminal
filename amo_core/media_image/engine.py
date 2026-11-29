@@ -675,37 +675,6 @@ class AmoImageEngine:
         plugin = self._data_plugin()
         return getattr(plugin, "mem", None) if plugin is not None else None
 
-    async def _context_lines(self, umo: str, uid: str):
-        """取最近几条对话当画面参考；任何异常都静默返回空列表。"""
-        if not self._bool("use_memory_context", True):
-            return []
-        mem = self._mem()
-        if mem is None:
-            return []
-        limit = max(1, self._int("memory_context_limit", 6))
-        lines = []
-        try:
-            bot_id = self._bot_id()
-            if callable(getattr(mem, "messages_since", None)):
-                rows = await mem.messages_since(bot_id, uid=uid, since_ts=0, limit=limit)
-            elif callable(getattr(mem, "recall_messages", None)):
-                got = await mem.recall_messages(bot_id, query="", umo=umo, uid=uid, limit=limit)
-                rows = got.get("messages") if isinstance(got, dict) else got
-            else:
-                rows = []
-            for row in rows or []:
-                if isinstance(row, dict):
-                    text = row.get("content") or row.get("text") or ""
-                else:
-                    text = str(row)
-                text = str(text).strip()
-                if text:
-                    lines.append(text[:120])
-        except Exception as exc:
-            logger.debug("[amo_image] 取上下文失败，跳过: %s" % exc)
-            return []
-        return lines[-limit:]
-
     # ---------- 闸门 ----------
 
     def _is_group(self, event) -> bool:
@@ -754,10 +723,6 @@ class AmoImageEngine:
         if group and any(pattern.search(raw) for pattern in _GROUP_BLOCK_PATTERNS):
             return False
         return True
-
-    def _clean_context(self, lines, group: bool = False):
-        """记忆上下文也要过边界：群友在聊天里塞「画裸体」不能顺着拼进提示词。"""
-        return [x for x in (lines or []) if self._safe_text(x, group)]
 
     def _is_at_me(self, event, strict: bool = False) -> bool:
         """是否真的 @ 了机器人。
@@ -1966,35 +1931,6 @@ class AmoImageEngine:
         else:
             chain.fail("generate", "后端没返回图片")
         return data or None
-
-    async def _bill_photo_props(self, prompt: str, activity: str = "", place: str = "") -> str:
-        """画面里出现的吃喝先记账；买到了把「刚在哪买的什么、多少钱」写进提示词。
-
-        2026-11-23 用户口径：照片里她手里有奶茶，账上就得有这笔钱。买不起就不画那杯，
-        改成「已经喝完、手上空着」——宁可少一样道具，也不要账和照片对不上。
-        """
-        text = "%s %s %s" % (prompt or "", activity or "", place or "")
-        if not self._has_food_prop(text):
-            return prompt
-        companion = self._companion()
-        biller = getattr(companion, "photo_prop_bill", None) if companion is not None else None
-        if not callable(biller):
-            return prompt
-        try:
-            info = await biller(text)
-        except Exception as exc:
-            logger.debug("[amo_image] 照片道具记账失败: %s" % exc)
-            return prompt
-        body = str(prompt or "").rstrip("。，, ")
-        if isinstance(info, dict) and info.get("ok"):
-            line = str(info.get("line") or "").strip()
-            logger.info("[amo_image] 照片道具已记账：%s" % (info.get("item") or ""))
-            return (body + "，" + line) if line else body
-        code = str((info or {}).get("code") or "") if isinstance(info, dict) else ""
-        if code and code != "no_prop":
-            logger.info("[amo_image] 照片里的吃喝没买成（%s），按空着手画" % code)
-            return body + "，手里那份已经喝完吃完，杯子和包装都已经扔掉，手上空着"
-        return prompt
 
     # ---------- 面板照片：世界页那张（自拍 / 一寸证件照 / 上次那张） ----------
     # 2026-11-15 从终端 main.py 搬过来：照片状态、缓存与提示词归生图，
