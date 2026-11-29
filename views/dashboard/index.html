@@ -1800,88 +1800,100 @@ body{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","N
       if (ev.key === "Escape") closeWorldOverlay();
     });
 
-    async function loadSwitches() {
+    let switchItemsCache = null;
+
+    function renderSwitches() {
       const box = document.getElementById("switchList");
       if (!box) return;
-      box.textContent = "读取中…";
-      try {
-        const payload = objectFrom(await call("config")) || {};
-        const items = (payload.items || []).filter((item) => item && item.type === "bool");
-        const count = document.getElementById("switchCount");
-        if (count) count.textContent = "（" + items.length + "）";
-        const term = String((document.getElementById("switchSearch") || {}).value || "").trim().toLowerCase();
-        const filtered = items.filter((item) => !term || (
-          String(item.key || "") + " " + String(item.description || "") + " " +
-          String(item.hint || "") + " " + String(item.group || "")
-        ).toLowerCase().includes(term));
-        box.textContent = "";
-        if (!items.length) {
-          box.innerHTML = '<div class="sub">没有可切换的开关。</div>';
-          return;
-        }
-        if (!filtered.length) {
-          box.innerHTML = '<div class="sub">没有匹配的开关。</div>';
-          return;
-        }
-        const groups = new Map();
-        filtered.forEach((item) => {
-          const group = item.group || "其他";
-          if (!groups.has(group)) groups.set(group, []);
-          groups.get(group).push(item);
-        });
-        groups.forEach((groupItems, groupName) => {
-          const heading = document.createElement("div");
-          heading.className = "settings-group-title";
-          heading.textContent = groupName;
-          box.appendChild(heading);
-          groupItems.forEach((item) => {
-            const row = document.createElement("div");
-            row.className = "setting-row";
-            const left = document.createElement("div");
-            const name = document.createElement("div");
-            name.className = "name";
-            name.textContent = item.description || item.key;
-            left.appendChild(name);
-            if (item.hint) {
-              const hint = document.createElement("div");
-              hint.className = "hint";
-              hint.textContent = item.hint;
-              left.appendChild(hint);
-            }
-            const control = document.createElement("div");
-            control.className = "control";
-            const toggle = document.createElement("div");
-            toggle.className = "toggle-switch";
-            toggle.style.width = "96px";
-            toggle.style.height = "30px";
-            const on = item.value === true || item.value === "true" || item.value === 1;
-            toggle.dataset.key = item.key;
-            toggle.dataset.checked = on ? "1" : "0";
-            [["off", "关"], ["on", "开"]].forEach(([value, label]) => {
-              const button = document.createElement("button");
-              button.type = "button";
-              button.className = value + (on === (value === "on") ? " active" : "");
-              button.textContent = label;
-              button.addEventListener("click", () => {
-                toggle.dataset.checked = value === "on" ? "1" : "0";
-                toggle.querySelectorAll("button").forEach((node) => {
-                  node.classList.toggle("active", node === button);
-                });
-              });
-              toggle.appendChild(button);
-            });
-            control.appendChild(toggle);
-            row.appendChild(left);
-            row.appendChild(control);
-            box.appendChild(row);
-          });
-        });
-      } catch (error) {
-        box.textContent = "读取失败：" + (error.message || error);
+      const items = Array.isArray(switchItemsCache) ? switchItemsCache : [];
+      const count = document.getElementById("switchCount");
+      if (count) count.textContent = "（" + items.length + "）";
+      const term = String((document.getElementById("switchSearch") || {}).value || "").trim().toLowerCase();
+      const filtered = items.filter((item) => !term || (
+        String(item.key || "") + " " + String(item.description || "") + " " +
+        String(item.hint || "") + " " + String(item.group || "")
+      ).toLowerCase().includes(term));
+      box.textContent = "";
+      if (!items.length) {
+        box.innerHTML = '<div class="sub">没有可切换的开关。</div>';
+        return;
       }
+      if (!filtered.length) {
+        box.innerHTML = '<div class="sub">没有匹配的开关。</div>';
+        return;
+      }
+      const groups = new Map();
+      filtered.forEach((item) => {
+        const group = item.group || "其他";
+        if (!groups.has(group)) groups.set(group, []);
+        groups.get(group).push(item);
+      });
+      groups.forEach((groupItems, groupName) => {
+        const heading = document.createElement("div");
+        heading.className = "settings-group-title";
+        heading.textContent = groupName;
+        box.appendChild(heading);
+        groupItems.forEach((item) => {
+          const row = document.createElement("div");
+          row.className = "setting-row";
+          const left = document.createElement("div");
+          const name = document.createElement("div");
+          name.className = "name";
+          name.textContent = item.description || item.key;
+          left.appendChild(name);
+          if (item.hint) {
+            const hint = document.createElement("div");
+            hint.className = "hint";
+            hint.textContent = item.hint;
+            left.appendChild(hint);
+          }
+          const control = document.createElement("div");
+          control.className = "control";
+          const toggle = document.createElement("div");
+          toggle.className = "toggle-switch";
+          toggle.style.width = "96px";
+          toggle.style.height = "30px";
+          const on = item.value === true || item.value === "true" || item.value === 1;
+          toggle.dataset.key = item.key;
+          toggle.dataset.checked = on ? "1" : "0";
+          [["off", "关"], ["on", "开"]].forEach(([value, label]) => {
+            const button = document.createElement("button");
+            button.type = "button";
+            button.className = value + (on === (value === "on") ? " active" : "");
+            button.textContent = label;
+            button.addEventListener("click", () => {
+              toggle.dataset.checked = value === "on" ? "1" : "0";
+              toggle.querySelectorAll("button").forEach((node) => {
+                node.classList.toggle("active", node === button);
+              });
+            });
+            toggle.appendChild(button);
+          });
+          control.appendChild(toggle);
+          row.appendChild(left);
+          row.appendChild(control);
+          box.appendChild(row);
+        });
+      });
+    }
+
+    async function loadSwitches(force = false) {
+      const box = document.getElementById("switchList");
+      if (!box) return;
+      if (!switchItemsCache || force) {
+        box.textContent = "读取中…";
+        try {
+          const payload = objectFrom(await call("config")) || {};
+          switchItemsCache = (payload.items || []).filter((item) => item && item.type === "bool");
+        } catch (error) {
+          box.textContent = "读取失败：" + (error.message || error);
+          return;
+        }
+      }
+      renderSwitches();
     }
     const switchSearch = document.getElementById("switchSearch");
-    if (switchSearch) switchSearch.addEventListener("input", loadSwitches);
+    if (switchSearch) switchSearch.addEventListener("input", renderSwitches);
 
     async function saveSwitches() {
       const box = document.getElementById("switchList");
@@ -2165,7 +2177,7 @@ body{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","N
     }
 
     const tabButtons = Array.from(document.querySelectorAll(".tab[data-tab]"));
-    let settingsGroupFilter = "基础";
+    let settingsGroupFilter = "";
     function showTab(name, group, activeButton) {
       if (!name) return;
       const wrap = document.querySelector(".wrap");
@@ -2192,7 +2204,7 @@ body{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","N
           const search = document.getElementById("settingsSearch");
           if (search) search.value = "";
         }
-        if (group) settingsGroupFilter = group;
+        settingsGroupFilter = group || "";
         if (!configItems.length) loadSettings();
         else renderSettings();
       }
@@ -2923,6 +2935,7 @@ body{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","N
       configItems.forEach((item) => {
         // 参数页只放非布尔配置；所有开关统一收在「开关」页。
         if (!item || item.type === "bool") return;
+        if (settingsGroupFilter && String(item.group || "其他") !== settingsGroupFilter) return;
         if (item.key === "weather_city" || item.key === "weather_city_name") return;
         const haystack = (item.key + " " + (item.description || "") + " " + (item.hint || "")).toLowerCase();
         if (term && !haystack.includes(term)) return;
