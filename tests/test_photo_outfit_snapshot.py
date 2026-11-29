@@ -45,6 +45,23 @@ def test_photo_engine_uses_captured_outfit_instead_of_rereading_schedule():
         and keyword.value.id == "outfit"
         for keyword in prompt_call.keywords
     )
+    assert any(
+        keyword.arg == "snapshot_locked"
+        and isinstance(keyword.value, ast.Constant)
+        and keyword.value.value is True
+        for keyword in prompt_call.keywords
+    )
+
+
+def test_locked_photo_snapshot_does_not_fall_back_to_live_scene_state():
+    tree = _tree("amo_core/media_image/engine.py")
+    final_prompt = _function(tree, "_final_prompt")
+    source = ast.unparse(final_prompt)
+    assert "if snapshot_locked:" in source
+    assert "place = explicit" in source
+    assert "zone_key = str(zone or \"\").strip()" in source
+    assert "if snapshot_locked" in source
+    assert "str(activity or \"\").strip() if snapshot_locked" in source
 
 
 def test_terminal_photo_paths_pass_the_same_scene_outfit_snapshot():
