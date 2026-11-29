@@ -479,13 +479,14 @@ class MiscMixin:
     def _device_wish(self) -> dict:
         """当前最想换的那件（手机/电脑），没有就空 dict。"""
         data = self._devices()
-        moods = {}
+        needs = {}
         try:
-            moods = self.feelings.values() if getattr(self, "feelings", None) else {}
+            state = self.feelings.snapshot() if getattr(self, "feelings", None) else {}
+            needs = state.get("needs") or {}
         except Exception:
-            moods = {}
-        eye = float(moods.get("desire_eye") or 0)
-        mind = float(moods.get("desire_mind") or 0)
+            needs = {}
+        eye = float(needs.get("companionship") or 0)
+        mind = float(needs.get("understanding") or 0)
         phone = data.get("phone") or {}
         pc = data.get("pc") or {}
         if eye >= 70 and self._device_age_days(phone) >= 240:
@@ -547,8 +548,17 @@ class MiscMixin:
             return {}
         payload = payload if isinstance(payload, dict) else {}
         severity = payload.get("severity")
+        physiology = {}
         try:
-            return self.feelings.apply(name, severity=severity)
+            if getattr(self, "state", None) is not None:
+                physiology = self.state.physiology_info()
+        except Exception:
+            physiology = {}
+        try:
+            return self.feelings.apply(
+                name, severity=severity, physiology=physiology,
+                relation_weight=payload.get("relation_weight"),
+            )
         except Exception as exc:
             logger.debug("[amo] 事件 %s 处理失败: %s" % (name, exc))
             return {}
