@@ -1119,6 +1119,9 @@ class SpeechSoundPlugin(Star):
     async def on_llm_request(self, event: AstrMessageEvent, req):
         """把「刚才发过语音」塞进本轮临时上下文，别让她一问三不知。"""
         try:
+            query = str(getattr(event, "message_str", "") or "")
+            if not re.search(r"(刚才|刚刚|上一条|前一句|语音|说了什么|说的什么|还记得|重复一遍|再说一遍)", query):
+                return
             entry = self._state.get("last_voice") or {}
             ts = float(entry.get("ts") or 0)
             if not ts or _now() - ts > 1800:
