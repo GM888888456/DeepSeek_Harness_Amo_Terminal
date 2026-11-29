@@ -719,18 +719,13 @@ class Heartflow:
         """返回新的五轴情绪状态；旧七情六欲只作为底层兼容数据。"""
         return CompactEmotion.from_values(self.load())
 
+    def compact_emotion(self) -> dict:
+        """返回新的五轴情绪状态；旧维度仅用于兼容事件与历史数据。"""
+        return CompactEmotion.from_values(self.load())
+
     def get_prompt_summary(self) -> str:
-        """给模型看的最小情绪摘要；不再注入七情六欲、数字或事件流水账。"""
-        values = self.load()
-        summary = CompactEmotion.summary(values)
-        recent = [
-            str(row.get("note") or "").strip()
-            for row in self.recent(1)
-            if isinstance(row, dict) and str(row.get("note") or "").strip()
-        ]
-        if recent:
-            return summary + "最近变化：" + recent[-1][:36] + "。"
-        return summary
+        """给模型看的最小情绪摘要，不再注入七情六欲明细。"""
+        return CompactEmotion.summary(self.load())
 
 
 
