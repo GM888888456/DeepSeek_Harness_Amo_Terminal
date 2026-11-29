@@ -3,15 +3,28 @@
 
 from __future__ import annotations
 
+import ast
 import os
-import sys
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-if ROOT not in sys.path:
-    sys.path.insert(0, ROOT)
 
-from amo_core.context import ContextMixin
+
+def load_method(source_path, class_name, method_name):
+    with open(os.path.join(ROOT, source_path), encoding="utf-8") as handle:
+        tree = ast.parse(handle.read())
+    for node in tree.body:
+        if isinstance(node, ast.ClassDef) and node.name == class_name:
+            for item in node.body:
+                if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)) and item.name == method_name:
+                    module = ast.Module(body=[item], type_ignores=[])
+                    namespace = {}
+                    exec(compile(ast.fix_missing_locations(module), source_path, "exec"), namespace)
+                    return namespace[method_name]
+    raise AssertionError("%s.%s not found" % (class_name, method_name))
+
+
+DESK_LINE = load_method("amo_core/context.py", "ContextMixin", "_desk_line")
 
 
 class FakeEvent:
@@ -26,7 +39,7 @@ class FakeEvent:
 class DeskContextLeanTest(unittest.TestCase):
     def test_private_chitchat_does_not_load_business_snapshot(self):
         # 过去私聊每轮都会读取并注入公司、财务快照。
-        self.assertEqual(ContextMixin._desk_line(object(), FakeEvent("在吗")), "")
+        self.assertEqual(DESK_LINE(object(), FakeEvent("在吗")), "")
         self.assertEqual(ContextMixin._desk_line(object(), FakeEvent("哈哈哈哈")), "")
 
     def test_group_chitchat_does_not_load_business_snapshot(self):
