@@ -77,3 +77,17 @@ def test_terminal_photo_paths_pass_the_same_scene_outfit_snapshot():
     for call in calls:
         outfit = next((kw for kw in call.keywords if kw.arg == "outfit"), None)
         assert outfit is not None
+
+def test_locked_photo_does_not_randomly_fill_missing_outfit():
+    tree = _tree("amo_core/media_image/engine.py")
+    final_prompt = _function(tree, "_final_prompt")
+    source = ast.unparse(final_prompt)
+    assert "look = scheduled if snapshot_locked else" in source
+    assert "self._daily_look()" in source
+
+
+def test_explicit_photo_scene_cannot_be_overridden_by_prompt_keyword_guess():
+    tree = _tree("amo_core/media_image/engine.py")
+    final_prompt = _function(tree, "_final_prompt")
+    source = ast.unparse(final_prompt)
+    assert "not snapshot_locked and not scene" in source
