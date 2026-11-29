@@ -1775,7 +1775,7 @@ class AmoImageEngine:
             prompt_scene = place_words_scene(prompt)
         except Exception:
             prompt_scene = ""
-        if prompt_scene and prompt_scene != scene and (not locked or not scene):
+        if prompt_scene and prompt_scene != scene and (not locked or (not snapshot_locked and not scene)):
             logger.info("[amo_image] 场景以提示词为准：%s -> %s"
                         % (place or zone_key or "-", prompt_scene[:12]))
             scene = prompt_scene
@@ -1794,7 +1794,9 @@ class AmoImageEngine:
         if _by_car:
             with_prop = False   # 在车上不吃不喝，手里也不拿杯子
         # 穿日程那套时，把发型单独带上（_daily_look 里已经带过，避免重复）
-        look = scheduled or ("" if self._companion() is not None else self._daily_look())
+        # 媒体请求已捕获快照时，空穿搭就代表「当前没有确认穿搭」；不再临时抽取今日穿搭。
+        look = (scheduled if snapshot_locked else
+                (scheduled or ("" if self._companion() is not None else self._daily_look())))
         hairstyle = (str(self._cfg("character_hairstyle", "") or "").strip()
                      if scheduled else "")
         # 每次出图换一个自拍机位/姿势（同一秒内重复才可能撞），别让每张都像同一张
