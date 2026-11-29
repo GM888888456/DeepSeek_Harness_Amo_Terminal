@@ -733,7 +733,10 @@ class ContextMixin:
             *([self._borrow_line(can_ask_money)] if self._borrow_line(can_ask_money) else []),
             *([self._debt_line(can_ask_money)] if self._debt_line(can_ask_money) else []),
             *([self._repay_line(private_chat)] if self._repay_line(private_chat) else []),
-            self._invest_line(),
+            self._invest_line(detailed=bool(re.search(
+                r"(股票|持仓|投资|期货|股市|加仓|减仓|买入|卖出|杠杆|盈亏|浮盈|浮亏|行情|基金|资产|账户|爆仓)",
+                event.message_str or "",
+            ))),
             "【怎么说】地点用口语（“商场餐厅”“家”），不念“城市·地点”；"
             "不点评他这个人（“还算稳”“不添乱”“合格了”这种评语出戏），只接他说的事；日记、日程、账本、记录是真实发生过的事，"
             "里面没有的地点、行程、承诺就是没有，拿不准就按【正在】说；"
@@ -775,8 +778,14 @@ class ContextMixin:
         if not is_group:
             # 2026-11-21：私聊也得知道自己在哪些群、有多少好友、最近谁新来。
             try:
+                _social_query = bool(re.search(
+                    r"(群|群聊|群名|好友|朋友|加群|拉群|加好友|申请好友|谁加了你)",
+                    event.message_str or "",
+                ))
                 for _circle_line in self._circle_context_lines(event, False):
-                    parts.append(_circle_line)
+                    # 私聊不再每轮重复列出所在群；近期新增/申请仍保留，群资料按话题展开。
+                    if _social_query or _circle_line.startswith("【最近】"):
+                        parts.append(_circle_line)
             except Exception as exc:
                 logger.debug("[amo] 社交圈提示失败: %s" % exc)
             parts.extend(self._his_state_lines(umo))
@@ -1079,7 +1088,11 @@ class ContextMixin:
                 )
         except Exception:
             pass
-        relation_network = self._relation_network_text(uid)
+        _relation_query = bool(_mention_lines) or bool(re.search(
+            r"(关系|认识|熟悉|朋友|同事|同学|亲戚|家人|谁和谁|我和|你和|他和|她和)",
+            event.message_str or "",
+        ))
+        relation_network = self._relation_network_text(uid) if _relation_query else ""
         if relation_network:
             parts.append("【关系网】\n" + relation_network)
         if memory_text:
