@@ -1872,8 +1872,8 @@ body{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","N
 
     async function openSettingsFor(term) {
       if (!configItems.length) await loadSettings();
-      const paramButton = document.querySelector('.tabs .tab[data-tab="settings"][data-group="状态"]');
-      showTab("settings", "状态", paramButton);
+      const paramButton = document.querySelector('.tabs .tab[data-tab="settings"]');
+      showTab("settings", null, paramButton);
       const input = document.getElementById("settingsSearch");
       input.value = term;
       input.dispatchEvent(new Event("input"));
