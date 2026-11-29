@@ -40,14 +40,14 @@ class DeskContextLeanTest(unittest.TestCase):
     def test_private_chitchat_does_not_load_business_snapshot(self):
         # 过去私聊每轮都会读取并注入公司、财务快照。
         self.assertEqual(DESK_LINE(object(), FakeEvent("在吗")), "")
-        self.assertEqual(ContextMixin._desk_line(object(), FakeEvent("哈哈哈哈")), "")
+        self.assertEqual(DESK_LINE(object(), FakeEvent("哈哈哈哈")), "")
 
     def test_group_chitchat_does_not_load_business_snapshot(self):
-        self.assertEqual(ContextMixin._desk_line(object(), FakeEvent("早上好", private=False)), "")
+        self.assertEqual(DESK_LINE(object(), FakeEvent("早上好", private=False)), "")
 
     def test_business_topic_still_enters_snapshot_path(self):
         # 相关话题仍保留原有快照能力；在没有部署数据目录时安全返回空。
-        result = ContextMixin._desk_line(object(), FakeEvent("公司今天有什么待批文件"))
+        result = DESK_LINE(object(), FakeEvent("公司今天有什么待批文件"))
         self.assertIsInstance(result, str)
 
 
