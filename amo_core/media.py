@@ -130,15 +130,31 @@ class MediaMixin:
             base = ""
         data = {}
         if base:
-            for name in names:
-                try:
-                    with open(os.path.join(base, name + "_config.json"), "r", encoding="utf-8") as fh:
-                        loaded = json.load(fh)
-                except Exception:
-                    continue
+            # 迁移后的 Terminal 语音配置由 SpeechSoundPlugin 自己持久化到这个文件。
+            # 这里原来只读取旧的 Speech/Speechsound 配置名，导致 provider/api_key/
+            # model_id/default_voice 等关键字段全部丢失；结果就是模型“调用语音”了，
+            # 但 TTS 后端实际上拿到的是空配置。
+            current_name = "DeepSeek_Harness_Amo_Terminal_voice_config"
+            try:
+                with open(os.path.join(base, current_name + ".json"), "r", encoding="utf-8") as fh:
+                    loaded = json.load(fh)
                 if isinstance(loaded, dict) and loaded:
                     data = dict(loaded)
-                    break
+            except Exception:
+                pass
+
+            # 旧配置仅作为迁移兜底：新配置存在时绝不被旧配置覆盖。
+            if not data:
+                for name in names:
+                    try:
+                        with open(os.path.join(base, name + "_config.json"), "r", encoding="utf-8") as fh:
+                            loaded = json.load(fh)
+                    except Exception:
+                        continue
+                    if isinstance(loaded, dict) and loaded:
+                        data = dict(loaded)
+                        break
+
             # 迁移期读取旧媒体插件配置，只补充独立语音配置中不存在的键。
             for legacy_name in ("DeepSeek_Harness_Amo_Relationship", "DeepSeek_Harness_Amo_Image"):
                 try:
