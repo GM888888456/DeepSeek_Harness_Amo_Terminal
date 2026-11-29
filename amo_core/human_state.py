@@ -110,15 +110,24 @@ class HumanState:
         try:
             snapshot = engine.snapshot()
             # 读取时按真实经过时间推进情绪；面板刷新/聊天读取不会冻结情绪。
-            updated_at = float(snapshot.get("updated_at") or time.time())
-            elapsed_minutes = max(0.0, (time.time() - updated_at) / 60.0)
-            if elapsed_minutes >= 1.0:
+            now = time.time()
+            updated_at = float(snapshot.get("updated_at") or now)
+            # 与后台 tick 共用结算游标，避免「面板读取衰减一次、后台 tick 又重复衰减」。
+            last_tick = to_float(self.db.kv_get("heartflow_tick_ts", 0), 0.0)
+            base_ts = max(updated_at, last_tick)
+            elapsed_minutes = max(0.0, (now - base_ts) / 60.0)
+            if 1.0 <= elapsed_minutes <= 24 * 60:
                 sleeping = False
                 try:
-                    sleeping = bool(self.p.sleep and str(getattr(self.p.sleep.phase(), "value", self.p.sleep.phase())) in ("asleep", "night_wake"))
+                    phase = self.p.sleep.phase() if self.p.sleep else None
+                    sleeping = str(getattr(phase, "value", phase)) in ("asleep", "night_wake")
                 except Exception:
                     pass
                 snapshot = engine.decay(elapsed_minutes, sleeping=sleeping)
+                self.db.kv_set("heartflow_tick_ts", now)
+            elif elapsed_minutes > 24 * 60:
+                # 长时间离线不把身体状态一次性推到极端；从当前时刻重新开始结算。
+                self.db.kv_set("heartflow_tick_ts", now)
             body = snapshot.get("body") or {}
             # 仅保留身体字段的只读兼容别名；情绪本身只使用四轴与情绪轨迹。
             snapshot["energy"] = body.get("energy", 65.0)
