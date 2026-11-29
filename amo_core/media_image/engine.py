@@ -1779,22 +1779,29 @@ class AmoImageEngine:
             hour, now.minute, where, desc)
 
     def _final_prompt(self, prompt, context_lines=None, selfie=None,
-                      place=None, activity=None, zone=None, outfit=None):
+                      place=None, activity=None, zone=None, outfit=None,
+                      snapshot_locked=False):
         # 使用请求开始时捕获的穿搭快照；显式传入空字符串也代表「当前没有可确认穿搭」，
         # 不允许生成过程中重新读取日程，避免任务排队期间换装导致提示词漂移。
         scheduled = str(outfit).strip() if outfit is not None else self._scheduled_outfit()
         # 地点/活动由 Amo 给的话就是唯一真相：不再自己读一遍状态，
         # 也不许回落到「上次那张图的场景」（那正是「说在酒店、照片在公园」的来源）。
         explicit = str(place or "").strip()
-        place = explicit or self._scene_place()
-        zone_key = str(zone or "").strip() or self._scene_zone()
+        # draw_for 的场景由 Terminal 在任务入队时捕获：即使值为空，也不能在后台
+        # 重新读取后来变化的日程/地点，更不能回落到上一张照片的场景。
+        if snapshot_locked:
+            place = explicit
+            zone_key = str(zone or "").strip()
+        else:
+            place = explicit or self._scene_place()
+            zone_key = str(zone or "").strip() or self._scene_zone()
         # 2026-11-26（用户口径）：日程「在路上」= 她坐 A8 后排（老周开），照片就该在车里；
         # 地铁/公交/走路除外。车上不拿吃喝。
         _by_car = (str(zone_key or "").lower() == "road") and not any(
             w in str(place or "") for w in ("地铁", "站台", "公交", "人行道", "走"))
         if _by_car and "车上" not in str(place or ""):
             place = "车上（后排）" + (" " + str(place or "") if str(place or "") else "")
-        scene = self._remember_scene(place, strict=bool(explicit), zone=zone_key)
+        scene = self._remember_scene(place, strict=(snapshot_locked or bool(explicit)), zone=zone_key)
         # 日程/Amo 给了地点时，它就是唯一真相：activity 里顺口一句「公司」，
         # 不能把在家的画面改成办公室（2026-11-21 她在家拍出公司）。
         # 只有压根没地点、或地点识别不出场景时，才用提示词里的地点兜底。
@@ -1807,7 +1814,8 @@ class AmoImageEngine:
             logger.info("[amo_image] 场景以提示词为准：%s -> %s"
                         % (place or zone_key or "-", prompt_scene[:12]))
             scene = prompt_scene
-        activity_text = str(activity or "").strip() or self._scene_activity()
+        activity_text = (str(activity or "").strip() if snapshot_locked
+                         else (str(activity or "").strip() or self._scene_activity()))
         # selfie 是 Amo 的明确判定；没给才由我们按提示词推
         selfie_flag = self._is_selfie(prompt, forced=selfie)
         # 2026-11-28（用户：「拍照明明没有提示手拿东西，是不是日程带进去的？」）：
@@ -1939,7 +1947,7 @@ class AmoImageEngine:
             # 拍照只负责生成图片，不在生成过程中触发消费/账本副作用。
             final_prompt = self._final_prompt(prompt, [], selfie=selfie,
                                              place=place, activity=activity, zone=zone,
-                                             outfit=outfit)
+                                             outfit=outfit, snapshot_locked=True)
             chain.step("prompt", chars=len(final_prompt or ""), place=place, zone=zone)
             data = await self._generate(final_prompt)
         except Exception as exc:
