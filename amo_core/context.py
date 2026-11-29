@@ -827,7 +827,7 @@ class ContextMixin:
         try:
             _outfit_line = self._outfit_change_line(
                 uid, (snap.get("activity") or {}).get("outfit"),
-                allowed=(private_chat and str(relation or "") == "相恋"),
+                allowed=(private_chat and str(relation or "") in ("相恋", "恋人")),
                 force=("wardrobe" in capabilities),
             )
             if _outfit_line:
