@@ -228,6 +228,134 @@ def clamp(value: float) -> float:
     return max(0.0, min(100.0, float(value)))
 
 
+class CompactEmotion:
+    """面向模型/界面的新情绪引擎。
+
+    七情六欲不再作为对话状态展示。底层旧维度只负责兼容事件与历史数据；
+    对外统一成 5 个连续轴：愉悦、激活、依恋、压力、精力。
+    数值只用于本地计算，Prompt 只取文字结论。
+    """
+    AXES = ("valence", "arousal", "attachment", "stress", "energy")
+
+    @staticmethod
+    def from_values(values: dict) -> dict:
+        def v(name, default=50.0):
+            try:
+                return float(values.get(name, default))
+            except (TypeError, ValueError):
+                return default
+
+        joy = v("joy")
+        sadness = v("sadness")
+        anger = v("anger")
+        fear = v("fear")
+        love = v("love")
+        disgust = v("disgust")
+        surprise = v("surprise")
+        energy = v("energy", 60.0)
+
+        # -100~100：正负情绪的合成结果；不再让模型分别理解七种情绪。
+        valence = max(-100.0, min(100.0,
+            (joy + love * 0.6 + surprise * 0.15)
+            - (sadness * 0.9 + anger * 0.8 + fear * 0.7 + disgust * 0.5)
+        ))
+        # 0~100：兴奋/紧张/情绪活跃度。
+        arousal = max(0.0, min(100.0,
+            anger * 0.65 + fear * 0.7 + surprise * 0.7 + joy * 0.35
+            + (100.0 - energy) * 0.15
+        ))
+        attachment = max(0.0, min(100.0,
+            love * 0.75 + v("desire_body") * 0.15
+            + v("desire_mind") * 0.15 + v("desire_ear") * 0.10
+        ))
+        stress = max(0.0, min(100.0,
+            anger * 0.35 + fear * 0.45 + sadness * 0.20
+            + (100.0 - energy) * 0.25
+        ))
+
+        return {
+            "valence": round(valence, 1),
+            "arousal": round(arousal, 1),
+            "attachment": round(attachment, 1),
+            "stress": round(stress, 1),
+            "energy": round(max(0.0, min(100.0, energy)), 1),
+        }
+
+    @classmethod
+    def summary(cls, values: dict) -> str:
+        s = cls.from_values(values)
+        val = s["valence"]
+        aro = s["arousal"]
+        att = s["attachment"]
+        stress = s["stress"]
+        energy = s["energy"]
+
+        if val >= 35:
+            tone = "偏开心"
+        elif val >= 10:
+            tone = "偏暖"
+        elif val <= -40:
+            tone = "明显低落"
+        elif val <= -15:
+            tone = "有点低落"
+        else:
+            tone = "平稳"
+
+        if stress >= 70:
+            pressure = "压力高"
+        elif stress >= 45:
+            pressure = "有点绷"
+        else:
+            pressure = "压力低"
+
+        if att >= 72:
+            social = "很黏"
+        elif att >= 52:
+            social = "想靠近"
+        elif att <= 28:
+            social = "想自己待会儿"
+        else:
+            social = "正常亲近"
+
+        if energy <= 25:
+            stamina = "很累"
+        elif energy <= 45:
+            stamina = "有点累"
+        elif energy >= 80:
+            stamina = "精神足"
+        else:
+            stamina = "精力正常"
+
+        if aro >= 75:
+            activation = "情绪很强"
+        elif aro >= 50:
+            activation = "有明显情绪"
+        else:
+            activation = "情绪平缓"
+
+        # 一句话给模型：不暴露维度名，不报数字，不讲推导过程。
+        return "情绪：%s，%s，%s，%s，%s。" % (
+            tone, activation, social, pressure, stamina
+        )
+
+    @classmethod
+    def word(cls, values: dict) -> str:
+        s = cls.from_values(values)
+        if s["stress"] >= 75:
+            return "紧绷"
+        if s["valence"] <= -40:
+            return "低落"
+        if s["attachment"] >= 75:
+            return "黏人"
+        if s["valence"] >= 45 and s["arousal"] >= 45:
+            return "开心"
+        if s["energy"] <= 28:
+            return "疲惫"
+        if s["valence"] < -15:
+            return "不太开心"
+        return "平静"
+
+
 class Heartflow:
     """数值仓库 + 纯加减法。调用方负责决定「发生了什么」。"""
 
@@ -587,34 +715,23 @@ class Heartflow:
         raw = 0.6 * strong + 0.4 * average - penalty
         return clamp(raw) / 100.0
 
+    def compact_emotion(self) -> dict:
+        """返回新的五轴情绪状态；旧七情六欲只作为底层兼容数据。"""
+        return CompactEmotion.from_values(self.load())
+
     def get_prompt_summary(self) -> str:
-        """给模型看的一段：常数值 + 极端值的内心戏。"""
+        """给模型看的最小情绪摘要；不再注入七情六欲、数字或事件流水账。"""
         values = self.load()
-        parts = []
-        parts.append("七情：%s" % "、".join(
-            "%s%.0f" % (name_cn(item), values[item.value]) for item in Emotion))
-        lines = []
-        for dim in DIMENSIONS:
-            value = values[dim.value]
-            if value > HIGH:
-                lines.append(INNER_VOICE.get((dim, "high")) or ("我现在%s很强。" % name_cn(dim)))
-            elif value < LOW:
-                lines.append(INNER_VOICE.get((dim, "low")) or ("我现在%s几乎没有了。" % name_cn(dim)))
-        if lines:
-            parts.append("（内心：%s）" % " ".join(lines[:4]))
-        # 情绪是流动的：把「此刻的正常水平」也告诉她，她才知道自己现在算偏高还是偏低，
-        # 而不是把 95 当成常态、每一轮都表现得像打了鸡血。
-        try:
-            base = self.drift_baseline()
-            parts.append("（此刻心里的常态大约 %.0f 分，偏离常态才是情绪。）" % base)
-        except Exception:
-            pass
-        reasons = [row.get("note") for row in self.recent(3) if str(row.get("note") or "").strip()]
-        if reasons:
-            parts.append("（最近发生：%s。情绪就是从这些事来的，会慢慢散掉——"
-                         "不用一直挂在刚才那件事上。）"
-                         % "；".join(reasons[-3:]))
-        return "\n".join(parts)
+        summary = CompactEmotion.summary(values)
+        recent = [
+            str(row.get("note") or "").strip()
+            for row in self.recent(1)
+            if isinstance(row, dict) and str(row.get("note") or "").strip()
+        ]
+        if recent:
+            return summary + "最近变化：" + recent[-1][:36] + "。"
+        return summary
+
 
 
 _NAMES = {
