@@ -104,7 +104,12 @@ class HumanState:
         if engine is None:
             return {}
         try:
-            return engine.snapshot()
+            snapshot = engine.snapshot()
+            body = snapshot.get("body") or {}
+            # 仅保留身体字段的只读兼容别名；不再暴露七情六欲维度。
+            snapshot["energy"] = body.get("energy", 65.0)
+            snapshot["hunger"] = body.get("hunger", 30.0)
+            return snapshot
         except Exception as exc:
             logger.debug("[amo] 读取情绪快照失败: %s" % exc)
             return {}
