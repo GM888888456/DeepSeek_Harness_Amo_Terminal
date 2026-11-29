@@ -52,7 +52,7 @@ AXIS_DEFAULTS = {"valence": 8.0, "arousal": 32.0, "agency": 12.0, "affinity": 62
 NEED_DEFAULTS = {
     "companionship": 12.0, "reassurance": 8.0, "understanding": 10.0,
     "closeness": 14.0, "autonomy": 35.0, "rest": 12.0,
-    "expression": 8.0, "resolution": 5.0,
+    "expression": 8.0, "resolution": 5.0, "comfort": 8.0,
 }
 BODY_DEFAULTS = {"hunger": 30.0, "energy": 65.0}
 EMOTION_META = {
@@ -74,6 +74,8 @@ EMOTION_META = {
     "curiosity": ("好奇", 0.2, 0.7, 1.0),
     "confusion": ("困惑", -0.1, 0.5, 1.5),
     "surprise": ("惊讶", 0.1, 1.0, 0.5),
+    "amusement": ("觉得好笑", 0.5, 0.6, 1.5),
+    "anticipation": ("期待", 0.4, 0.6, 2.5),
     "fatigue": ("疲惫", -0.2, -0.6, 3.0),
     "relief": ("释然", 0.7, -0.3, 2.0),
 }
@@ -123,7 +125,7 @@ LEGACY_EMOTION_MAP = {
 }
 LEGACY_NEED_MAP = {
     "desire_eye": "companionship", "desire_ear": "reassurance",
-    "desire_nose": "closeness", "desire_tongue": "comfort",
+    "desire_nose": "comfort", "desire_tongue": "comfort",
     "desire_body": "closeness", "desire_mind": "understanding",
 }
 
