@@ -129,3 +129,28 @@ def test_manual_photo_path_completes_outfit_before_sending_snapshot():
     source = ast.unparse(method)
     assert "outfit = self._complete_outfit" in source
     assert "scene['outfit'] = outfit" in source
+
+
+def test_locked_photo_snapshot_does_not_overwrite_global_scene_state():
+    tree = _tree("amo_core/media_image/engine.py")
+    final_prompt = _function(tree, "_final_prompt")
+    source = ast.unparse(final_prompt)
+    assert "match_scene(place, zone=zone_key) if snapshot_locked" in source
+    assert "self._remember_scene(place, strict=bool(explicit), zone=zone_key)" in source
+
+
+def test_photo_archive_receives_the_same_outfit_snapshot_used_for_generation():
+    tree = _tree("amo_core/media_image/engine.py")
+    draw_for = _function(tree, "draw_for")
+    archive_call = next(
+        node for node in ast.walk(draw_for)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "_archive_self_photo"
+    )
+    assert any(
+        keyword.arg == "outfit_snapshot"
+        and isinstance(keyword.value, ast.Name)
+        and keyword.value.id == "outfit"
+        for keyword in archive_call.keywords
+    )
