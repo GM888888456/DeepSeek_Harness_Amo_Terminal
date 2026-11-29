@@ -611,8 +611,8 @@
   "memory_inject_max_chars": {
     "type": "int",
     "description": "【注入】每轮记忆最多多少个字",
-    "hint": "防止一次塞太多记忆挤占对话；按行截断，默认 1200 字。",
-    "default": 1200
+    "hint": "防止一次塞太多记忆挤占对话；按行截断，默认 600 字。",
+    "default": 600
   },
   "milestone_enabled": {
     "type": "bool",
