@@ -305,10 +305,28 @@ class LLMService:
                 await self._probe_aux_once(route)
             except Exception:
                 pass
-        provider = await self._aux_provider(route)
-        using_aux = provider is not None
-        if provider is None:
-            provider = await self.provider(umo)
+        # 模型路由本身也可能抛出框架级错误（例如 “All chat models failed”
+        # / “client has been closed”）。这类错误绝不能冒泡到聊天链路，更不能被
+        # 当成正常回复继续进入记忆、润色或发送阶段。
+        try:
+            provider = await self._aux_provider(route)
+            using_aux = provider is not None
+            if provider is None:
+                provider = await self.provider(umo)
+        except Exception as exc:
+            try:
+                from .llm_guard import classify_error_detail, log_llm_blocked
+            except Exception:
+                classify_error_detail = None
+                log_llm_blocked = None
+            try:
+                if log_llm_blocked is not None:
+                    log_llm_blocked(exc, provider="router", model="unknown", route=str(kind))
+                else:
+                    logger.warning("[amo] LLM 路由异常已拦截：%s", exc)
+            except Exception:
+                pass
+            return ""
         if provider is None:
             return ""
         try:
