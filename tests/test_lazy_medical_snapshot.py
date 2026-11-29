@@ -29,9 +29,27 @@ def test_endocrine_snapshot_is_optional():
 
 def test_chat_context_gates_full_medical_snapshot_by_intent_or_existing_illness():
     tree = _tree("amo_core/context.py")
-    source = ast.unparse(_method(tree, "_dynamic_context"))
+    method = _method(tree, "_dynamic_context")
+    source = ast.unparse(method)
     assert 'known_sick = bool(self.state.health_info().get("sick"))' in source
-    assert 'include_physiology=("medical" in capabilities or known_sick)' in source
+    call = next(
+        node for node in ast.walk(method)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "snapshot"
+    )
+    keyword = next(kw for kw in call.keywords if kw.arg == "include_physiology")
+    assert isinstance(keyword.value, ast.BoolOp)
+    assert any(
+        isinstance(node, ast.Name) and node.id == "known_sick"
+        for node in ast.walk(keyword.value)
+    )
+    assert any(
+        isinstance(node, ast.Compare)
+        and any(isinstance(op, ast.In) for op in node.ops)
+        and any(isinstance(item, ast.Name) and item.id == "capabilities" for item in node.comparators)
+        for node in ast.walk(keyword.value)
+    )
 
 
 def test_period_status_uses_short_cache():
