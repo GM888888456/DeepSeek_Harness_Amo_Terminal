@@ -35,10 +35,12 @@ from . import his_names  # 「他」的称呼表（不写死人名）
 from .util import *
 try:
     from .physiology import PhysiologyAdapter
+    from .emotion_engine import LEGACY_EMOTION_MAP, LEGACY_NEED_MAP
     from .emotion_interpreter import EmotionInterpreter
 except ImportError:
     try:
         from physiology import PhysiologyAdapter
+        from emotion_engine import LEGACY_EMOTION_MAP, LEGACY_NEED_MAP
         from emotion_interpreter import EmotionInterpreter
     except Exception:
         PhysiologyAdapter = EmotionInterpreter = None  # noqa: F401,F403  用到：clamp, md5_int, schedule_category_feel, to_float, to_int
