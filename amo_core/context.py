@@ -407,85 +407,109 @@ class ContextMixin:
             return []
 
     def _world_state_update_from_message(self, event, uid):
-        """把本轮明确事实沉淀成「当天世界状态」，不再只依赖聊天历史。"""
+        """把本轮明确事实沉淀成当天/未来世界状态；历史记忆不得覆盖当前明确事实。"""
         try:
             text = str(getattr(event, "message_str", "") or "").strip()
             if not text or not uid:
                 return
+            now = int(now_ts())
             day = today_str()
             key = "world_state:%s" % str(uid)
             state = self.db.kv_get(key, {}) or {}
-            if not isinstance(state, dict):
-                state = {}
-            if str(state.get("day") or "") != day:
-                state = {"day": day}
+            if not isinstance(state, dict) or str(state.get("day") or "") != day:
+                state = {"day": day, "timeline": []}
 
-            # 工作状态：明确陈述优先级最高，并在当天持续有效；“今天加班”不能只活在聊天记录里。
-            if re.search(r"(今天|今晚|下午|晚上)?(?:还要|需要|得|要)?加班", text):
-                state["work_status"] = "overtime"
+            # 先保存“上一条用户消息”的时间，再更新本轮时间。
+            previous_at = to_int(state.get("last_user_message_at"))
+            state["previous_user_message_at"] = previous_at
+            state["last_user_message_at"] = now
+            if previous_at:
+                state["message_gap_seconds"] = max(0, now - previous_at)
+
+            # 相对日期只决定“哪一天”的状态，不能把“明天加班”污染成今天加班。
+            target_day = day
+            if re.search(r"(明天|明儿)", text):
+                try:
+                    target_day = (datetime.strptime(day, "%Y-%m-%d") + timedelta(days=1)).strftime("%Y-%m-%d")
+                except Exception:
+                    target_day = day
+            elif re.search(r"后天", text):
+                try:
+                    target_day = (datetime.strptime(day, "%Y-%m-%d") + timedelta(days=2)).strftime("%Y-%m-%d")
+                except Exception:
+                    target_day = day
+            elif re.search(r"(昨天|昨晚|前天)", text):
+                target_day = ""
+
+            # 工作事实：只处理“今天/现在”的明确陈述；未来计划单独存，不改当前状态。
+            explicit_work = ""
+            if target_day == day and not re.search(r"(明天|明儿|后天|昨天|昨晚|前天)", text):
+                if re.search(r"(今天|今晚|下午|晚上)?(?:还要|需要|得|要)?加班", text):
+                    explicit_work = "overtime"
+                elif re.search(r"(我)?(?:已经|刚刚|刚)?下班(?:了|啦)?", text) or re.search(r"我下班了", text):
+                    explicit_work = "off_work"
+                elif re.search(r"(今天|现在|这会儿)(?:在)?上班|我在上班|我还在上班", text):
+                    explicit_work = "working"
+
+            if explicit_work:
+                # 当前明确事实是最高优先级；旧 memory / 旧时间线不得把它改回去。
+                state["work_status"] = explicit_work
                 state["work_source"] = "explicit"
-                state["work_updated_at"] = int(now_ts())
+                state["work_updated_at"] = now
                 state["work_valid_until"] = day + "T23:59:59"
-            elif re.search(r"(今天|今晚)?(?:已经)?下班(?:了|啦)?(?:了)?(?:到家|回家)?", text) or re.search(r"我下班了", text):
-                state["work_status"] = "off_work"
-                state["work_source"] = "explicit"
-                state["work_updated_at"] = int(now_ts())
-                state["work_valid_until"] = day + "T23:59:59"
-            elif re.search(r"(今天|现在|这会儿)(?:在)?上班|我在上班|我还在上班", text):
-                state["work_status"] = "working"
-                state["work_source"] = "explicit"
-                state["work_updated_at"] = int(now_ts())
-                state["work_valid_until"] = day + "T23:59:59"
+            elif target_day and target_day != day and re.search(r"(加班|上班|下班)", text):
+                plan = state.get("work_plan") or {}
+                if not isinstance(plan, dict):
+                    plan = {}
+                plan[target_day] = {
+                    "status": "overtime" if "加班" in text else ("off_work" if "下班" in text else "working"),
+                    "source": "explicit",
+                    "updated_at": now,
+                }
+                state["work_plan"] = plan
 
             # 用户主动说出所在城市时，写入当天空间事实。只认明确句式，避免从闲聊地名误判。
             city_names = ("金华","贵阳","杭州","上海","北京","广州","深圳","成都","重庆","东莞","苏州","南京","武汉","西安","长沙","昆明","厦门","福州","宁波","温州","台州","义乌","绍兴","嘉兴","合肥","南昌","济南","青岛","郑州","天津","大连","沈阳","长春","哈尔滨","海口","珠海","佛山","中山","惠州","香港","澳门")
             city_hit = ""
-            m = re.search(r"(?:我|我现在|我人在|我在)\s*(%s)" % "|".join(map(re.escape, city_names)), text)
+            m = re.search(r"(?:我|我现在|我人在|我在)\\s*(%s)" % "|".join(map(re.escape, city_names)), text)
             if m:
                 city_hit = m.group(1)
             if city_hit:
                 state["user_city"] = city_hit
                 state["user_city_source"] = "explicit"
-                state["user_city_updated_at"] = int(now_ts())
+                state["user_city_updated_at"] = now
                 self.db.kv_set("he_city", city_hit)
 
-            # 角色自己的城市以已有真源为准；只有明确配置/档案存在时才建立空间关系。
             role_city = str(self.db.kv_get("his_city", "") or "").strip()
             if role_city:
                 state["role_city"] = role_city
 
-            # 只记录“明确事实”，形成当天短时间线；模型不必从几十条原始聊天里自己重建因果。
-            if text:
+            # 时间线只记录“本轮新确认的事实”，不能因为当前状态仍是 overtime
+            # 就把之后每一句普通聊天都伪装成“加班事件”。
+            event_type = ""
+            if explicit_work == "overtime":
+                event_type = "work_overtime"
+            elif explicit_work == "off_work":
+                event_type = "work_off"
+            elif explicit_work == "working":
+                event_type = "work"
+            elif city_hit:
+                event_type = "location"
+            if event_type:
                 timeline = state.get("timeline") or []
                 if not isinstance(timeline, list):
                     timeline = []
-                event_type = ""
-                if state.get("work_status") == "overtime":
-                    event_type = "work_overtime"
-                elif state.get("work_status") == "off_work":
-                    event_type = "work_off"
-                elif state.get("work_status") == "working":
-                    event_type = "work"
-                if city_hit:
-                    event_type = "location"
-                if event_type:
-                    now_value = int(now_ts())
-                    item = {
-                        "ts": now_value,
-                        "type": event_type,
-                        "text": text[:120],
-                    }
-                    # 同一轮重复进入上下文时不要无限追加相同事件。
-                    if not timeline or str(timeline[-1].get("text") or "") != item["text"]:
-                        timeline.append(item)
-                    state["timeline"] = timeline[-12:]
-            state["last_user_message_at"] = int(now_ts())
+                item = {"ts": now, "type": event_type, "text": text[:120]}
+                if not timeline or str(timeline[-1].get("text") or "") != item["text"]:
+                    timeline.append(item)
+                state["timeline"] = timeline[-12:]
+
             self.db.kv_set(key, state)
         except Exception as exc:
             logger.debug("[world_state] 写入当天状态失败: %s" % exc)
 
     def _world_state_line(self, uid):
-        """给模型一份短、确定、带有效期的世界状态；优先级高于普通记忆。"""
+        """给模型一份短、确定、带有效期的世界状态；当前明确事实优先于历史记忆。"""
         try:
             day = today_str()
             state = self.db.kv_get("world_state:%s" % str(uid), {}) or {}
@@ -493,15 +517,31 @@ class ContextMixin:
                 return ""
             lines = []
             work = str(state.get("work_status") or "")
+            source = str(state.get("work_source") or "")
+            updated_at = to_int(state.get("work_updated_at"))
+            gap = to_int(state.get("message_gap_seconds"))
+
             if work == "overtime":
-                lines.append("今天用户明确说了要加班；只要今天还没有明确说下班，就把未回复优先理解为正在忙工作，不要无故问“为什么不理我”。")
+                lines.append("今天用户明确说了要加班；这是当前有效状态。只要今天还没有新的明确“下班”，旧记忆里的“在家/闲着/不忙”都不能覆盖它。")
+                if gap >= 30 * 60:
+                    lines.append("他上一条消息距本轮约 %d 分钟；在“加班”状态下，这段沉默优先解释为工作忙，不要无故理解成故意不理你。" % max(1, gap // 60))
             elif work == "working":
-                lines.append("今天用户明确说自己在上班；未回复优先按工作中处理。")
+                lines.append("今天用户明确说自己在上班；这是当前有效状态。未回复优先按工作中处理，不要无故理解成故意不理你。")
             elif work == "off_work":
-                lines.append("用户已经明确说今天下班了；不要再把他当成还在上班。")
+                lines.append("用户已经明确说今天下班了；这是当前有效状态。不要再把他当成还在上班。")
+            elif source == "explicit":
+                lines.append("今天没有新的工作状态确认；不要拿旧记忆猜他现在是否在上班。")
+
+            # 明确说明状态新鲜度：模型只能把“当前状态”当现在，历史事实只能当历史。
+            if updated_at:
+                try:
+                    age_min = max(0, (int(now_ts()) - updated_at) // 60)
+                    lines.append("当前工作状态最后一次由他明确说出是在约 %d 分钟前；除非他再次明确改口，不要自己改状态。" % age_min)
+                except Exception:
+                    pass
+
             user_city = str(state.get("user_city") or "").strip()
             role_city = str(state.get("role_city") or "").strip()
-            # 给模型当前时间语义，而不是只给一个“今天”标签。
             try:
                 now_dt = datetime.now().astimezone()
                 lines.append("当前时间：%s，%s。" % (now_dt.strftime("%H:%M"), "上午" if now_dt.hour < 12 else ("下午" if now_dt.hour < 18 else "晚上")))
@@ -509,12 +549,23 @@ class ContextMixin:
                 pass
             if user_city and role_city:
                 if user_city != role_city:
-                    lines.append("空间事实：用户在%s，角色在%s，不在同一城市；涉及见面、带东西、送东西、顺路等现实行为，先检查距离，不能默认人在身边。" % (user_city, role_city))
+                    lines.append("空间事实：用户在%s，角色在%s，不在同一城市；涉及见面、带东西、送东西、顺路等现实行为，先检查距离，不能默认人在身边。")
                 else:
-                    lines.append("空间事实：用户和角色当前都在%s。" % user_city)
+                    lines.append("空间事实：用户和角色当前都在%s；同城也不等于就在身边，涉及到家/见面仍需结合日程。")
             elif user_city:
-                lines.append("空间事实：用户当前明确在%s；角色所在地没有足够可靠的新事实，不要擅自假设两人同城。" % user_city)
-            # 时间线只放极短的“事实索引”，不把原始聊天重新塞回模型。
+                lines.append("空间事实：用户当前明确在%s；角色所在地没有足够可靠的新事实，不要擅自假设两人同城。")
+
+            plan = state.get("work_plan") or {}
+            if isinstance(plan, dict):
+                future = []
+                for d_, item in sorted(plan.items()):
+                    if d_ > day and isinstance(item, dict):
+                        status = str(item.get("status") or "")
+                        label = "加班" if status == "overtime" else ("上班" if status == "working" else "下班")
+                        future.append("%s：%s" % (d_, label))
+                if future:
+                    lines.append("未来已确认计划：" + "；".join(future[-3:]))
+
             timeline = state.get("timeline") or []
             if isinstance(timeline, list) and timeline:
                 recent = []
@@ -531,7 +582,8 @@ class ContextMixin:
                         recent.append("%s %s" % ((hm + " " if hm else ""), raw))
                 if recent:
                     lines.append("【今日已确认事实】" + "；".join(recent))
-            return "【世界状态·当天有效】\n" + "\n".join(lines) if lines else ""
+            lines.append("【状态优先级】本轮/当天明确事实 > 同日状态 > 带日期的历史记忆 > 普通聊天历史。历史记忆不得反向改写当前状态。")
+            return "【世界状态·当天有效】\n" + "\n".join(lines)
         except Exception:
             return ""
 
