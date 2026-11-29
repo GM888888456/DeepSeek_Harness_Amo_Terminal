@@ -1728,12 +1728,13 @@ class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, Repl
             # STICKER_SKIP 2026-11-26（用户口径）：别人发的表情包不用读、不用回。
             # 只有「除了表情/图片之外一个字都没有」才算；带字的消息照常处理。
             try:
-                if not event.is_private_chat():
-                    _no_text = __import__("re").sub(
-                        r"\[[^\]]{1,14}\]|<image_caption>.*?</image_caption>", "", raw_text or "").strip()
-                    if (not _no_text) and __import__("re").search(r"\[表情|\[图片|<image_caption>", raw_text or ""):
-                        logger.debug("[amo] 纯表情包，不回：%s" % (raw_text or "")[:30])
-                        return
+                _no_text = __import__("re").sub(
+                    r"\[[^\]]{1,14}\]|<image_caption>.*?</image_caption>", "", raw_text or "").strip()
+                if (not _no_text) and __import__("re").search(
+                    r"\[表情|\[动画表情|\[GIF\]|<image_caption>", raw_text or ""
+                ):
+                    logger.debug("[amo] 纯表情包，不回也不读：%s" % (raw_text or "")[:30])
+                    return
             except Exception as _st_exc:
                 logger.debug("[amo] 表情包判定失败: %s" % _st_exc)
             # GROUP_PREFILTER 2026-11-26：省 token——群聊里没信息量的短消息不进主模型。
@@ -2388,47 +2389,78 @@ class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, Repl
                 + caption[:120])
 
     async def _caption_images(self, event, req):
-        """当轮图片先转述成一句话，再把图片摘掉：模型看文字，历史不背 base64。"""
+        """图片按需转述；表情包/贴纸永不走视觉模型，避免白烧一次 vision token。"""
         try:
+            raw = str(getattr(event, "message_str", "") or "")
+            has_face = bool(re.search(
+                r"\[表情[^\]]*\]|\[动画表情[^\]]*\]|\[GIF\]|<face>|<sticker>",
+                raw, re.I
+            ))
+            if not has_face:
+                try:
+                    for comp in getattr(getattr(event, "message_obj", None), "message", None) or []:
+                        name = type(comp).__name__.lower()
+                        if "face" in name or "sticker" in name:
+                            has_face = True
+                            break
+                except Exception:
+                    pass
+
+            # 表情包不是信息源：即使旁边带文字，也不读取表情本身。
+            if has_face:
+                self._strip_context_images(req)
+                self._last_image_caption = ""
+                self._last_image_caption_at = 0
+                logger.debug("[amo] 检测到表情包：跳过视觉读取")
+                return
+
             urls = list(getattr(req, "image_urls", None) or [])
             self._strip_context_images(req)
             if not urls:
                 return
+
             provider = None
             try:
-                # 拉取当前对话模型，别写死供应商 id
                 provider = await self.context.get_using_provider_async(event.unified_msg_origin)
             except Exception:
                 provider = None
             if provider is None:
                 return
-            prompt = ("用中文客观描述这张图：谁在做什么、场景、衣着、神态、画面里的文字。"
-                      "不要添加图里没有的内容，不要评价，120 字以内。")
-            resp = await provider.text_chat(prompt=prompt, image_urls=urls,
-                                            # AstrBot 4.29.4：不传就是 0，会被兜成 1 还打 WARN；这里显式给 2
-                                            request_max_retries=2)
+
+            prompt = (
+                "用中文客观描述这张图：主体、场景、文字；只说看得到的内容，120 字以内。"
+            )
+            resp = await provider.text_chat(
+                prompt=prompt,
+                image_urls=urls,
+                request_max_retries=2,
+            )
             text = (getattr(resp, "completion_text", "") or "").strip()
             if not text:
                 return
             if TextPart is not None:
                 try:
                     req.extra_user_content_parts.append(
-                        TextPart(text="<image_caption>%s</image_caption>" % text))
+                        TextPart(text="<image_caption>%s</image_caption>" % text)
+                    )
                 except Exception:
-                    req.extra_user_content_parts.append(
-                        {"type": "text", "text": "<image_caption>%s</image_caption>" % text,
-                         "_no_save": True})
+                    req.extra_user_content_parts.append({
+                        "type": "text",
+                        "text": "<image_caption>%s</image_caption>" % text,
+                        "_no_save": True,
+                    })
             else:
-                req.extra_user_content_parts.append(
-                    {"type": "text", "text": "<image_caption>%s</image_caption>" % text,
-                     "_no_save": True})
+                req.extra_user_content_parts.append({
+                    "type": "text",
+                    "text": "<image_caption>%s</image_caption>" % text,
+                    "_no_save": True,
+                })
             try:
-                import time as _time
                 self._last_image_caption = text
-                self._last_image_caption_at = _time.time()
+                self._last_image_caption_at = time.time()
             except Exception:
                 pass
-            logger.debug("[amo] 图片已转述 %d 张：%s" % (len(urls), text[:60]))
+            logger.debug("[amo] 图片转述 %d 张：%s" % (len(urls), text[:60]))
         except Exception as exc:
             logger.debug("[amo] 图片转述失败: %s" % exc)
 
