@@ -197,7 +197,10 @@ class Heartflow:
             state["body"]["energy"] = _clamp(legacy.get("energy", 65.0))
             state["axes"]["valence"] = _signed(state["axes"]["valence"])
             state["axes"]["arousal"] = _clamp(state["axes"]["arousal"])
-        self._save_state(state)
+        try:
+            self.db.kv_set(self.KEY, state)
+        except Exception:
+            pass
         return state
 
     def _save_state(self, state=None):
@@ -350,9 +353,9 @@ class Heartflow:
             name = str(getattr(key, "value", key))
             if name in LEGACY_EMOTION_MAP:
                 tag, valence, arousal = LEGACY_EMOTION_MAP[name]
-                self._upsert_emotion(self._state, tag, abs(delta), note or "互动事件", now)
+                self._upsert_emotion(self._state, tag, delta, note or "互动事件", now)
                 axes["valence"] = _signed(axes["valence"] + valence * delta * 0.55)
-                axes["arousal"] = _clamp(axes["arousal"] + arousal * abs(delta) * 0.35)
+                axes["arousal"] = _clamp(axes["arousal"] + arousal * delta * 0.35)
             elif name in LEGACY_NEED_MAP:
                 need = LEGACY_NEED_MAP[name]
                 self._state["needs"][need] = _clamp(self._state["needs"].get(need, 0) + delta)
