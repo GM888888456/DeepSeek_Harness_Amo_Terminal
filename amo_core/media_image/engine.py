@@ -1779,8 +1779,10 @@ class AmoImageEngine:
             hour, now.minute, where, desc)
 
     def _final_prompt(self, prompt, context_lines=None, selfie=None,
-                      place=None, activity=None, zone=None):
-        scheduled = self._scheduled_outfit()
+                      place=None, activity=None, zone=None, outfit=None):
+        # 使用请求开始时捕获的穿搭快照；显式传入空字符串也代表「当前没有可确认穿搭」，
+        # 不允许生成过程中重新读取日程，避免任务排队期间换装导致提示词漂移。
+        scheduled = str(outfit).strip() if outfit is not None else self._scheduled_outfit()
         # 地点/活动由 Amo 给的话就是唯一真相：不再自己读一遍状态，
         # 也不许回落到「上次那张图的场景」（那正是「说在酒店、照片在公园」的来源）。
         explicit = str(place or "").strip()
@@ -1904,7 +1906,8 @@ class AmoImageEngine:
 
     async def draw_for(self, umo: str, uid: str = "", prompt: str = "",
                        selfie: bool | None = None, place: str = "",
-                       activity: str = "", zone: str = "") -> bytes | None:
+                       activity: str = "", zone: str = "",
+                       outfit: str | None = None) -> bytes | None:
         """给别的插件（陪伴）用的公开出图接口：不接事件，直接返回图片字节。
 
         失败/关闭/空提示词一律返回 None，绝不抛异常——调用方按「没画出来」处理即可。
@@ -1935,7 +1938,8 @@ class AmoImageEngine:
             # 媒体任务不读取聊天历史，也不调用聊天记忆；只使用本次请求和可信场景状态。
             # 拍照只负责生成图片，不在生成过程中触发消费/账本副作用。
             final_prompt = self._final_prompt(prompt, [], selfie=selfie,
-                                             place=place, activity=activity, zone=zone)
+                                             place=place, activity=activity, zone=zone,
+                                             outfit=outfit)
             chain.step("prompt", chars=len(final_prompt or ""), place=place, zone=zone)
             data = await self._generate(final_prompt)
         except Exception as exc:
