@@ -189,66 +189,41 @@ class HumanState:
         return rel
 
     def feel_text(self) -> str:
-        """把七情六欲写成一句人话（提示词用）。"""
+        """模型只看新的五轴情绪结论，不再看七情六欲明细。"""
         feel = self.feel_snapshot()
         if not feel:
-            return "心情：平常（心流没开）。"
-        base = to_float(feel.get("base"), 34.0)
-
-        def dev(key):
-            return to_float(feel.get(key), base) - base
-
-        words = []
-        if dev("anger") >= 18:
-            words.append("有点上火，容易不耐烦")
-        elif dev("anger") >= 9:
-            words.append("有一点点烦")
-        if dev("sadness") >= 15:
-            words.append("低落")
-        if dev("fear") >= 15:
-            words.append("心里发虚、有点慌")
-        if dev("love") >= 16:
-            words.append("很想他、黏人")
-        if dev("joy") >= 14:
-            words.append("开心")
-        if dev("surprise") >= 15:
-            words.append("被惊到")
-        energy = to_float(feel.get("energy"), 60.0)
-        hunger = to_float(feel.get("hunger"), 40.0)
-        if energy < 28:
-            words.append("很累")
-        elif energy > 82:
-            words.append("精神很足")
-        if hunger > 72:
-            words.append("饿")
-        desires = [(key, value) for key, value in feel.items() if key.startswith("desire_")]
-        if desires:
-            top_key, top_value = max(desires, key=lambda item: to_float(item[1], base) - base)
-            if to_float(top_value, base) - base >= 12:
-                words.append("最想要的是%s" % self.FEEL_NAMES.get(top_key, top_key))
-        state = "、".join(words) if words else "和平常一样，没什么起伏"
-        return (
-            "心情（七情六欲，0-100，此刻常态约 %.0f）：%s。"
-            "离常态远近才是情绪；不用报数字，也别把常态当成心情好。" % (base, state)
-        )
+            return "情绪：平稳。"
+        try:
+            from ..heartflow import CompactEmotion
+        except Exception:
+            try:
+                from heartflow import CompactEmotion
+            except Exception:
+                CompactEmotion = None
+        if CompactEmotion is not None:
+            try:
+                return CompactEmotion.summary(feel)
+            except Exception:
+                pass
+        return "情绪：平稳。"
 
     def feel_word(self) -> str:
-        """一个词概括她此刻的心情（提示词里想省字数时用）。"""
-        rel = self.feel_rel()
-        if not rel:
+        """一个词概括当前情绪，供门控逻辑使用。"""
+        feel = self.feel_snapshot()
+        if not feel:
             return "平静"
-        if rel.get("anger", 50.0) >= 62:
-            return "烦躁"
-        if rel.get("sadness", 50.0) >= 62:
-            return "低落"
-        if rel.get("fatigue", 40.0) >= 68:
-            return "累"
-        if rel.get("love", 50.0) >= 66:
-            return "黏人"
-        if rel.get("joy", 50.0) >= 64 or rel.get("surprise", 50.0) >= 66:
-            return "开心"
-        if rel.get("fear", 50.0) >= 62:
-            return "不安"
+        try:
+            from ..heartflow import CompactEmotion
+        except Exception:
+            try:
+                from heartflow import CompactEmotion
+            except Exception:
+                CompactEmotion = None
+        if CompactEmotion is not None:
+            try:
+                return CompactEmotion.word(feel)
+            except Exception:
+                pass
         return "平静"
 
     # ---------- 生理期 ----------
