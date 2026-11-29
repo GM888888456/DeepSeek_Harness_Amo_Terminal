@@ -19,19 +19,9 @@ def _function(tree, name):
 def test_photo_engine_uses_captured_outfit_instead_of_rereading_schedule():
     tree = _tree("amo_core/media_image/engine.py")
     final_prompt = _function(tree, "_final_prompt")
-    scheduled = next(
-        node for node in final_prompt.body
-        if isinstance(node, ast.Assign)
-        and any(isinstance(t, ast.Name) and t.id == "scheduled" for t in node.targets)
-    )
-    assert isinstance(scheduled.value, ast.IfExp)
-    assert isinstance(scheduled.value.test, ast.Compare)
-    assert isinstance(scheduled.value.body, ast.Call)
-    assert isinstance(scheduled.value.body.func, ast.Attribute)
-    assert scheduled.value.body.func.attr == "strip"
-    assert isinstance(scheduled.value.orelse, ast.Call)
-    assert isinstance(scheduled.value.orelse.func, ast.Attribute)
-    assert scheduled.value.orelse.func.attr == "_scheduled_outfit"
+    source = ast.unparse(final_prompt)
+    assert 'str(outfit or "").strip() if snapshot_locked' in source
+    assert 'self._scheduled_outfit()' in source
 
     draw_for = _function(tree, "draw_for")
     prompt_call = next(
@@ -154,3 +144,18 @@ def test_photo_archive_receives_the_same_outfit_snapshot_used_for_generation():
         and keyword.value.id == "outfit"
         for keyword in archive_call.keywords
     )
+
+
+def test_panel_photo_captures_and_passes_outfit_to_async_draw():
+    tree = _tree("amo_core/media_image/engine.py")
+    photo_scene = _function(tree, "_photo_scene")
+    scene_source = ast.unparse(photo_scene)
+    assert "self._complete_outfit" in scene_source
+
+    api = next(
+        node for node in ast.walk(tree)
+        if isinstance(node, ast.AsyncFunctionDef)
+        and node.name in ("api_photo_generate", "api_photo")
+    )
+    source = ast.unparse(api)
+    assert 'outfit=scene["outfit"]' in source
