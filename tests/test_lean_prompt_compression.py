@@ -5,14 +5,9 @@ from __future__ import annotations
 
 import ast
 import os
-import sys
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-if ROOT not in sys.path:
-    sys.path.insert(0, ROOT)
-
-from amo_core.context import ContextMixin
 
 
 def load_lean_parts():
@@ -28,6 +23,23 @@ def load_lean_parts():
 
 
 LEAN_PARTS = load_lean_parts()
+
+
+def load_lean_renderer():
+    with open(os.path.join(ROOT, "amo_core", "misc.py"), encoding="utf-8") as handle:
+        tree = ast.parse(handle.read())
+    for node in tree.body:
+        if isinstance(node, ast.ClassDef) and node.name == "MiscMixin":
+            for item in node.body:
+                if isinstance(item, ast.FunctionDef) and item.name == "_lean_parts":
+                    module = ast.Module(body=[item], type_ignores=[])
+                    namespace = {}
+                    exec(compile(ast.fix_missing_locations(module), "amo_core/misc.py", "exec"), namespace)
+                    return namespace["_lean_parts"]
+    raise AssertionError("MiscMixin._lean_parts not found")
+
+
+LEAN_RENDERER = load_lean_renderer()
 
 
 class LeanPromptCompressionTest(unittest.TestCase):
@@ -57,7 +69,7 @@ class LeanPromptCompressionTest(unittest.TestCase):
                 return "lean"
 
         source = ["【人称】" + "原始长规则", "【气质基线】" + "原始长规则"]
-        result = ContextMixin._lean_parts(Fake(), source)
+        result = LEAN_RENDERER(Fake(), source)
         self.assertEqual(len(result), 2)
         self.assertIn("当前说话人", result[0])
         self.assertIn("直快爽利", result[1])
