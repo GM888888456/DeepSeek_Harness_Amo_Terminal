@@ -1755,6 +1755,55 @@ class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, Repl
             except Exception as exc:
                 event.amo_sender_is_lover = False
                 logger.debug("[amo] 认人失败: %s" % exc)
+            # HEARTFLOW 2.0：只把明确指向她的交流写入情绪引擎；群友互聊不污染她的关系情绪。
+            try:
+                if self.feelings is not None and raw_text:
+                    _direct_feel = bool(event.is_private_chat())
+                    if not _direct_feel:
+                        try:
+                            _direct_feel = bool(self._taunt_mentions_her(event, raw_text) or self._is_talking_to_me(event))
+                        except Exception:
+                            _direct_feel = False
+                    if _direct_feel:
+                        _event_key = ""
+                        if any(word in raw_text for word in self.INSULT_WORDS):
+                            _event_key = "chat_insult"
+                        elif any(word in raw_text for word in self.CHAT_AFFECTION_WORDS):
+                            _event_key = "chat_affection"
+                        elif any(word in raw_text for word in self.PRAISE_WORDS):
+                            _event_key = "chat_praise"
+                        elif any(word in raw_text for word in self.CHAT_TEASE_WORDS):
+                            _event_key = "chat_tease"
+                        elif any(word in raw_text for word in self.CHAT_FOOD_WORDS):
+                            _event_key = "chat_food"
+                        elif any(word in raw_text for word in self.CHAT_GREED_WORDS):
+                            _event_key = "chat_greed"
+                        if not _event_key:
+                            _event_key = "chat_reply"
+                        _cooldowns = {
+                            "chat_reply": 1200, "chat_praise": 900, "chat_insult": 120,
+                            "chat_affection": 1800, "chat_tease": 1800,
+                            "chat_food": 1800, "chat_greed": 1800,
+                        }
+                        _marks = getattr(self, "_heartflow_chat_marks", None)
+                        if _marks is None:
+                            _marks = {}
+                            self._heartflow_chat_marks = _marks
+                        _now_feel = time.time()
+                        _mark_key = "%s:%s" % (_uid, _event_key)
+                        if _now_feel - float(_marks.get(_mark_key) or 0) >= _cooldowns.get(_event_key, 1200):
+                            _weight = 1.0
+                            try:
+                                _weight = self.state.relation_feel_weight(_uid, _profile.get("relation", ""))
+                            except Exception:
+                                pass
+                            self.feelings.apply(_event_key, relation_weight=_weight)
+                            _marks[_mark_key] = _now_feel
+                            if len(_marks) > 500:
+                                _marks = dict(sorted(_marks.items(), key=lambda pair: pair[1])[-300:])
+                                self._heartflow_chat_marks = _marks
+            except Exception as _hf_exc:
+                logger.debug("[amo] Heartflow 2.0 消息事件更新失败: %s" % _hf_exc)
             # 2026-11-26：他说话了 → 社交欲掉、被在意感涨
             try:
                 self._drives_on_message(raw_text)
