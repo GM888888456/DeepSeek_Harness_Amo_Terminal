@@ -362,7 +362,8 @@ class MediaMixin:
         try:
             return await asyncio.wait_for(
                 plugin.draw_for(str(umo or ""), str(uid or ""), prompt, selfie=selfie,
-                                place=place, activity=activity, zone=zone),
+                                place=place, activity=activity, zone=zone,
+                                outfit=str((scene or {}).get("outfit") or "")),
                 timeout=180,
             )
         except Exception as exc:
@@ -450,7 +451,8 @@ class MediaMixin:
                     plugin.draw_for(umo, decision.get("uid") or "", prompt,
                                     place=str(scene.get("place") or ""),
                                     activity=str(scene.get("activity") or ""),
-                                    zone=str(scene.get("zone") or "")),
+                                    zone=str(scene.get("zone") or ""),
+                                    outfit=str(scene.get("outfit") or "")),
                     timeout=timeout,
                 )
             except Exception as exc:
