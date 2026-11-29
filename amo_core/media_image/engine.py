@@ -1766,7 +1766,9 @@ class AmoImageEngine:
             w in str(place or "") for w in ("地铁", "站台", "公交", "人行道", "走"))
         if _by_car and "车上" not in str(place or ""):
             place = "车上（后排）" + (" " + str(place or "") if str(place or "") else "")
-        scene = self._remember_scene(place, strict=(snapshot_locked or bool(explicit)), zone=zone_key)
+        # 锁定快照的后台任务不能回写全局场景锁：旧任务晚完成时会覆盖更新的场景。
+        scene = (match_scene(place, zone=zone_key) if snapshot_locked
+                 else self._remember_scene(place, strict=bool(explicit), zone=zone_key))
         # 日程/Amo 给了地点时，它就是唯一真相：activity 里顺口一句「公司」，
         # 不能把在家的画面改成办公室（2026-11-21 她在家拍出公司）。
         # 只有压根没地点、或地点识别不出场景时，才用提示词里的地点兜底。
