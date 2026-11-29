@@ -2403,7 +2403,7 @@ class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, Repl
         try:
             import re as _re
             raw = str(getattr(event, "message_str", "") or "")
-            if _re.search(r"\[CQ:(?:face|mface|marketface)\b|\[(?:表情包|表情|动画表情|原创表情|emoji)\]", raw, _re.I):
+            if _re.search(r"\[CQ:(?:face|mface|marketface)\b|\[(?:表情包|表情|动画表情|原创表情|emoji)\]|(?:表情包|斗图|贴图)", raw, _re.I):
                 return True
             message_obj = getattr(event, "message_obj", None)
             segments = getattr(message_obj, "message", None) or []
