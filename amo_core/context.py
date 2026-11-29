@@ -454,9 +454,35 @@ class ContextMixin:
             if role_city:
                 state["role_city"] = role_city
 
+            # 只记录“明确事实”，形成当天短时间线；模型不必从几十条原始聊天里自己重建因果。
+            if text:
+                timeline = state.get("timeline") or []
+                if not isinstance(timeline, list):
+                    timeline = []
+                event_type = ""
+                if state.get("work_status") == "overtime":
+                    event_type = "work_overtime"
+                elif state.get("work_status") == "off_work":
+                    event_type = "work_off"
+                elif state.get("work_status") == "working":
+                    event_type = "work"
+                if city_hit:
+                    event_type = "location"
+                if event_type:
+                    now_value = int(now_ts())
+                    item = {
+                        "ts": now_value,
+                        "type": event_type,
+                        "text": text[:120],
+                    }
+                    # 同一轮重复进入上下文时不要无限追加相同事件。
+                    if not timeline or str(timeline[-1].get("text") or "") != item["text"]:
+                        timeline.append(item)
+                    state["timeline"] = timeline[-12:]
+            state["last_user_message_at"] = int(now_ts())
             self.db.kv_set(key, state)
         except Exception as exc:
-            logger.debug("[world_state] 写入当天状态失败: %s", exc)
+            logger.debug("[world_state] 写入当天状态失败: %s" % exc)
 
     def _world_state_line(self, uid):
         """给模型一份短、确定、带有效期的世界状态；优先级高于普通记忆。"""
@@ -475,6 +501,12 @@ class ContextMixin:
                 lines.append("用户已经明确说今天下班了；不要再把他当成还在上班。")
             user_city = str(state.get("user_city") or "").strip()
             role_city = str(state.get("role_city") or "").strip()
+            # 给模型当前时间语义，而不是只给一个“今天”标签。
+            try:
+                now_dt = datetime.now().astimezone()
+                lines.append("当前时间：%s，%s。" % (now_dt.strftime("%H:%M"), "上午" if now_dt.hour < 12 else ("下午" if now_dt.hour < 18 else "晚上")))
+            except Exception:
+                pass
             if user_city and role_city:
                 if user_city != role_city:
                     lines.append("空间事实：用户在%s，角色在%s，不在同一城市；涉及见面、带东西、送东西、顺路等现实行为，先检查距离，不能默认人在身边。" % (user_city, role_city))
@@ -482,6 +514,23 @@ class ContextMixin:
                     lines.append("空间事实：用户和角色当前都在%s。" % user_city)
             elif user_city:
                 lines.append("空间事实：用户当前明确在%s；角色所在地没有足够可靠的新事实，不要擅自假设两人同城。" % user_city)
+            # 时间线只放极短的“事实索引”，不把原始聊天重新塞回模型。
+            timeline = state.get("timeline") or []
+            if isinstance(timeline, list) and timeline:
+                recent = []
+                for item in timeline[-4:]:
+                    if not isinstance(item, dict):
+                        continue
+                    stamp = item.get("ts")
+                    try:
+                        hm = datetime.fromtimestamp(int(stamp)).strftime("%H:%M") if stamp else ""
+                    except Exception:
+                        hm = ""
+                    raw = str(item.get("text") or "").replace("\n", " ")[:48]
+                    if raw:
+                        recent.append("%s %s" % ((hm + " " if hm else ""), raw))
+                if recent:
+                    lines.append("【今日已确认事实】" + "；".join(recent))
             return "【世界状态·当天有效】\n" + "\n".join(lines) if lines else ""
         except Exception:
             return ""
