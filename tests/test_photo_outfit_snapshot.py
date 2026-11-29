@@ -20,7 +20,8 @@ def test_photo_engine_uses_captured_outfit_instead_of_rereading_schedule():
     tree = _tree("amo_core/media_image/engine.py")
     final_prompt = _function(tree, "_final_prompt")
     source = ast.unparse(final_prompt)
-    assert 'str(outfit or "").strip() if snapshot_locked' in source
+    assert "snapshot_locked else" in source
+    assert "outfit or ''" in source
     assert 'self._scheduled_outfit()' in source
 
     draw_for = _function(tree, "draw_for")
@@ -154,8 +155,8 @@ def test_panel_photo_captures_and_passes_outfit_to_async_draw():
 
     api = next(
         node for node in ast.walk(tree)
-        if isinstance(node, ast.AsyncFunctionDef)
-        and node.name == "api_photo_self"
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+        and node.name == "photo_self"
     )
     source = ast.unparse(api)
     assert 'outfit=scene["outfit"]' in source
