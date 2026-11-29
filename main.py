@@ -2436,7 +2436,10 @@ class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, Repl
                 try:
                     req.image_urls = []
                 except Exception:
-                    pass
+                    try:
+                        getattr(req, "image_urls", []).clear()
+                    except Exception:
+                        pass
                 return
             urls = list(getattr(req, "image_urls", None) or [])
             self._strip_context_images(req)
