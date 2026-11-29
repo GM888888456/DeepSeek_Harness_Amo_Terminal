@@ -488,7 +488,8 @@ class WebApiMixin:
         for key, value in (changes or {}).items():
             if str(key).startswith("__amo_ext__"):
                 try:
-                    _, slug, external_key = str(key).split("__", 2)
+                    external_id = str(key)[len("__amo_ext__"):]
+                    slug, external_key = external_id.split("__", 1)
                     source = external_sources.get(slug) or {}
                     plugin = source.get("plugin")
                     root = source.get("plugin_dir") or ""
