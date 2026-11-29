@@ -1,0 +1,59 @@
+import ast
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def _tree(path):
+    return ast.parse((ROOT / path).read_text(encoding="utf-8"))
+
+
+def _function(tree, name):
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == name:
+            return node
+    raise AssertionError(f"{name} not found")
+
+
+def test_photo_engine_uses_captured_outfit_instead_of_rereading_schedule():
+    tree = _tree("amo_core/media_image/engine.py")
+    final_prompt = _function(tree, "_final_prompt")
+    scheduled = next(
+        node for node in final_prompt.body
+        if isinstance(node, ast.Assign)
+        and any(isinstance(t, ast.Name) and t.id == "scheduled" for t in node.targets)
+    )
+    assert isinstance(scheduled.value, ast.IfExp)
+    assert isinstance(scheduled.value.test, ast.Compare)
+    assert isinstance(scheduled.value.body, ast.Call) is False
+    assert isinstance(scheduled.value.orelse, ast.Call)
+    assert isinstance(scheduled.value.orelse.func, ast.Attribute)
+    assert scheduled.value.orelse.func.attr == "_scheduled_outfit"
+
+    draw_for = _function(tree, "draw_for")
+    prompt_call = next(
+        node for node in ast.walk(draw_for)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "_final_prompt"
+    )
+    assert any(
+        keyword.arg == "outfit" and isinstance(keyword.value, ast.Name)
+        and keyword.value.id == "outfit"
+        for keyword in prompt_call.keywords
+    )
+
+
+def test_terminal_photo_paths_pass_the_same_scene_outfit_snapshot():
+    tree = _tree("amo_core/media.py")
+    calls = [
+        node for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "draw_for"
+    ]
+    assert len(calls) >= 2
+    for call in calls:
+        outfit = next((kw for kw in call.keywords if kw.arg == "outfit"), None)
+        assert outfit is not None
