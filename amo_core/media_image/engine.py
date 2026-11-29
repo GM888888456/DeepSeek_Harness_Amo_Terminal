@@ -2174,15 +2174,18 @@ class AmoImageEngine:
             kind = "self"
         clothes = str(payload.get("clothes") or "").strip()
         scene = self._photo_scene()
+        # 自拍沿用当前穿搭快照；证件照必须使用用户指定/默认的证件照服装，
+        # 不能被日程里的日常穿搭覆盖。
+        photo_outfit = scene["outfit"] if kind == "self" else (clothes or "白衬衫")
         prompt = (self._id_photo_prompt(clothes) if kind == "id"
-                  else self._selfie_prompt(scene["outfit"], scene["place"], scene["activity"]))
+                  else self._selfie_prompt(photo_outfit, scene["place"], scene["activity"]))
         chain = Chain("image.photo", logger=logger)
         chain.step("request", kind=kind, clothes=clothes, place=scene["place"])
 
         async def build():
             data = await self.draw_for("", "", prompt, selfie=(kind == "self"),
                                        place=scene["place"], activity=scene["activity"],
-                                       zone=scene["zone"], outfit=scene["outfit"])
+                                       zone=scene["zone"], outfit=photo_outfit)
             if not data:
                 chain.fail("generate", "没出图（后端报错或额度不够）")
                 raise RuntimeError("没出图（后端报错或额度不够）")
