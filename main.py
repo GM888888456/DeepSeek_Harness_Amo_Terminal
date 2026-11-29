@@ -1725,14 +1725,13 @@ class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, Repl
                     _seen[_key] = _now
             except Exception as _dup_exc:
                 logger.debug("[amo] 去重检查失败: %s" % _dup_exc)
-            # STICKER_SKIP 2026-11-26（用户口径）：别人发的表情包不用读、不用回。
-            # 只有「除了表情/图片之外一个字都没有」才算；带字的消息照常处理。
+            # 表情包不参与视觉理解；纯表情包不触发 LLM，文字+表情包只处理文字。
             try:
-                if not event.is_private_chat():
+                if self._is_sticker_message(event):
                     _no_text = __import__("re").sub(
-                        r"\[[^\]]{1,14}\]|<image_caption>.*?</image_caption>", "", raw_text or "").strip()
-                    if (not _no_text) and __import__("re").search(r"\[表情|\[图片|<image_caption>", raw_text or ""):
-                        logger.debug("[amo] 纯表情包，不回：%s" % (raw_text or "")[:30])
+                        r"\\[[^\\]]{1,80}\\]|<image_caption>.*?</image_caption>", "", raw_text or "").strip()
+                    if not _no_text:
+                        logger.debug("[amo] 纯表情包，跳过模型与视觉读取")
                         return
             except Exception as _st_exc:
                 logger.debug("[amo] 表情包判定失败: %s" % _st_exc)
@@ -2398,9 +2397,47 @@ class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, Repl
                 "人物还是你自己，衣服以今天的穿搭为准，不要照搬图里的衣服和场景）："
                 + caption[:120])
 
+    @staticmethod
+    def _is_sticker_message(event) -> bool:
+        """只识别明确的表情包消息段；普通照片/图片不在这里误判。"""
+        try:
+            import re as _re
+            raw = str(getattr(event, "message_str", "") or "")
+            if _re.search(r"\\[CQ:(?:face|mface|marketface)\\b|\\[(?:表情|动画表情|原创表情|emoji)\\]", raw, _re.I):
+                return True
+            message_obj = getattr(event, "message_obj", None)
+            segments = getattr(message_obj, "message", None) or []
+            for seg in segments:
+                if isinstance(seg, dict):
+                    seg_type = str(seg.get("type") or "")
+                    data = seg.get("data") or {}
+                else:
+                    seg_type = str(getattr(seg, "type", "") or type(seg).__name__)
+                    data = getattr(seg, "data", {}) or {}
+                tag = (seg_type + " " + type(seg).__name__).lower()
+                if any(word in tag for word in ("sticker", "emoji", "mface", "marketface")):
+                    return True
+                if seg_type.lower() in ("face", "market_face", "marketface", "mface", "sticker", "emoji"):
+                    return True
+                if isinstance(data, dict):
+                    subtype = str(data.get("type") or data.get("sub_type") or "").lower()
+                    if subtype in ("face", "mface", "sticker", "emoji", "marketface"):
+                        return True
+        except Exception:
+            pass
+        return False
+
     async def _caption_images(self, event, req):
         """当轮图片先转述成一句话，再把图片摘掉：模型看文字，历史不背 base64。"""
         try:
+            # 表情包不做视觉理解，也不做自我照片识别；带文字时只处理文字。
+            if self._is_sticker_message(event):
+                self._strip_context_images(req)
+                try:
+                    req.image_urls = []
+                except Exception:
+                    pass
+                return
             urls = list(getattr(req, "image_urls", None) or [])
             self._strip_context_images(req)
             if not urls:
