@@ -32,6 +32,11 @@ except Exception:  # pragma: no cover
 
 from .shared import *
 
+try:
+    from .capability_router import detect_capabilities, needs_memory_recall, needs_weather_context
+except Exception:  # pragma: no cover
+    from capability_router import detect_capabilities, needs_memory_recall, needs_weather_context
+
 
 
 # 2026-11-27（用户口径：「老公」+「阿墨」两档）：她自己的名字，绝不能当成叫他的称呼。
@@ -617,7 +622,12 @@ class ContextMixin:
             self._remember_turn_activity(umo, snap.get("activity") or {})
         except Exception:
             pass
-        _, memory_text = await self._recall(uid, event.message_str or "", event)
+        message_text = str(event.message_str or "")
+        capabilities = detect_capabilities(message_text)
+        # 长期记忆默认只写不读；明确回忆、追问过去事实时才检索。
+        memory_text = ""
+        if needs_memory_recall(message_text):
+            _, memory_text = await self._recall(uid, message_text, event)
         self_name, self_uid, self_qq_nick, self_display = await self._self_identity(event)
         alias = str(profile.get("alias") or "").strip()
         sender_nick = str(event.get_sender_name() or profile.get("name") or uid).strip()
@@ -718,25 +728,29 @@ class ContextMixin:
             "也不要说自己“该怎么回”“这轮只回哪句”这种自我说明。",
             "【时间】" + snap["datetime_text"],
             "【心情】" + self.state.feel_text(),
-            "【生理期】" + snap["period"]["phase"] + "第" + str(snap["period"]["day"]) + "天",
-            "【身体】" + snap["health"]["status"],
+            *([("【生理期】" + snap["period"]["phase"] + "第" + str(snap["period"]["day"]) + "天")]
+              if snap.get("period", {}).get("phase") not in ("", "非生理期", None) else []),
+            *([("【身体】" + snap["health"]["status"])] if (
+                snap.get("health", {}).get("sick") or "medical" in capabilities
+            ) else []),
             *([self._sick_line(snap, can_ask_money)] if snap["health"].get("sick") else []),
-            *([self._doctor_line()] if self._doctor_line() else []),
-            "【天气】" + snap["weather_text"] + "（冷热只按这一条）",
+            *([self._doctor_line()] if (
+                snap["health"].get("sick") or ("medical" in capabilities and self._doctor_line())
+            ) else []),
+            *([("【天气】" + snap["weather_text"] + "（冷热只按这一条）")]
+              if needs_weather_context(message_text) else []),
             "【正在】" + snap["activity"].get("activity", "休息") + "（" + self._short_place(snap["activity"].get("place", "家")) + "）",
             *([self._drive_line(snap)] if self._drive_line(snap) else []),
             *self._route_lines(snap),
             *self._promise_lines(snap),
-            self._money_line(),
-            "【钱的事】缺钱只在私聊跟恋人开口；群里和外人面前不提钱。",
-            *([self._gift_line(private_chat)] if self._gift_line(private_chat) else []),
-            *([self._borrow_line(can_ask_money)] if self._borrow_line(can_ask_money) else []),
-            *([self._debt_line(can_ask_money)] if self._debt_line(can_ask_money) else []),
-            *([self._repay_line(private_chat)] if self._repay_line(private_chat) else []),
-            self._invest_line(detailed=bool(re.search(
-                r"(股票|持仓|投资|期货|股市|加仓|减仓|买入|卖出|杠杆|盈亏|浮盈|浮亏|行情|基金|资产|账户|爆仓)",
-                event.message_str or "",
-            ))),
+            *([self._money_line()] if "finance" in capabilities else []),
+            *(["【钱的事】缺钱只在私聊跟恋人开口；群里和外人面前不提钱。"]
+              if "finance" in capabilities else []),
+            *([self._gift_line(private_chat)] if "finance" in capabilities and self._gift_line(private_chat) else []),
+            *([self._borrow_line(can_ask_money)] if "finance" in capabilities and self._borrow_line(can_ask_money) else []),
+            *([self._debt_line(can_ask_money)] if "finance" in capabilities and self._debt_line(can_ask_money) else []),
+            *([self._repay_line(private_chat)] if "finance" in capabilities and self._repay_line(private_chat) else []),
+            *([self._invest_line(detailed=True)] if "finance" in capabilities else []),
             "【怎么说】地点用口语（“商场餐厅”“家”），不念“城市·地点”；"
             "不点评他这个人（“还算稳”“不添乱”“合格了”这种评语出戏），只接他说的事；日记、日程、账本、记录是真实发生过的事，"
             "里面没有的地点、行程、承诺就是没有，拿不准就按【正在】说；"
