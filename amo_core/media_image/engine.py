@@ -1775,7 +1775,7 @@ class AmoImageEngine:
             prompt_scene = place_words_scene(prompt)
         except Exception:
             prompt_scene = ""
-        if prompt_scene and prompt_scene != scene and (not locked or (not snapshot_locked and not scene)):
+        if prompt_scene and prompt_scene != scene and not snapshot_locked and not scene:
             logger.info("[amo_image] 场景以提示词为准：%s -> %s"
                         % (place or zone_key or "-", prompt_scene[:12]))
             scene = prompt_scene
