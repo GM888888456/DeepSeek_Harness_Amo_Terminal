@@ -16,7 +16,19 @@ def test_medical_is_triggered_by_actual_symptoms():
 
 def test_finance_is_triggered_by_stock_topics_only():
     assert "finance" in detect_capabilities("看看今天股票持仓和盈亏")
+    assert "investment" in detect_capabilities("看看今天股票持仓和盈亏")
     assert "finance" not in detect_capabilities("我买了一杯咖啡")
+
+
+def test_salary_questions_do_not_inject_stock_positions():
+    caps = detect_capabilities("这个月工资到账了吗")
+    assert "finance" in caps
+    assert "investment" not in caps
+
+
+def test_stock_terms_trigger_detailed_investment_context():
+    for text in ("今天股价怎么样", "我的期货仓位", "股票止损", "加仓还是减仓"):
+        assert "investment" in detect_capabilities(text)
 
 
 def test_memory_is_read_only_for_recollection_requests():
