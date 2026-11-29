@@ -1770,7 +1770,6 @@ class AmoImageEngine:
         # 日程/Amo 给了地点时，它就是唯一真相：activity 里顺口一句「公司」，
         # 不能把在家的画面改成办公室（2026-11-21 她在家拍出公司）。
         # 只有压根没地点、或地点识别不出场景时，才用提示词里的地点兜底。
-        locked = bool(str(place or "").strip())
         try:
             prompt_scene = place_words_scene(prompt)
         except Exception:
