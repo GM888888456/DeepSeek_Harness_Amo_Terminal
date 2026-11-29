@@ -111,7 +111,7 @@ class HumanState:
             if elapsed_minutes >= 1.0:
                 sleeping = False
                 try:
-                    sleeping = bool(self.p.sleep and self.p.sleep.is_sleeping())
+                    sleeping = bool(self.p.sleep and str(getattr(self.p.sleep.phase(), "value", self.p.sleep.phase())) in ("asleep", "night_wake"))
                 except Exception:
                     pass
                 snapshot = engine.decay(elapsed_minutes, sleeping=sleeping)
@@ -2248,8 +2248,16 @@ class HumanState:
             return
         applied = False
         clean = {}
+        # 活动影响直接进入 Heartflow 2.0：四轴、独立情绪轨迹、需求和身体状态。
+        supported = set(self.FEEL_DIMS) | set(LEGACY_EMOTION_MAP) | set(LEGACY_NEED_MAP) | {
+            "energy", "hunger", "rest", "companionship", "reassurance",
+            "understanding", "closeness", "autonomy", "expression", "resolution",
+            "hurt", "longing", "jealousy", "worry", "irritation", "contentment",
+            "relief", "curiosity", "confusion", "surprise", "fatigue", "excitement",
+            "calm", "disappointment", "loneliness", "affection",
+        }
         for mood_key, delta in effects.items():
-            if mood_key in self.FEEL_DIMS:
+            if mood_key in supported:
                 try:
                     clean[mood_key] = float(delta)
                     applied = True
@@ -2265,7 +2273,7 @@ class HumanState:
                 gain = 3.0
             category = str(item.get("category") or "")
             for mood_key, delta in (schedule_category_feel().get(category) or {}).items():
-                if mood_key not in self.FEEL_DIMS:
+                if mood_key not in supported:
                     continue
                 try:
                     clean[mood_key] = float(delta) * gain
