@@ -802,7 +802,7 @@ class DrawEngine:
             image = await self._generate(event, prompt, selfie)
             if not image:
                 self._stats["failed"] += 1
-                await self._tell_draw_failed(event, reason)
+                await self._tell_draw_failed(event, "auto")
                 return
             try:
                 image = await localize_image(self.plugin, image)

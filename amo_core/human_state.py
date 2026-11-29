@@ -32,7 +32,16 @@ from .consts import *  # noqa: F401,F403  用到：DIARY_WARM_VERSION, FRAGMENT_
 from .text import *  # noqa: F401,F403  用到：json_extract_list
 from .timeutil import *  # noqa: F401,F403  用到：_clock_now, _now, day_meta, in_minute_range, minutes_now, now_ts, parse_hhmm, today_str, weekday_cn
 from . import his_names  # 「他」的称呼表（不写死人名）
-from .util import *  # noqa: F401,F403  用到：clamp, md5_int, schedule_category_feel, to_float, to_int
+from .util import *
+try:
+    from .physiology import PhysiologyAdapter
+    from .emotion_interpreter import EmotionInterpreter
+except ImportError:
+    try:
+        from physiology import PhysiologyAdapter
+        from emotion_interpreter import EmotionInterpreter
+    except Exception:
+        PhysiologyAdapter = EmotionInterpreter = None  # noqa: F401,F403  用到：clamp, md5_int, schedule_category_feel, to_float, to_int
 __all__ = [
     "HumanState",
 ]
@@ -58,6 +67,7 @@ class HumanState:
         except Exception as exc:
             logger.debug("[amo] 日程清洗失败: %s" % exc)
         self.schedule_ctx = self.db.kv_get("schedule_ctx", {}) or {}
+        self.physiology = PhysiologyAdapter(plugin) if PhysiologyAdapter is not None else None
         if not isinstance(self.schedule_ctx, dict):
             self.schedule_ctx = {}
         self.schedule_profile = self.db.kv_get("schedule_profile", {}) or {}
@@ -242,6 +252,26 @@ class HumanState:
         return "平静"
 
     # ---------- 生理期 ----------
+    def physiology_info(self) -> dict:
+        """五仓库统一生理事实：向 Medical 插件读取快照；不可用时安全降级。"""
+        if self.physiology is not None:
+            try:
+                return self.physiology.snapshot()
+            except Exception as exc:
+                logger.debug("[amo] 读取生理快照降级: %s" % exc)
+        return {
+            "health": self.health.get("status", "健康"),
+            "period": self.period_info(),
+            "hormones": {},
+            "active_diseases": [],
+            "symptoms": [],
+            "energy": 50.0,
+            "fatigue": 30.0,
+            "stress": 30.0,
+            "hunger_drive": 50.0,
+            "active_drugs": [],
+        }
+
     def period_info(self):
         """生理期归医疗插件管：这里只去问它；问不到就当非生理期。"""
         try:
@@ -2398,7 +2428,9 @@ class HumanState:
         health = self.health_info()
         activity = self.current_activity()
         weather = self.weather or {}
+        physio = self.physiology_info()
         return {
+            "physiology": physio,
             "date": today_str(),
             "weekday": weekday_cn(),
             "time": _now().strftime("%H:%M"),

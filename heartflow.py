@@ -104,6 +104,10 @@ class HeartflowEvent(_StrEnum):
     TRIP_END = "trip_end"               # 旅行结束
     WISH_MOVE = "wish_move"             # 她按他说的改了行程
     MIRROR = "mirror"                   # 换好衣服照了照镜子
+    PHYSIOLOGY_STRESS = "physiology_stress"           # 身体应激/压力激增
+    PHYSIOLOGY_FATIGUE = "physiology_fatigue"         # 身体重度疲惫/精力见底
+    PHYSIOLOGY_HORMONAL_SHIFT = "physiology_shift"     # 激素大幅波动
+    PHYSIOLOGY_RECOVERY = "physiology_recovery"       # 身体舒缓与休息恢复
 
 
 #: 基线：没有外部刺激时，一切都慢慢回到这里（默认值；真实基线每天每时段会走）
@@ -156,6 +160,10 @@ EVENT_DELTAS: dict[HeartflowEvent, dict] = {
     HeartflowEvent.TRIP_END: {Emotion.JOY: -3, Physiology.ENERGY: -8},
     HeartflowEvent.WISH_MOVE: {Emotion.JOY: 2.5, Desire.MIND: 2.5},
     HeartflowEvent.MIRROR: {Emotion.JOY: 2, Desire.EYE: 2},
+    HeartflowEvent.PHYSIOLOGY_STRESS: {Emotion.FEAR: 2, Emotion.ANGER: 2, Desire.MIND: 2},
+    HeartflowEvent.PHYSIOLOGY_FATIGUE: {Physiology.ENERGY: -10, Emotion.SADNESS: 2},
+    HeartflowEvent.PHYSIOLOGY_HORMONAL_SHIFT: {Emotion.ANGER: 2, Emotion.SADNESS: 2, Desire.BODY: 3},
+    HeartflowEvent.PHYSIOLOGY_RECOVERY: {Physiology.ENERGY: 8, Emotion.JOY: 2},
 }
 
 #: 事件 → 给模型看的「为什么」（写进最近的经历里）
@@ -276,7 +284,71 @@ class Heartflow:
         except Exception:
             pass
 
-    def apply(self, event, extra: dict | None = None, severity: float | None = None) -> dict:
+    
+    def compute_modulation(self, physiology: dict | None = None) -> dict[str, dict[str, float]]:
+        """计算生理对情绪与欲望的弱调制系数 (Physiology Modulation Layer)。
+
+        严格原则：绝不硬编码 '皮质醇高=生气'，而是身体调制触发阈值、敏感增益、恢复速度。
+        默认所有 gain / release / threshold 乘数为 1.0。
+        """
+        gain = {
+            Emotion.JOY.value: 1.0,
+            Emotion.ANGER.value: 1.0,
+            Emotion.SADNESS.value: 1.0,
+            Emotion.FEAR.value: 1.0,
+            Emotion.LOVE.value: 1.0,
+            Emotion.DISGUST.value: 1.0,
+            Emotion.SURPRISE.value: 1.0,
+            Desire.TONGUE.value: 1.0,
+            Desire.BODY.value: 1.0,
+            Desire.MIND.value: 1.0,
+        }
+        release = {
+            Emotion.JOY.value: 1.0,
+            Emotion.ANGER.value: 1.0,
+            Emotion.SADNESS.value: 1.0,
+            Emotion.FEAR.value: 1.0,
+            Emotion.LOVE.value: 1.0,
+        }
+        if not isinstance(physiology, dict) or not physiology:
+            return {"gain": gain, "release": release}
+
+        hormones = physiology.get("hormones") or {}
+        cortisol = float(hormones.get("cortisol", 35.0))
+        t4 = float(hormones.get("t4", 50.0))
+        melatonin = float(hormones.get("melatonin", 15.0))
+        fatigue = float(physiology.get("fatigue", 25.0))
+        stress = float(physiology.get("stress", 25.0))
+        hunger_drive = float(physiology.get("hunger_drive", 50.0))
+
+        # 1. Cortisol & 压力高：易激怒、易受惊、恢复减缓
+        if cortisol > 55.0 or stress > 50.0:
+            gain[Emotion.ANGER.value] += round(min(0.25, (max(cortisol, stress) - 50.0) * 0.005), 3)
+            gain[Emotion.FEAR.value] += round(min(0.25, (max(cortisol, stress) - 50.0) * 0.005), 3)
+            gain[Emotion.SADNESS.value] += round(min(0.20, (max(cortisol, stress) - 50.0) * 0.004), 3)
+            release[Emotion.ANGER.value] = max(0.7, 1.0 - (max(cortisol, stress) - 50.0) * 0.006)
+            release[Emotion.SADNESS.value] = max(0.75, 1.0 - (max(cortisol, stress) - 50.0) * 0.005)
+
+        # 2. 疲劳与低精力：负面情绪放大，正面情绪响应变钝，恢复变慢
+        if fatigue > 40.0:
+            gain[Emotion.SADNESS.value] += round(min(0.20, (fatigue - 40.0) * 0.004), 3)
+            gain[Emotion.JOY.value] = max(0.8, 1.0 - (fatigue - 40.0) * 0.004)
+            release[Emotion.ANGER.value] = max(0.75, release[Emotion.ANGER.value] - (fatigue - 40.0) * 0.004)
+
+        # 3. T4 明显偏高：情绪波动放大；偏低：能量与快乐响应偏弱
+        if t4 > 65.0:
+            gain[Emotion.ANGER.value] += 0.1
+            gain[Emotion.SURPRISE.value] += 0.1
+        elif t4 < 35.0:
+            gain[Emotion.JOY.value] = max(0.75, gain[Emotion.JOY.value] - 0.15)
+
+        # 4. 瘦素与胰岛素对食欲调控
+        if hunger_drive > 65.0:
+            gain[Desire.TONGUE.value] += round((hunger_drive - 65.0) * 0.01, 3)
+
+        return {"gain": gain, "release": release}
+
+    def apply(self, event, extra: dict | None = None, severity: float | None = None, physiology: dict | None = None, relation_weight: float | None = None) -> dict:
         """按事件名加减；``severity``（0–10）按比例放大这一次的影响。"""
         values = self.load()
         try:
@@ -290,9 +362,16 @@ class Heartflow:
                 factor = 1.0
         else:
             factor = 1.0
+        if relation_weight is not None:
+            try:
+                factor *= max(0.2, min(3.0, float(relation_weight)))
+            except (TypeError, ValueError):
+                pass
+        mod = self.compute_modulation(physiology)
+        gain_map = mod.get("gain", {})
         table = {}
         if key is not None:
-            table = {dim: delta * factor for dim, delta in EVENT_DELTAS.get(key, {}).items()}
+            table = {dim: delta * factor * gain_map.get(dim.value if hasattr(dim, "value") else str(dim), 1.0) for dim, delta in EVENT_DELTAS.get(key, {}).items()}
             note = EVENT_NOTES.get(key, "")
             if key is HeartflowEvent.PERIOD_START and severity is not None:
                 note = "生理期来了，痛经 %d 级" % int(severity)
@@ -410,7 +489,7 @@ class Heartflow:
         rng = random.Random(seed)
         return base + rng.uniform(-4.0, 4.0)
 
-    def decay(self, minutes: float, sleeping: bool = False) -> dict:
+    def decay(self, minutes: float, sleeping: bool = False, physiology: dict | None = None) -> dict:
         """时间流逝：饿一点；醒着掉精力、睡着回精力；七情六欲分档回落到「此刻的基线」。
 
         睡着时回落更快（人睡一觉就好了大半），但不会一夜之间从 100 变回 30——

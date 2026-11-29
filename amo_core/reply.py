@@ -31,6 +31,13 @@ except Exception:  # pragma: no cover
     logger = logging.getLogger("amo_terminal")
 
 from .shared import *
+try:
+    from .emotion_interpreter import EmotionInterpreter
+except ImportError:
+    try:
+        from emotion_interpreter import EmotionInterpreter
+    except Exception:
+        EmotionInterpreter = None
 
 STYLE_HINTS = {
     "soft": "整体语气温柔、软一点。",
@@ -66,6 +73,26 @@ class ReplyMixin:
             text or "",
         ))
         state_text = self.state.prompt_text(snap, with_activity=asked_activity)
+        # 融合内分泌生理摘要与派生情绪解释
+        physio_snap = snap.get("physiology") or {}
+        physiology_text = ""
+        if hasattr(self.state, "physiology") and self.state.physiology is not None:
+            try:
+                physiology_text = self.state.physiology.prompt_summary(physio_snap)
+            except Exception as exc:
+                logger.debug("[amo] 生理摘要生成降级: %s" % exc)
+        if not physiology_text:
+            physiology_text = "身体状态良好，精力充沛。\n无明显疾病。"
+
+        emotion_text = ""
+        if EmotionInterpreter is not None:
+            try:
+                feel_snap = snap.get("feel") or {}
+                recent_note = getattr(self, "_last_heartflow_note", "")
+                interp = EmotionInterpreter.interpret(feel_snap, recent_note=recent_note, relation=relation, physiology=physio_snap)
+                emotion_text = EmotionInterpreter.prompt_summary(interp)
+            except Exception as exc:
+                logger.debug("[amo] 情绪解释生成降级: %s" % exc)
         tone = self._tone_with_continuity(umo, self.state.tone_text(snap, relation))
         style = STYLE_HINTS.get(self.cfg_str("reply_style", "soft"), "")
         consult = bool(re.search(r"(怎么|如何|为什么|步骤|怎么办|该怎么做|教程|方法|建议|教我|能不能|是什么|该不该|可不可以)", text or ""))
