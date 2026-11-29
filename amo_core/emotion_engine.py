@@ -46,6 +46,8 @@ class HeartflowEvent(_StrEnum):
     PHYSIOLOGY_FATIGUE = "physiology_fatigue"
     PHYSIOLOGY_HORMONAL_SHIFT = "physiology_shift"
     PHYSIOLOGY_RECOVERY = "physiology_recovery"
+    WEATHER_BAD = "weather_bad"
+    WEATHER_CLEAR = "weather_clear"
 
 
 AXIS_DEFAULTS = {"valence": 8.0, "arousal": 32.0, "agency": 12.0, "affinity": 62.0}
@@ -109,6 +111,8 @@ EVENT_RULES = {
     "physiology_fatigue": ({"fatigue": 2.5}, {"rest": 2.0}, -0.8, -1.5, 0.0),
     "physiology_shift": ({"irritation": 0.8, "sadness": 0.5}, {}, -0.3, 0.5, 0.0),
     "physiology_recovery": ({"relief": 1.5, "calm": 1.0}, {"rest": -2.0}, 1.0, -1.0, 0.0),
+    "weather_bad": ({"sadness": 0.8, "contentment": -0.4}, {}, -0.8, 0.2, 0.0),
+    "weather_clear": ({"contentment": 0.8, "joy": 0.5}, {}, 0.8, 0.1, 0.0),
 }
 EVENT_NOTES = {
     "chat_reply": "刚刚有了一段正常交流", "chat_ignored": "联系暂时没有得到回应",
@@ -118,6 +122,7 @@ EVENT_NOTES = {
     "trip_end": "旅行结束，身体可能需要恢复", "medical_sick": "身体状态出现不适",
     "medical_treated": "身体状况得到处理", "period_start": "生理周期进入经期",
     "period_end": "生理周期不适阶段结束",
+    "weather_bad": "天气转为阴雨或恶劣天气", "weather_clear": "天气转晴",
 }
 LEGACY_EMOTION_MAP = {
     "joy": ("joy", 1.0, 0.0), "anger": ("anger", -0.7, 0.9),
