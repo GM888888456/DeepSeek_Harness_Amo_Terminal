@@ -618,7 +618,7 @@ body{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","N
         </div>
         <div class="sub" id="heartflowEvent">心流数据读取中…</div>
         <div class="hf-chart-wrap">
-          <div class="hf-chart-head"><span>情绪变化图</span><span>当前强度 / 0–100</span></div>
+          <div class="hf-chart-head"><span>活跃情绪强度</span><span>当前强度 / 0–100</span></div>
           <canvas id="hfEmotionChart" height="156" role="img" aria-label="情绪轨迹强度图表"></canvas>
         </div>
         <div class="hf-group">
@@ -626,14 +626,14 @@ body{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","N
           <div id="hfEmotionGrid" class="hf-grid"></div>
         </div>
         <div class="hf-group">
-          <div class="hf-group-title">情绪轨迹</div>
-          <div id="hfDesireGrid" class="hf-grid"></div>
+          <div class="hf-group-title">并行情绪</div>
+          <div id="hfEmotionTraceGrid" class="hf-grid"></div>
         </div>
         <div class="hf-group">
           <div class="hf-group-title">内在需求与身体状态</div>
           <div id="hfPhysioGrid" class="hf-grid"></div>
         </div>
-        <div class="sub hf-foot">数值来自心流持久化状态；基线会随时段变化。此处只读展示，不在前端改写状态。</div>
+        <div class="sub hf-foot">情绪由事件驱动并随时间自然演化；多种情绪可以同时存在。此处只读展示。</div>
       </section>
     </div>
 
@@ -1960,7 +1960,7 @@ body{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","N
         });
       }
       drawEmotionChart(emotions);
-      const emotionBox=document.getElementById("hfDesireGrid");
+      const emotionBox=document.getElementById("hfEmotionTraceGrid");
       if(emotionBox){
         emotionBox.textContent="";
         Object.entries(emotions).sort((a,b)=>Number(b[1].intensity||0)-Number(a[1].intensity||0))
@@ -1970,7 +1970,7 @@ body{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","N
             if(item.cause){const note=document.createElement("div");note.className="sub";note.textContent=item.cause;row.appendChild(note);}
             emotionBox.appendChild(row);
           });
-        if(!emotionBox.children.length){const empty=document.createElement("div");empty.className="sub";empty.textContent="当前没有突出的情绪轨迹";emotionBox.appendChild(empty);}
+        if(!emotionBox.children.length){const empty=document.createElement("div");empty.className="sub";empty.textContent="当前没有突出的情绪";emotionBox.appendChild(empty);}
       }
       const phys=document.getElementById("hfPhysioGrid");
       if(phys){
