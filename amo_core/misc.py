@@ -510,7 +510,13 @@ class MiscMixin:
         # 就 return」，而后台循环正好 30 秒一轮 —— 每两轮就白丢一次衰减（实测 3 分钟
         # 只走了 2 分钟的量）。现在攒着，够 0.5 分钟再一次性结算。
         if last and 0.5 <= minutes <= 24 * 60:
-            self.feelings.decay(minutes, sleeping=self._is_sleeping_hour())
+            sleeping = self._is_sleeping_hour()
+            try:
+                phase = self.sleep.phase() if getattr(self, "sleep", None) else None
+                sleeping = sleeping or str(getattr(phase, "value", phase)) in ("asleep", "night_wake")
+            except Exception:
+                pass
+            self.feelings.decay(minutes, sleeping=sleeping)
             self.db.kv_set("heartflow_tick_ts", now)
         elif not last or minutes > 24 * 60:
             # 第一次跑，或者断开太久（>24 小时）：只把表拨到当下，不补算这一大截
