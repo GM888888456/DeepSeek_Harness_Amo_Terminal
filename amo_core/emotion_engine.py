@@ -59,6 +59,8 @@ NEED_DEFAULTS = {
 BODY_DEFAULTS = {"hunger": 30.0, "energy": 65.0}
 EMOTION_META = {
     "joy": ("开心", 0.0, 0.0, 1.5),
+    "amusement": ("觉得有趣", 0.4, 0.6, 1.0),
+    "anticipation": ("期待", 0.4, 0.5, 3.0),
     "contentment": ("满足", 0.0, 0.0, 3.0),
     "excitement": ("兴奋", 0.0, 1.0, 1.0),
     "calm": ("安心", 0.0, -0.5, 4.0),
