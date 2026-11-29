@@ -189,42 +189,28 @@ class HumanState:
         return rel
 
     def feel_text(self) -> str:
-        """模型只看新的五轴情绪结论，不再看七情六欲明细。"""
-        feel = self.feel_snapshot()
-        if not feel:
-            return "情绪：平稳。"
+        """模型只看新的五轴情绪结论。"""
+        feel=self.feel_snapshot()
+        if not feel: return "情绪：平稳。"
         try:
             from ..heartflow import CompactEmotion
         except Exception:
-            try:
-                from heartflow import CompactEmotion
-            except Exception:
-                CompactEmotion = None
-        if CompactEmotion is not None:
-            try:
-                return CompactEmotion.summary(feel)
-            except Exception:
-                pass
-        return "情绪：平稳。"
+            try: from heartflow import CompactEmotion
+            except Exception: CompactEmotion=None
+        try: return CompactEmotion.summary(feel) if CompactEmotion else "情绪：平稳。"
+        except Exception: return "情绪：平稳。"
 
     def feel_word(self) -> str:
-        """一个词概括当前情绪，供门控逻辑使用。"""
-        feel = self.feel_snapshot()
-        if not feel:
-            return "平静"
+        feel=self.feel_snapshot()
+        if not feel: return "平静"
         try:
             from ..heartflow import CompactEmotion
         except Exception:
-            try:
-                from heartflow import CompactEmotion
-            except Exception:
-                CompactEmotion = None
-        if CompactEmotion is not None:
-            try:
-                return CompactEmotion.word(feel)
-            except Exception:
-                pass
-        return "平静"
+            try: from heartflow import CompactEmotion
+            except Exception: CompactEmotion=None
+        try: return CompactEmotion.word(feel) if CompactEmotion else "平静"
+        except Exception: return "平静"
+
 
     # ---------- 生理期 ----------
     def physiology_info(self) -> dict:
