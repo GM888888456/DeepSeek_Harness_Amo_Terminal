@@ -83,7 +83,7 @@ class ContextMixin:
             out.append(p)
 
         # 动态事实优先；固定规则已经压缩。最后一道预算避免偶发模块把整轮撑爆。
-        budget = 3600
+        budget = 2200
         if len("\n".join(out)) <= budget:
             return out
 
@@ -574,7 +574,7 @@ class ContextMixin:
                 timeline = state.get("timeline") or []
                 if not isinstance(timeline, list):
                     timeline = []
-                item = {"ts": now, "type": event_type, "text": text[:120]}
+                item = {"ts": now, "type": event_type, "text": text[:70]}
                 if not timeline or str(timeline[-1].get("text") or "") != item["text"]:
                     timeline.append(item)
                 state["timeline"] = timeline[-12:]
@@ -1169,14 +1169,14 @@ class ContextMixin:
         # 私聊最近几句（含她自己说过的话）：防止「刚说完就不认」
         if render_recent_block is not None:
             try:
-                rows_now = self._recent(umo, 6 if is_group else 10)
+                rows_now = self._recent(umo, 4 if is_group else 6)
                 body_now = (event.message_str or "").strip()
                 rows_now = [
                     row for row in rows_now
                     if not (str(row.get("role")) == "user"
                             and str(row.get("content") or "").strip() == body_now)
                 ]
-                keep = 4 if is_group else 8
+                keep = 2 if is_group else 4
                 recent_text = render_recent_block(rows_now[-keep:], "你", keep)
             except Exception:
                 recent_text = ""
@@ -1420,7 +1420,7 @@ class ContextMixin:
             lines.append("（记忆里「他喜欢…/他想要…」说的是他的口味，不是你现在穿的东西；"
                          "你现在穿什么颜色，只看【穿戴事实】那一条。）")
         text = "\n".join(lines)
-        budget = self.cfg_int("memory_inject_max_chars", 1200)
+        budget = self.cfg_int("memory_inject_max_chars", 600)
         if budget > 0 and len(text) > budget:
             text = text[:budget]
             if "\n" in text:
@@ -1475,13 +1475,13 @@ class ContextMixin:
             other_lines.append(line)
         if other_lines:
             # 约定最新在尾部，取尾部而不是开头，免得喂最旧的几句
-            lines.append("他在别的平台最近说过：\n" + "\n".join(other_lines[-6:]))
+            lines.append("他在别的平台最近说过：\n" + "\n".join(other_lines[-2:]))
             lines.append(
                 "这些事他已经在别的平台说过了，不要当成没说过、也不要再问一遍；"
                 "不要把平台名、编号念出来。"
             )
         if my_lines:
-            lines.append("你自己在别的平台最近说过：\n" + "\n".join(my_lines[-2:]))
+            lines.append("你自己在别的平台最近说过：\n" + "\n".join(my_lines[-1:]))
             lines.append(
                 "这些是你自己说的，不是他说的；别复述、别重复，"
                 "和现在对不上就以【正在】为准，自然改口。"
