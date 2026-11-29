@@ -128,13 +128,12 @@ class HumanState:
             logger.debug("[amo] 读取情绪快照失败: %s" % exc)
             return {}
 
-    def feel_event(self, event, severity=None, relation_weight=None) -> dict:
+    def feel_event(self, event, severity=None, relation_weight=None, physiology=None) -> dict:
         """将明确的世界/关系/生理事件交给 Heartflow 统一评估。"""
         engine = self.feelings_obj()
         if engine is None:
             return {}
         try:
-            physiology = self.physiology_info() if self.physiology is not None else None
             return engine.apply(
                 event, severity=severity, physiology=physiology,
                 relation_weight=relation_weight,
@@ -2571,14 +2570,18 @@ class HumanState:
         period = self.period_info()
         engine = self.feelings_obj()
         if engine is not None:
-            phase = period.get("phase")
-            if phase == "月经期":
+            phase = str(period.get("phase") or "")
+            previous_phase = str(self.db.kv_get("heartflow_period_phase", "") or "")
+            # 周期事件只在阶段切换时触发，避免每天重复叠加同一情绪。
+            if phase == "月经期" and previous_phase != "月经期":
                 engine.apply("period_start")
-                engine.set_physiology(energy=max(0, float(engine.snapshot()["body"].get("energy", 65)) - 8))
-            elif phase == "黄体期":
+                body = engine.snapshot().get("body") or {}
+                engine.set_physiology(energy=max(0, float(body.get("energy", 65)) - 8))
+            elif phase == "黄体期" and previous_phase != "黄体期":
                 engine.apply("physiology_shift")
-            elif phase == "排卵期":
-                engine.bump({"joy": 2, "curiosity": 1}, note="生理周期状态变化")
-            else:
-                engine.bump({"contentment": 1.5}, note="日常状态平稳")
+            elif phase == "排卵期" and previous_phase != "排卵期":
+                engine.bump({"joy": 2, "curiosity": 1}, note="生理周期阶段变化")
+            elif phase not in ("月经期", "黄体期", "排卵期") and previous_phase != phase:
+                engine.bump({"contentment": 1.5}, note="生理周期阶段恢复")
+            self.db.kv_set("heartflow_period_phase", phase)
         self.save()
