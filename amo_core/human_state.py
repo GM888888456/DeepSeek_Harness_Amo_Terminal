@@ -68,6 +68,8 @@ class HumanState:
             logger.debug("[amo] 日程清洗失败: %s" % exc)
         self.schedule_ctx = self.db.kv_get("schedule_ctx", {}) or {}
         self.physiology = PhysiologyAdapter(plugin) if PhysiologyAdapter is not None else None
+        self._period_cache = None
+        self._period_cache_at = 0.0
         if not isinstance(self.schedule_ctx, dict):
             self.schedule_ctx = {}
         self.schedule_profile = self.db.kv_get("schedule_profile", {}) or {}
@@ -272,20 +274,30 @@ class HumanState:
             "active_drugs": [],
         }
 
-    def period_info(self):
-        """生理期归医疗插件管：这里只去问它；问不到就当非生理期。"""
+    def period_info(self, force_refresh=False):
+        """生理期状态按需刷新；普通聊天复用短缓存，不反复跨插件查询。"""
+        now = time.time()
+        if (not force_refresh and isinstance(self._period_cache, dict)
+                and now - float(self._period_cache_at or 0) < 600):
+            return dict(self._period_cache)
+        fallback = {"day": 0, "phase": "非生理期", "phase_day": 0, "tone": "", "pain": 0,
+                    "reply_mult": 1.0, "days_to_next": 0, "cycle_days": 0, "bleed_days": 0,
+                    "next_start": ""}
         try:
             medical = self.p._medical()
             getter = getattr(medical, "period_info", None) if medical is not None else None
             if callable(getter):
                 info = getter() or {}
                 if isinstance(info, dict) and info:
-                    return info
+                    self._period_cache = dict(info)
+                    self._period_cache_at = now
+                    return dict(info)
         except Exception as exc:
             logger.debug("[amo] 问医疗要生理期失败: %s" % exc)
-        return {"day": 0, "phase": "非生理期", "phase_day": 0, "tone": "", "pain": 0,
-                "reply_mult": 1.0, "days_to_next": 0, "cycle_days": 0, "bleed_days": 0,
-                "next_start": ""}
+        if not isinstance(self._period_cache, dict):
+            self._period_cache = fallback
+            self._period_cache_at = now
+        return dict(self._period_cache)
 
     # ---------- 健康 ----------
     def health_info(self):
@@ -1605,7 +1617,7 @@ class HumanState:
             self.roll_health()
         except Exception:
             pass
-        period = self.period_info()
+        period = self.period_info(force_refresh=include_physiology)
         health = self.health_info()
         context = None
         items = None
