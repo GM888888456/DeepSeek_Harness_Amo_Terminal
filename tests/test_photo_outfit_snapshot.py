@@ -155,7 +155,7 @@ def test_panel_photo_captures_and_passes_outfit_to_async_draw():
     api = next(
         node for node in ast.walk(tree)
         if isinstance(node, ast.AsyncFunctionDef)
-        and node.name in ("api_photo_generate", "api_photo")
+        and node.name == "api_photo_self"
     )
     source = ast.unparse(api)
     assert 'outfit=scene["outfit"]' in source
