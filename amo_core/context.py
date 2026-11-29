@@ -406,6 +406,86 @@ class ContextMixin:
         except Exception:
             return []
 
+    def _world_state_update_from_message(self, event, uid):
+        """把本轮明确事实沉淀成「当天世界状态」，不再只依赖聊天历史。"""
+        try:
+            text = str(getattr(event, "message_str", "") or "").strip()
+            if not text or not uid:
+                return
+            day = today_str()
+            key = "world_state:%s" % str(uid)
+            state = self.db.kv_get(key, {}) or {}
+            if not isinstance(state, dict):
+                state = {}
+            if str(state.get("day") or "") != day:
+                state = {"day": day}
+
+            # 工作状态：明确陈述优先级最高，并在当天持续有效；“今天加班”不能只活在聊天记录里。
+            if re.search(r"(今天|今晚|下午|晚上)?(?:还要|需要|得|要)?加班", text):
+                state["work_status"] = "overtime"
+                state["work_source"] = "explicit"
+                state["work_updated_at"] = int(now_ts())
+                state["work_valid_until"] = day + "T23:59:59"
+            elif re.search(r"(今天|今晚)?(?:已经)?下班(?:了|啦)?(?:了)?(?:到家|回家)?", text) or re.search(r"我下班了", text):
+                state["work_status"] = "off_work"
+                state["work_source"] = "explicit"
+                state["work_updated_at"] = int(now_ts())
+                state["work_valid_until"] = day + "T23:59:59"
+            elif re.search(r"(今天|现在|这会儿)(?:在)?上班|我在上班|我还在上班", text):
+                state["work_status"] = "working"
+                state["work_source"] = "explicit"
+                state["work_updated_at"] = int(now_ts())
+                state["work_valid_until"] = day + "T23:59:59"
+
+            # 用户主动说出所在城市时，写入当天空间事实。只认明确句式，避免从闲聊地名误判。
+            city_names = ("金华","贵阳","杭州","上海","北京","广州","深圳","成都","重庆","东莞","苏州","南京","武汉","西安","长沙","昆明","厦门","福州","宁波","温州","台州","义乌","绍兴","嘉兴","合肥","南昌","济南","青岛","郑州","天津","大连","沈阳","长春","哈尔滨","海口","珠海","佛山","中山","惠州","香港","澳门")
+            city_hit = ""
+            m = re.search(r"(?:我|我现在|我人在|我在)\\s*(%s)" % "|".join(map(re.escape, city_names)), text)
+            if m:
+                city_hit = m.group(1)
+            if city_hit:
+                state["user_city"] = city_hit
+                state["user_city_source"] = "explicit"
+                state["user_city_updated_at"] = int(now_ts())
+                self.db.kv_set("he_city", city_hit)
+
+            # 角色自己的城市以已有真源为准；只有明确配置/档案存在时才建立空间关系。
+            role_city = str(self.db.kv_get("his_city", "") or "").strip()
+            if role_city:
+                state["role_city"] = role_city
+
+            self.db.kv_set(key, state)
+        except Exception as exc:
+            logger.debug("[world_state] 写入当天状态失败: %s", exc)
+
+    def _world_state_line(self, uid):
+        """给模型一份短、确定、带有效期的世界状态；优先级高于普通记忆。"""
+        try:
+            day = today_str()
+            state = self.db.kv_get("world_state:%s" % str(uid), {}) or {}
+            if not isinstance(state, dict) or str(state.get("day") or "") != day:
+                return ""
+            lines = []
+            work = str(state.get("work_status") or "")
+            if work == "overtime":
+                lines.append("今天用户明确说了要加班；只要今天还没有明确说下班，就把未回复优先理解为正在忙工作，不要无故问“为什么不理我”。")
+            elif work == "working":
+                lines.append("今天用户明确说自己在上班；未回复优先按工作中处理。")
+            elif work == "off_work":
+                lines.append("用户已经明确说今天下班了；不要再把他当成还在上班。")
+            user_city = str(state.get("user_city") or "").strip()
+            role_city = str(state.get("role_city") or "").strip()
+            if user_city and role_city:
+                if user_city != role_city:
+                    lines.append("空间事实：用户在%s，角色在%s，不在同一城市；涉及见面、带东西、送东西、顺路等现实行为，先检查距离，不能默认人在身边。" % (user_city, role_city))
+                else:
+                    lines.append("空间事实：用户和角色当前都在%s。" % user_city)
+            elif user_city:
+                lines.append("空间事实：用户当前明确在%s；角色所在地没有足够可靠的新事实，不要擅自假设两人同城。" % user_city)
+            return "【世界状态·当天有效】\\n" + "\\n".join(lines) if lines else ""
+        except Exception:
+            return ""
+
     async def _dynamic_context(self, event):
         await self._sync_persona_name(event)
         umo = event.unified_msg_origin
@@ -416,6 +496,8 @@ class ContextMixin:
         uid = self._canonical_uid(event)
         profile = self.db.get_profile(uid)
         relation = profile.get("relation", "普通")
+        # 先把本轮明确事实落到当天世界状态，再组装提示词；否则“早上说过加班”只能依赖近聊窗口。
+        self._world_state_update_from_message(event, uid)
         try:
             if relation in ("相恋", "恋人", "主人") and event.is_private_chat():
                 self._track_his_place(event.message_str or "")
@@ -486,7 +568,9 @@ class ContextMixin:
         except Exception:
             _mention_lines = []
         _draw_live_line = self._draw_live_line(umo)
+        _world_state = self._world_state_line(uid)
         parts = [
+            *([_world_state] if _world_state else []),
             *([_draw_live_line] if _draw_live_line else []),
             "【你是谁】角色本名 " + self_name + "；账号 " + plat + " 昵称 " + self_qq_nick
             + "，群名片/显示名 " + self_display + "，UID " + (self_uid or "未知") + "，别人问哪个就答哪个。",
@@ -661,8 +745,8 @@ class ContextMixin:
             )
             if he_city and he_city != my_city and not _tv_active:
                 parts.append(
-                    "【他在】他现在在 " + he_city + "，你还在 " + (my_city or "东莞")
-                    + "上班；你有点想他，但没过去。"
+                    "【他在】他现在在 " + he_city + "，你还在 " + (my_city or "自己的所在地")
+                    + "；你们不同城，涉及现实见面/带东西先按这个距离判断。"
                 )
         except Exception:
             pass
