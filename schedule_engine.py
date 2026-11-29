@@ -103,18 +103,13 @@ else:  # 运行时：包模式优先，按文件直接加载时退回绝对导�
             def _clock_today(*args, **kwargs):
                 return date.today()
 
-#: 日程内部平滑用的向量——就是七情六欲本身（不是第二套心情）。
-#: 2026-11-18：原来这里是十维（开心/平静/郁闷/生气/…），和心流并行、互相打架，
-#: 已经整组删除。日程只是在**内存里**把心流按小时推一遍，用来给每一格写一个
-#: 心情词（item["mood"]）和情绪值（item["mood_valence"]），不落盘。
-FEEL_KEYS = (
-    "joy", "anger", "sadness", "fear", "love", "disgust", "surprise",
-    "desire_eye", "desire_ear", "desire_nose", "desire_tongue", "desire_body",
-    "desire_mind", "hunger", "energy",
-)
-FEEL_BASE = {key: 34.0 for key in FEEL_KEYS}
-FEEL_BASE["hunger"] = 35.0
-FEEL_BASE["energy"] = 65.0
+# 日程仅对 Heartflow 2.0 的连续坐标做短期预测，不再维护七情六欲向量。
+# 预测只用于安排活动文案；真实情绪仍由 Heartflow 持久化和更新。
+FEEL_KEYS = ("valence", "arousal", "agency", "affinity", "hunger", "energy")
+FEEL_BASE = {
+    "valence": 8.0, "arousal": 32.0, "agency": 12.0,
+    "affinity": 62.0, "hunger": 35.0, "energy": 65.0,
+}
 
 # 外派省份：全部写在插件里，按日期种子随机，不依赖任何外部接口。
 PROVINCE_CITIES = {
@@ -256,17 +251,17 @@ except Exception:  # 单文件跑测试时走这条
     from amo_enums import DayPart, DAY_PART_SPANS, normalize_schedule_item
 
 
-#: 每类活动一小时会把七情六欲推多少（日程排版用，真正落库的是 main 那边的心流）。
+# 每类活动对连续情绪坐标与身体状态的小时级预测增量。
 CATEGORY_FEEL = {
-    "sleep": {"energy": 1.4, "fear": -0.8, "anger": -0.8},
-    "work": {"energy": -1.1, "fear": 0.7, "joy": -0.2},
-    "study": {"energy": -0.7, "fear": 0.5},
-    "commute": {"energy": -0.7, "anger": 0.5, "joy": -0.3},
-    "meal": {"joy": 0.9, "energy": 0.6, "desire_tongue": -1.0},
-    "rest": {"energy": 0.7, "fear": -0.4, "anger": -0.3},
-    "play": {"joy": 1.2, "surprise": 0.6, "energy": -0.4},
-    "social": {"joy": 1.5, "love": 0.8, "energy": -0.3},
-    "life": {"energy": -0.2, "joy": 0.2},
+    "sleep": {"energy": 1.4, "arousal": -0.8, "valence": 0.4},
+    "work": {"energy": -1.1, "arousal": 0.7, "valence": -0.2},
+    "study": {"energy": -0.7, "arousal": 0.5},
+    "commute": {"energy": -0.7, "arousal": 0.5, "valence": -0.3},
+    "meal": {"valence": 0.9, "energy": 0.6, "hunger": -1.0},
+    "rest": {"energy": 0.7, "arousal": -0.4, "valence": 0.3},
+    "play": {"valence": 1.2, "arousal": 0.6, "energy": -0.4},
+    "social": {"valence": 1.5, "affinity": 0.8, "energy": -0.3},
+    "life": {"energy": -0.2, "valence": 0.2},
 }
 
 TECH_WORK_BANK = [
@@ -803,7 +798,18 @@ class ScheduleEngine:
                 swim = self._pick_swim(day, meta, weather, health, period, event,
                                        good_weather, seed, city)
 
-        feel_now = {key: clamp(feel.get(key, FEEL_BASE[key])) for key in FEEL_KEYS}
+        feel = feel if isinstance(feel, dict) else {}
+        axes = feel.get("axes") or {}
+        body = feel.get("body") or {}
+        feel_now = {
+            "valence": clamp(axes.get("valence", FEEL_BASE["valence"]), -100, 100),
+            "arousal": clamp(axes.get("arousal", FEEL_BASE["arousal"])),
+            "agency": clamp(axes.get("agency", FEEL_BASE["agency"]), -100, 100),
+            "affinity": clamp(axes.get("affinity", FEEL_BASE["affinity"])),
+            "hunger": clamp(body.get("hunger", feel.get("hunger", FEEL_BASE["hunger"]))),
+            "energy": clamp(body.get("energy", feel.get("energy", FEEL_BASE["energy"]))),
+            "emotions": dict(feel.get("emotions") or {}),
+        }
         return {
             "version": "backbone-v5",
             "day": day,
@@ -1553,16 +1559,26 @@ class ScheduleEngine:
     # ------------------------------------------------------------ 活动层（软活动）
     @staticmethod
     def _mood_of(ctx):
-        """把七情六欲/健康折算成活动层的状态词（tired/happy/sad）。"""
+        """把连续情绪坐标、独立情绪轨迹和健康状态折算成活动状态词。"""
         feel = ctx.get("feel") or {}
         health = ctx.get("health") or {}
+        axes = feel.get("axes") or feel
+        emotions = feel.get("emotions") or {}
         tags = []
         try:
-            if float(feel.get("energy") or 100) < 45 or float(health.get("hp") or 100) < 45:
+            energy = float(feel.get("energy", 65) or 0)
+            hp = float(health.get("hp") or 100)
+            valence = float(axes.get("valence", 8) or 0)
+            fatigue = float((emotions.get("fatigue") or {}).get("intensity", 0) or 0)
+            sadness = max(
+                float((emotions.get("sadness") or {}).get("intensity", 0) or 0),
+                float((emotions.get("loneliness") or {}).get("intensity", 0) or 0),
+            )
+            if energy < 45 or hp < 45 or fatigue >= 55:
                 tags.append("tired")
-            if float(feel.get("joy") or 50) >= 65:
+            if valence >= 22:
                 tags.append("happy")
-            if float(feel.get("sadness") or 0) >= 60:
+            if valence <= -20 or sadness >= 50:
                 tags.append("sad")
         except Exception:
             pass
@@ -1785,100 +1801,105 @@ class ScheduleEngine:
     # 5. 情绪连贯
     # ------------------------------------------------------------------
     def _smooth_moods(self, items, ctx):
-        """把七情六欲按小时推一遍，给每一格写心情词和情绪值。
-
-        向量只在内存里平滑，源头和落点都是心流；2026-11-18 之前这里是一套
-        独立的十维心情（自己漂移、自己衰减），跟心流两套打架，已整组删除。
-        """
-        vector = {key: clamp((ctx.get("feel") or {}).get(key, FEEL_BASE[key]))
+        """按 Heartflow 2.0 的连续坐标预测日程中的情绪趋势，不创建第二份情绪状态。"""
+        feel = ctx.get("feel") or {}
+        emotions = feel.get("emotions") or {}
+        vector = {key: clamp(feel.get(key, FEEL_BASE[key]), -100 if key in ("valence", "agency") else 0, 100)
                   for key in FEEL_KEYS}
         yesterday = ctx.get("yesterday") or {}
         health = ctx.get("health") or {}
         period = ctx.get("period") or {}
         if yesterday.get("late_night"):
             vector["energy"] = min(clamp(vector["energy"] - 16), 38.0)
-            vector["joy"] = clamp(vector["joy"] - 6)
-            vector["anger"] = clamp(vector["anger"] + 3)
+            vector["valence"] = clamp(vector["valence"] - 6, -100, 100)
+            vector["arousal"] = clamp(vector["arousal"] + 3)
         if health.get("sick"):
             vector["energy"] = clamp(vector["energy"] - 10)
-            vector["joy"] = clamp(vector["joy"] - 5)
+            vector["valence"] = clamp(vector["valence"] - 5, -100, 100)
         if int(period.get("pain") or 0) >= 7:
             vector["energy"] = clamp(vector["energy"] - 8)
-            vector["sadness"] = clamp(vector["sadness"] + 5)
+            vector["valence"] = clamp(vector["valence"] - 5, -100, 100)
         prev_label = ""
         for item in items:
             hour = parse_hhmm(item.get("start")) // 60
             before = dict(vector)
-            # 缓慢回落到常态，避免一条直线
+            # 缓慢回归生理/情绪基线，避免整天保持同一个预测值。
             for key in FEEL_KEYS:
-                vector[key] = vector[key] + (FEEL_BASE[key] - vector[key]) * 0.05
+                target = FEEL_BASE[key]
+                vector[key] += (target - vector[key]) * 0.05
             if 0 <= hour < 6:
-                vector["energy"] = vector["energy"] - 2
+                vector["energy"] -= 2
             elif 6 <= hour < 9:
-                vector["energy"] = vector["energy"] + 2
-                vector["joy"] = vector["joy"] + 1
+                vector["energy"] += 2
+                vector["valence"] += 1
             elif 12 <= hour < 14:
-                vector["joy"] = vector["joy"] + 1
+                vector["valence"] += 1
             elif 22 <= hour < 24:
-                vector["energy"] = vector["energy"] - 2
-                vector["love"] = vector["love"] + 1
+                vector["energy"] -= 2
+                vector["affinity"] += 1
             for key, delta in (CATEGORY_FEEL.get(item.get("category"), {}) or {}).items():
                 if key in vector:
-                    vector[key] = vector[key] + delta
+                    vector[key] += delta
             effects = item.get("effects") or {}
             if effects:
+                # 日程中历史遗留的情绪键只作向量投影，不会再写入持久状态。
+                legacy_projection = {
+                    "joy": ("valence", 0.35), "love": ("affinity", 0.3),
+                    "anger": ("arousal", 0.35), "fear": ("arousal", 0.25),
+                    "sadness": ("valence", -0.35), "surprise": ("arousal", 0.2),
+                    "energy": ("energy", 1.0), "hunger": ("hunger", 1.0),
+                }
                 for key, delta in effects.items():
-                    if key in vector:
-                        try:
-                            vector[key] = vector[key] + float(delta)
-                        except (TypeError, ValueError):
-                            continue
-            # 单小时最多变化 8 点；突发事件允许 22 点。
+                    try:
+                        if key in vector:
+                            vector[key] += float(delta)
+                        elif key in legacy_projection:
+                            target, factor = legacy_projection[key]
+                            vector[target] += float(delta) * factor
+                    except (TypeError, ValueError):
+                        continue
             cap = 22.0 if effects else 8.0
             for key in FEEL_KEYS:
-                vector[key] = clamp(vector[key], before[key] - cap, before[key] + cap)
-                vector[key] = clamp(vector[key])
+                low = -100.0 if key in ("valence", "agency") else 0.0
+                vector[key] = clamp(vector[key], max(low, before[key] - cap), min(100.0, before[key] + cap))
             if yesterday.get("late_night") and hour < 18:
                 vector["energy"] = min(vector["energy"], 36.0)
-            label = self._mood_label(vector)
+            label = self._mood_label(vector, emotions)
             if prev_label and not item.get("soothe") and not effects:
                 if prev_label in NEGATIVE_LABELS and label in POSITIVE_LABELS:
                     label = prev_label
                 elif prev_label in POSITIVE_LABELS and label in NEGATIVE_LABELS:
                     label = prev_label
             item["mood"] = label
-            item["mood_valence"] = round(self._mood_valence(vector), 1)
+            item["mood_valence"] = self._mood_valence(vector)
             prev_label = label
         return items
 
     @staticmethod
-    def _mood_label(vector):
-        """从七情六欲挑一个词当这一格的心情（词表沿用原来的，方便提示词读）。"""
-
-        def dev(key):
-            return float(vector.get(key, FEEL_BASE[key])) - FEEL_BASE[key]
-
-        if dev("anger") >= 16:
+    def _mood_label(vector, emotions=None):
+        """从当前情绪轨迹和连续坐标派生日程文案标签。"""
+        emotions = emotions or {}
+        def intensity(*keys):
+            return max([float((emotions.get(key) or {}).get("intensity", 0) or 0) for key in keys] or [0.0])
+        if intensity("anger", "irritation") >= 55:
             return "烦躁"
-        if dev("sadness") >= 15:
-            return "委屈" if dev("love") > 6 else "低落"
-        if float(vector.get("energy", 65.0)) <= 30:
+        if intensity("hurt", "disappointment") >= 50:
+            return "委屈"
+        if float(vector.get("energy", 65.0)) <= 30 or intensity("fatigue") >= 60:
             return "疲惫"
-        if dev("fear") >= 14:
+        if intensity("worry", "fear") >= 55:
             return "焦虑"
-        if dev("joy") >= 12 or dev("surprise") >= 14:
+        if float(vector.get("valence", 8.0)) >= 24:
             return "开心"
-        if dev("love") >= 14:
-            return "黏人"
+        if intensity("longing", "affection") >= 55 or float(vector.get("affinity", 62.0)) >= 82:
+            return "亲近"
+        if float(vector.get("valence", 8.0)) <= -20:
+            return "低落"
         return "平静"
 
     @staticmethod
     def _mood_valence(vector):
-        positive = (float(vector.get("joy", 34.0)) + float(vector.get("surprise", 34.0))
-                    + float(vector.get("love", 34.0))) / 3.0
-        negative = (float(vector.get("anger", 34.0)) + float(vector.get("sadness", 34.0))
-                    + float(vector.get("fear", 34.0))) / 3.0
-        return clamp(50 + (positive - negative) * 1.2)
+        return clamp(50.0 + float(vector.get("valence", 8.0)) * 0.5)
 
     # ------------------------------------------------------------------
     # 6. 物理校验：时间连续 + 不瞬移
@@ -2663,18 +2684,19 @@ def _weather_text(weather):
 
 
 def _mood_text(feel):
-    """给提示词用的一行七情六欲（不再是十个中文维度的裸数字）。"""
+    """给提示词提供精简的 Heartflow 2.0 状态摘要。"""
     feel = feel or {}
-
-    def value(key):
+    axes = feel.get("axes") or feel
+    body = feel.get("body") or feel
+    def value(source, key, default):
         try:
-            return int(round(float(feel.get(key, FEEL_BASE.get(key, 34.0)) or 0)))
+            return int(round(float(source.get(key, default) or 0)))
         except (TypeError, ValueError):
-            return int(round(FEEL_BASE.get(key, 34.0)))
-
-    return ("喜%d 怒%d 哀%d 惧%d 爱%d 精力%d 饿%d"
-            % (value("joy"), value("anger"), value("sadness"), value("fear"),
-               value("love"), value("energy"), value("hunger")))
+            return int(round(default))
+    return ("愉悦度 %+d 唤醒度 %d 掌控感 %+d 亲近感 %d 精力 %d 饥饿 %d"
+            % (value(axes, "valence", 8), value(axes, "arousal", 32),
+               value(axes, "agency", 12), value(axes, "affinity", 62),
+               value(body, "energy", 65), value(body, "hunger", 35)))
 
 
 def _prov_stem(text) -> str:
