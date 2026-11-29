@@ -1841,10 +1841,11 @@ body{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","N
           name.className = "name";
           name.textContent = item.description || item.key;
           left.appendChild(name);
-          if (item.hint) {
+          if (item.hint || item.locked) {
             const hint = document.createElement("div");
             hint.className = "hint";
-            hint.textContent = item.hint;
+            hint.textContent = item.hint || "";
+            if (item.locked) hint.textContent += (hint.textContent ? " · " : "") + "系统固定开启";
             left.appendChild(hint);
           }
           const control = document.createElement("div");
@@ -1854,13 +1855,15 @@ body{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","N
           toggle.style.width = "96px";
           toggle.style.height = "30px";
           const on = item.value === true || item.value === "true" || item.value === 1;
-          toggle.dataset.key = item.key;
+          if (!item.locked) toggle.dataset.key = item.key;
           toggle.dataset.checked = on ? "1" : "0";
+          if (item.locked) toggle.title = "系统固定开启，不可关闭";
           [["off", "关"], ["on", "开"]].forEach(([value, label]) => {
             const button = document.createElement("button");
             button.type = "button";
             button.className = value + (on === (value === "on") ? " active" : "");
             button.textContent = label;
+            if (item.locked) button.disabled = true;
             button.addEventListener("click", () => {
               toggle.dataset.checked = value === "on" ? "1" : "0";
               toggle.querySelectorAll("button").forEach((node) => {
