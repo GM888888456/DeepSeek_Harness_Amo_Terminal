@@ -488,6 +488,7 @@ input,select,textarea{background:#0b0f0d!important;color:#dce7df!important;borde
 .hf-foot{margin-top:8px}
 @media(max-width:520px){.hf-grid{gap:4px}.hf-row{padding:4px}}
 </style>
+  <link rel="stylesheet" href="./terminal-theme.css?v=1">
 </head>
 <body>
   <div class="app">
@@ -509,7 +510,10 @@ input,select,textarea{background:#0b0f0d!important;color:#dce7df!important;borde
       <button class="tab" data-tab="usage">用量</button>
       <button class="tab" data-tab="switches">设置</button>
     </nav>
-
+    <div class="quick-actions" aria-label="影像与语音快捷入口">
+      <button type="button" id="quickPhoto" class="quick-action"><span aria-hidden="true">▣</span> 拍照</button>
+      <button type="button" id="quickVoice" class="quick-action"><span aria-hidden="true">♫</span> 语音设置</button>
+    </div>
 
     <div class="layout"><main class="main">
 
@@ -550,6 +554,10 @@ input,select,textarea{background:#0b0f0d!important;color:#dce7df!important;borde
           <div class="hero-score"><span id="hfBaseline">—</span><small>常态基线</small></div>
         </div>
         <div class="sub" id="heartflowEvent">心流数据读取中…</div>
+        <div class="hf-chart-wrap">
+          <div class="hf-chart-head"><span>情绪变化图</span><span>当前强度 / 0–100</span></div>
+          <canvas id="hfEmotionChart" height="156" role="img" aria-label="七情强度图表"></canvas>
+        </div>
         <div class="hf-group">
           <div class="hf-group-title">情绪维度</div>
           <div id="hfEmotionGrid" class="hf-grid"></div>
@@ -815,8 +823,8 @@ input,select,textarea{background:#0b0f0d!important;color:#dce7df!important;borde
         try { render(lastData); } catch (error) {}
       }
     }
-    try { applyTheme(localStorage.getItem(THEME_KEY) || "light", false); }
-    catch (error) { applyTheme("light", false); }
+    try { applyTheme(localStorage.getItem(THEME_KEY) || "dark", false); }
+    catch (error) { applyTheme("dark", false); }
 
     function officialBridge() {
       if (!window.parent || window.parent === window) return null;
@@ -1833,6 +1841,50 @@ input,select,textarea{background:#0b0f0d!important;color:#dce7df!important;borde
       fill.style.width=Math.max(0,Math.min(100,v))+"%";
       track.appendChild(fill);row.appendChild(top);row.appendChild(track);return row;
     }
+    function drawEmotionChart(values, base){
+      const canvas=document.getElementById("hfEmotionChart");
+      if(!canvas)return;
+      const entries=Object.keys(EMOTION_CN)
+        .filter(key=>values[key]!==undefined&&values[key]!==null)
+        .map(key=>({label:EMOTION_CN[key],value:Math.max(0,Math.min(100,Number(values[key])||0))}));
+      const width=Math.max(260,Math.floor(canvas.clientWidth||320));
+      const height=156;
+      const ratio=Math.min(2,Math.max(1,window.devicePixelRatio||1));
+      canvas.width=Math.round(width*ratio);
+      canvas.height=Math.round(height*ratio);
+      canvas.style.height=height+"px";
+      const ctx=canvas.getContext("2d");
+      if(!ctx)return;
+      ctx.setTransform(ratio,0,0,ratio,0,0);
+      ctx.clearRect(0,0,width,height);
+      const styles=getComputedStyle(document.documentElement);
+      const grid=styles.getPropertyValue("--canvas-grid").trim()||"rgba(105,213,139,.16)";
+      const text=styles.getPropertyValue("--muted").trim()||"#7f9f87";
+      const accent=styles.getPropertyValue("--pink").trim()||"#69d58b";
+      const left=22,right=8,top=8,bottom=26,plotH=height-top-bottom,plotW=width-left-right;
+      ctx.font="10px ui-monospace, monospace";
+      ctx.textBaseline="middle";
+      [0,25,50,75,100].forEach(v=>{
+        const y=top+plotH*(1-v/100);
+        ctx.strokeStyle=grid;ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(left,y);ctx.lineTo(width-right,y);ctx.stroke();
+        ctx.fillStyle=text;ctx.textAlign="left";ctx.fillText(String(v),2,y);
+      });
+      if(!entries.length){
+        ctx.fillStyle=text;ctx.textAlign="center";ctx.fillText("暂无情绪数据",width/2,height/2);
+        return;
+      }
+      const slot=plotW/entries.length,barW=Math.min(24,slot*.52);
+      entries.forEach((item,index)=>{
+        const x=left+slot*index+(slot-barW)/2;
+        const bh=plotH*item.value/100;
+        ctx.fillStyle=accent;ctx.globalAlpha=.78;
+        ctx.fillRect(x,top+plotH-bh,barW,bh);
+        ctx.globalAlpha=1;
+        ctx.fillStyle=text;ctx.textAlign="center";
+        ctx.fillText(item.label,x+barW/2,height-12);
+      });
+    }
+
     function renderHeartflow(hf){
       const values=hf&&typeof hf==="object"?hf:{};
       const base=Number(values.base??30);
@@ -1850,6 +1902,7 @@ input,select,textarea{background:#0b0f0d!important;color:#dce7df!important;borde
         if(!box.children.length){const empty=document.createElement("div");empty.className="sub";empty.textContent="暂无数据";box.appendChild(empty)}
       }
       renderGroup("hfEmotionGrid",EMOTION_CN);
+      drawEmotionChart(values,base);
       renderGroup("hfDesireGrid",DESIRE_CN);
       const phys=document.getElementById("hfPhysioGrid");
       if(phys){
@@ -2026,6 +2079,7 @@ input,select,textarea{background:#0b0f0d!important;color:#dce7df!important;borde
       document.querySelectorAll(".tab-panel").forEach((panel) => {
         panel.hidden = panel.id !== "tab-" + name;
       });
+      if (name === "status" && lastData) drawEmotionChart(lastData.heartflow || {}, Number((lastData.heartflow || {}).base ?? 30));
       if (name === "world") loadWorld();
       if (name === "schedule") loadSchedule();
       if (name === "profiles") loadProfiles();
@@ -2133,6 +2187,19 @@ input,select,textarea{background:#0b0f0d!important;color:#dce7df!important;borde
       if (search) search.value = "";
       showSheetPanel(target.sheet, target.group, sheetNavButtons[index]);
     }
+
+    const quickPhotoButton=document.getElementById("quickPhoto");
+    if(quickPhotoButton)quickPhotoButton.addEventListener("click",async()=>{
+      try{
+        showTab("world");
+        await loadWorld();
+        const worldBox=document.getElementById("worldDoc");
+        if(worldBox)ensureWorldPhoto(worldBox);
+        await requestWorldPhoto("self","");
+      }catch(error){toast("无法打开拍照："+(error.message||error),true)}
+    });
+    const quickVoiceButton=document.getElementById("quickVoice");
+    if(quickVoiceButton)quickVoiceButton.addEventListener("click",()=>openSheet("语音"));
 
     function closeSheet() {
       if (!sheet || sheet.hidden) return;
