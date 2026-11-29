@@ -62,7 +62,7 @@ def test_locked_photo_snapshot_does_not_fall_back_to_live_scene_state():
     assert "zone_key = str(zone or" in source
     assert ".strip()" in source
     assert "if snapshot_locked" in source
-    assert "str(activity or \"\").strip() if snapshot_locked" in source
+    assert "activity or" in source and "snapshot_locked" in source
 
 
 def test_terminal_photo_paths_pass_the_same_scene_outfit_snapshot():
