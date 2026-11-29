@@ -89,8 +89,29 @@ def test_locked_photo_does_not_randomly_fill_missing_outfit():
 def test_explicit_photo_scene_cannot_be_overridden_by_prompt_keyword_guess():
     tree = _tree("amo_core/media_image/engine.py")
     final_prompt = _function(tree, "_final_prompt")
-    source = ast.unparse(final_prompt)
-    assert "not snapshot_locked and not scene" in source
+    guards = [
+        node.test for node in ast.walk(final_prompt)
+        if isinstance(node, ast.If)
+        and any(
+            isinstance(child, ast.Name) and child.id == "prompt_scene"
+            for child in ast.walk(node.test)
+        )
+    ]
+    assert guards
+    assert any(
+        isinstance(child, ast.UnaryOp)
+        and isinstance(child.op, ast.Not)
+        and isinstance(child.operand, ast.Name)
+        and child.operand.id == "snapshot_locked"
+        for guard in guards for child in ast.walk(guard)
+    )
+    assert any(
+        isinstance(child, ast.UnaryOp)
+        and isinstance(child.op, ast.Not)
+        and isinstance(child.operand, ast.Name)
+        and child.operand.id == "scene"
+        for guard in guards for child in ast.walk(guard)
+    )
 
 
 
