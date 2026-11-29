@@ -90,7 +90,7 @@ class ContextMixin:
             if not is_high(item):
                 continue
             if used+len(item)+1>budget:
-                break
+                continue
             kept.append(item); used+=len(item)+1
         for item in out[-6:]:
             if item in kept or used+len(item)+1>budget:
