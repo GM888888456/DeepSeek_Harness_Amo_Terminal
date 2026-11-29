@@ -62,11 +62,13 @@ class ContextMixin:
             "【别报日程】","【群聊】","【是不是在问你】","【谁是「我」】",
             "【钱的事】","【气质基线】","【表情包】","【回答方式】"
         )
+        # 末尾总括提示已被行为核心覆盖，避免再次占用输入。
+        drop_tail = "以上全是后台给你看的设定，只照着做"
         out=[behavior_core]
         seen={behavior_core}
         for raw in parts:
             p=str(raw or "").strip()
-            if not p or any(p.startswith(x) for x in drop_prefixes):
+            if not p or p.startswith(drop_tail) or any(p.startswith(x) for x in drop_prefixes):
                 continue
             if p in seen:
                 continue
@@ -1277,7 +1279,6 @@ class ContextMixin:
                 parts.append(_world)
         except Exception:
             pass
-        parts = self._lean_parts(parts)
         if (not is_group) and first_person_experience is not None:
             body_now = event.message_str or ""
             try:
@@ -1306,6 +1307,7 @@ class ContextMixin:
             "他来找你，哪怕你在上班、在忙，也先接住；"
             "禁止说“你先忙 / 你去忙 / 忙你的 / 那你先忙 / 不打扰你了 / 晚点聊”。"
         )
+        parts = self._lean_parts(parts)
         return "\n".join(parts)
 
     async def _recall(self, uid, text, event=None):
