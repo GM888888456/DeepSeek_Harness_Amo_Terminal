@@ -153,11 +153,24 @@ def test_panel_photo_captures_and_passes_outfit_to_async_draw():
     scene_source = ast.unparse(photo_scene)
     assert "self._complete_outfit" in scene_source
 
-    api = next(
-        node for node in ast.walk(tree)
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
-        and node.name == "photo_self"
+    photo_self = _function(tree, "photo_self")
+    draw_call = next(
+        node for node in ast.walk(photo_self)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "draw_for"
     )
-    source = ast.unparse(api)
-    assert "photo_outfit = scene['outfit'] if kind == 'self' else clothes or '白衬衫'" in source
-    assert "outfit=photo_outfit" in source
+    outfit_arg = next(kw.value for kw in draw_call.keywords if kw.arg == "outfit")
+    assert isinstance(outfit_arg, ast.Name)
+    assert outfit_arg.id == "photo_outfit"
+
+    snapshot = next(
+        node for node in ast.walk(photo_self)
+        if isinstance(node, ast.Assign)
+        and any(isinstance(target, ast.Name) and target.id == "photo_outfit"
+                for target in node.targets)
+    )
+    assert isinstance(snapshot.value, ast.IfExp)
+    assert isinstance(snapshot.value.body, ast.Subscript)
+    assert isinstance(snapshot.value.body.value, ast.Name)
+    assert snapshot.value.body.value.id == "scene"
