@@ -675,37 +675,6 @@ class AmoImageEngine:
         plugin = self._data_plugin()
         return getattr(plugin, "mem", None) if plugin is not None else None
 
-    async def _context_lines(self, umo: str, uid: str):
-        """取最近几条对话当画面参考；任何异常都静默返回空列表。"""
-        if not self._bool("use_memory_context", True):
-            return []
-        mem = self._mem()
-        if mem is None:
-            return []
-        limit = max(1, self._int("memory_context_limit", 6))
-        lines = []
-        try:
-            bot_id = self._bot_id()
-            if callable(getattr(mem, "messages_since", None)):
-                rows = await mem.messages_since(bot_id, uid=uid, since_ts=0, limit=limit)
-            elif callable(getattr(mem, "recall_messages", None)):
-                got = await mem.recall_messages(bot_id, query="", umo=umo, uid=uid, limit=limit)
-                rows = got.get("messages") if isinstance(got, dict) else got
-            else:
-                rows = []
-            for row in rows or []:
-                if isinstance(row, dict):
-                    text = row.get("content") or row.get("text") or ""
-                else:
-                    text = str(row)
-                text = str(text).strip()
-                if text:
-                    lines.append(text[:120])
-        except Exception as exc:
-            logger.debug("[amo_image] 取上下文失败，跳过: %s" % exc)
-            return []
-        return lines[-limit:]
-
     # ---------- 闸门 ----------
 
     def _is_group(self, event) -> bool:
@@ -754,10 +723,6 @@ class AmoImageEngine:
         if group and any(pattern.search(raw) for pattern in _GROUP_BLOCK_PATTERNS):
             return False
         return True
-
-    def _clean_context(self, lines, group: bool = False):
-        """记忆上下文也要过边界：群友在聊天里塞「画裸体」不能顺着拼进提示词。"""
-        return [x for x in (lines or []) if self._safe_text(x, group)]
 
     def _is_at_me(self, event, strict: bool = False) -> bool:
         """是否真的 @ 了机器人。
@@ -1779,33 +1744,45 @@ class AmoImageEngine:
             hour, now.minute, where, desc)
 
     def _final_prompt(self, prompt, context_lines=None, selfie=None,
-                      place=None, activity=None, zone=None):
-        scheduled = self._scheduled_outfit()
+                      place=None, activity=None, zone=None, outfit=None,
+                      snapshot_locked=False):
+        # 使用请求开始时捕获的穿搭快照；显式传入空字符串也代表「当前没有可确认穿搭」，
+        # 不允许生成过程中重新读取日程，避免任务排队期间换装导致提示词漂移。
+        scheduled = (str(outfit or "").strip() if snapshot_locked else
+                     (str(outfit).strip() if outfit is not None else self._scheduled_outfit()))
         # 地点/活动由 Amo 给的话就是唯一真相：不再自己读一遍状态，
         # 也不许回落到「上次那张图的场景」（那正是「说在酒店、照片在公园」的来源）。
         explicit = str(place or "").strip()
-        place = explicit or self._scene_place()
-        zone_key = str(zone or "").strip() or self._scene_zone()
+        # draw_for 的场景由 Terminal 在任务入队时捕获：即使值为空，也不能在后台
+        # 重新读取后来变化的日程/地点，更不能回落到上一张照片的场景。
+        if snapshot_locked:
+            place = explicit
+            zone_key = str(zone or "").strip()
+        else:
+            place = explicit or self._scene_place()
+            zone_key = str(zone or "").strip() or self._scene_zone()
         # 2026-11-26（用户口径）：日程「在路上」= 她坐 A8 后排（老周开），照片就该在车里；
         # 地铁/公交/走路除外。车上不拿吃喝。
         _by_car = (str(zone_key or "").lower() == "road") and not any(
             w in str(place or "") for w in ("地铁", "站台", "公交", "人行道", "走"))
         if _by_car and "车上" not in str(place or ""):
             place = "车上（后排）" + (" " + str(place or "") if str(place or "") else "")
-        scene = self._remember_scene(place, strict=bool(explicit), zone=zone_key)
+        # 锁定快照的后台任务不能回写全局场景锁：旧任务晚完成时会覆盖更新的场景。
+        scene = (match_scene(place, zone=zone_key) if snapshot_locked
+                 else self._remember_scene(place, strict=bool(explicit), zone=zone_key))
         # 日程/Amo 给了地点时，它就是唯一真相：activity 里顺口一句「公司」，
         # 不能把在家的画面改成办公室（2026-11-21 她在家拍出公司）。
         # 只有压根没地点、或地点识别不出场景时，才用提示词里的地点兜底。
-        locked = bool(str(place or "").strip())
         try:
             prompt_scene = place_words_scene(prompt)
         except Exception:
             prompt_scene = ""
-        if prompt_scene and prompt_scene != scene and (not locked or not scene):
+        if prompt_scene and prompt_scene != scene and not snapshot_locked and not scene:
             logger.info("[amo_image] 场景以提示词为准：%s -> %s"
                         % (place or zone_key or "-", prompt_scene[:12]))
             scene = prompt_scene
-        activity_text = str(activity or "").strip() or self._scene_activity()
+        activity_text = (str(activity or "").strip() if snapshot_locked
+                         else (str(activity or "").strip() or self._scene_activity()))
         # selfie 是 Amo 的明确判定；没给才由我们按提示词推
         selfie_flag = self._is_selfie(prompt, forced=selfie)
         # 2026-11-28（用户：「拍照明明没有提示手拿东西，是不是日程带进去的？」）：
@@ -1819,14 +1796,17 @@ class AmoImageEngine:
         if _by_car:
             with_prop = False   # 在车上不吃不喝，手里也不拿杯子
         # 穿日程那套时，把发型单独带上（_daily_look 里已经带过，避免重复）
-        look = scheduled or ("" if self._companion() is not None else self._daily_look())
+        # 媒体请求已捕获快照时，空穿搭就代表「当前没有确认穿搭」；不再临时抽取今日穿搭。
+        look = (scheduled if snapshot_locked else
+                (scheduled or ("" if self._companion() is not None else self._daily_look())))
         hairstyle = (str(self._cfg("character_hairstyle", "") or "").strip()
                      if scheduled else "")
         # 每次出图换一个自拍机位/姿势（同一秒内重复才可能撞），别让每张都像同一张
-        style_seed = "%s|%s|%s|%s" % (prompt, place, activity_text, int(time.time()))
-        # 他已经指定了姿势（拍照会带「自拍姿势：」）就不再叠自拍池的随机姿势
+        # 固定种子：相同请求/场景不因时间变化而随机换机位和姿势。
+        style_seed = "amo-stable-photo|%s|%s|%s" % (str(prompt or ""), place, activity_text)
+        # 用户明确指定姿势时完全遵从；否则使用固定自然姿势，不抽随机姿势池。
         pose_text = ("" if "自拍姿势" in str(prompt or "")
-                     else pose_clause(selfie_flag, with_prop=with_prop, seed=style_seed))
+                     else "自然放松的生活化姿势，肩颈舒展，头部端正，面部朝向镜头；不夸张摆拍。")
         if not pose_text:
             # 他已经指定了姿势（「自拍姿势：…」）：不覆盖他的姿势，但仍要
             # 说明参考图只定长相、头别歪——歪头就是从母图抄来的。
@@ -1903,7 +1883,8 @@ class AmoImageEngine:
 
     async def draw_for(self, umo: str, uid: str = "", prompt: str = "",
                        selfie: bool | None = None, place: str = "",
-                       activity: str = "", zone: str = "") -> bytes | None:
+                       activity: str = "", zone: str = "",
+                       outfit: str | None = None) -> bytes | None:
         """给别的插件（陪伴）用的公开出图接口：不接事件，直接返回图片字节。
 
         失败/关闭/空提示词一律返回 None，绝不抛异常——调用方按「没画出来」处理即可。
@@ -1931,13 +1912,11 @@ class AmoImageEngine:
             return None
         chain.step("quota", scene="group" if group else "private")
         try:
-            context_lines = self._clean_context(
-                await self._context_lines(str(umo or ""), str(uid or "")), group
-            )
-            # 2026-11-23：画面里出现的吃喝必须先记账，别让她白喝（用户口径）
-            prompt = await self._bill_photo_props(prompt, activity=activity, place=place)
-            final_prompt = self._final_prompt(prompt, context_lines, selfie=selfie,
-                                             place=place, activity=activity, zone=zone)
+            # 媒体任务不读取聊天历史，也不调用聊天记忆；只使用本次请求和可信场景状态。
+            # 拍照只负责生成图片，不在生成过程中触发消费/账本副作用。
+            final_prompt = self._final_prompt(prompt, [], selfie=selfie,
+                                             place=place, activity=activity, zone=zone,
+                                             outfit=outfit, snapshot_locked=True)
             chain.step("prompt", chars=len(final_prompt or ""), place=place, zone=zone)
             data = await self._generate(final_prompt)
         except Exception as exc:
@@ -1948,44 +1927,15 @@ class AmoImageEngine:
             # 主动分享算群额度，但不占用户的下一次冷却
             self._mark_call(str(uid or ""), str(umo or ""), group, cooldown=False)
             self._record(uid or "share", prompt, True, 0, len(data))
-            self._record_memory(prompt, final_prompt)
             self._archive_self_photo(data, final_prompt, prompt,
-                                     selfie=selfie, place=place, activity=activity)
+                                     selfie=selfie, place=place, activity=activity,
+                                     outfit_snapshot=outfit)
             self._freeze_face()
             chain.step("receipt", bytes=len(data), scene="group" if group else "private")
             chain.done(image_bytes=len(data))
         else:
             chain.fail("generate", "后端没返回图片")
         return data or None
-
-    async def _bill_photo_props(self, prompt: str, activity: str = "", place: str = "") -> str:
-        """画面里出现的吃喝先记账；买到了把「刚在哪买的什么、多少钱」写进提示词。
-
-        2026-11-23 用户口径：照片里她手里有奶茶，账上就得有这笔钱。买不起就不画那杯，
-        改成「已经喝完、手上空着」——宁可少一样道具，也不要账和照片对不上。
-        """
-        text = "%s %s %s" % (prompt or "", activity or "", place or "")
-        if not self._has_food_prop(text):
-            return prompt
-        companion = self._companion()
-        biller = getattr(companion, "photo_prop_bill", None) if companion is not None else None
-        if not callable(biller):
-            return prompt
-        try:
-            info = await biller(text)
-        except Exception as exc:
-            logger.debug("[amo_image] 照片道具记账失败: %s" % exc)
-            return prompt
-        body = str(prompt or "").rstrip("。，, ")
-        if isinstance(info, dict) and info.get("ok"):
-            line = str(info.get("line") or "").strip()
-            logger.info("[amo_image] 照片道具已记账：%s" % (info.get("item") or ""))
-            return (body + "，" + line) if line else body
-        code = str((info or {}).get("code") or "") if isinstance(info, dict) else ""
-        if code and code != "no_prop":
-            logger.info("[amo_image] 照片里的吃喝没买成（%s），按空着手画" % code)
-            return body + "，手里那份已经喝完吃完，杯子和包装都已经扔掉，手上空着"
-        return prompt
 
     # ---------- 面板照片：世界页那张（自拍 / 一寸证件照 / 上次那张） ----------
     # 2026-11-15 从终端 main.py 搬过来：照片状态、缓存与提示词归生图，
@@ -2069,7 +2019,7 @@ class AmoImageEngine:
         return {
             "place": str(activity.get("place") or "").strip(),
             "activity": str(activity.get("activity") or "").strip(),
-            "outfit": str(activity.get("outfit") or "").strip(),
+            "outfit": self._complete_outfit(str(activity.get("outfit") or "").strip()),
             "zone": str(activity.get("zone") or "").strip(),
         }
 
@@ -2123,7 +2073,7 @@ class AmoImageEngine:
     # 所以存档只挂在这一处，任何一条路径都不会漏。
 
     def _archive_self_photo(self, raw, final_prompt="", prompt="", selfie=False,
-                            place="", activity=""):
+                            place="", activity="", outfit_snapshot=None):
         """出图即永久存档：他以后把这张发回来，她要认得。
 
         注意：元数据（穿搭）取不到就留空，绝不能因为一个名字写错整张图都不进档案
@@ -2131,18 +2081,21 @@ class AmoImageEngine:
         """
         if not raw:
             return None
-        outfit = ""
-        for name in ("_scheduled_outfit", "_outfit_now"):
-            getter = getattr(self, name, None)
-            if not callable(getter):
-                continue
-            try:
-                outfit = str(getter() or "").strip()
-            except Exception as exc:
-                logger.debug("[amo_image] 取穿搭失败（%s）: %s" % (name, exc))
-                outfit = ""
-            if outfit:
-                break
+        # 调用方已在任务入队时捕获穿搭；显式空值代表当时没有确认穿搭。
+        # 不在图片生成完成后重新读取实时衣柜，避免排队期间换装造成档案错配。
+        outfit = str(outfit_snapshot or "").strip() if outfit_snapshot is not None else ""
+        if outfit_snapshot is None:
+            for name in ("_scheduled_outfit", "_outfit_now"):
+                getter = getattr(self, name, None)
+                if not callable(getter):
+                    continue
+                try:
+                    outfit = str(getter() or "").strip()
+                except Exception as exc:
+                    logger.debug("[amo_image] 取穿搭失败（%s）: %s" % (name, exc))
+                    outfit = ""
+                if outfit:
+                    break
         try:
             row = self_face.archive(
                 self,
@@ -2221,15 +2174,18 @@ class AmoImageEngine:
             kind = "self"
         clothes = str(payload.get("clothes") or "").strip()
         scene = self._photo_scene()
+        # 自拍沿用当前穿搭快照；证件照必须使用用户指定/默认的证件照服装，
+        # 不能被日程里的日常穿搭覆盖。
+        photo_outfit = scene["outfit"] if kind == "self" else (clothes or "白衬衫")
         prompt = (self._id_photo_prompt(clothes) if kind == "id"
-                  else self._selfie_prompt(scene["outfit"], scene["place"], scene["activity"]))
+                  else self._selfie_prompt(photo_outfit, scene["place"], scene["activity"]))
         chain = Chain("image.photo", logger=logger)
         chain.step("request", kind=kind, clothes=clothes, place=scene["place"])
 
         async def build():
             data = await self.draw_for("", "", prompt, selfie=(kind == "self"),
                                        place=scene["place"], activity=scene["activity"],
-                                       zone=scene["zone"])
+                                       zone=scene["zone"], outfit=photo_outfit)
             if not data:
                 chain.fail("generate", "没出图（后端报错或额度不够）")
                 raise RuntimeError("没出图（后端报错或额度不够）")

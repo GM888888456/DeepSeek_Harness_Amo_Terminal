@@ -1319,12 +1319,49 @@ class EconomyMixin:
         logger.debug("[amo] 已发还款消息：%.2f，剩 %.2f" % (amount, remaining))
         return True
 
-    def _invest_line(self) -> str:
-        """她知道自己有股票、持了什么、今天赚赔——不然用户让她买，她完全不知道有这回事。"""
+    def _invest_line(self, detailed: bool = True) -> str:
+        """投资状态常驻给短摘要；只有聊到投资时才展开完整持仓。"""
         inv = getattr(self.state, "invest", None) or {}
         positions = inv.get("positions") or []
         aggressive = bool(inv.get("aggressive"))
         bankrupt = inv.get("bankrupt") or {}
+        if not detailed:
+            if positions:
+                brief = []
+                for pos in positions[:2]:
+                    try:
+                        qty = int(pos.get("qty") or 0)
+                        pct = float(pos.get("pnl_pct") or 0)
+                    except Exception:
+                        qty, pct = 0, 0.0
+                    brief.append("%s %d股(%+.1f%%)" % (pos.get("name") or "?", qty, pct))
+                try:
+                    day = float(inv.get("day_pnl") or 0)
+                except Exception:
+                    day = 0.0
+                text = "持仓%d只：%s；今日%s¥%.0f" % (
+                    len(positions), "、".join(brief),
+                    "赚了" if day >= 0 else "亏了", abs(day))
+            else:
+                text = "当前没有股票持仓"
+            try:
+                leverage = int(inv.get("leverage") or 1)
+            except Exception:
+                leverage = 1
+            futures = inv.get("futures") or {}
+            futures_count = len(futures.get("positions") or []) if isinstance(futures, dict) else 0
+            if leverage > 1:
+                text += "；杠杆%d倍" % leverage
+            if futures_count:
+                text += "；期货仓位%d笔" % futures_count
+            level = str(bankrupt.get("level") or "")
+            if level in ("ruined", "broke"):
+                text += "；风险状态：接近破产"
+            elif level == "losing":
+                text += "；风险状态：近期亏损偏大"
+            if aggressive:
+                text += "；进取模式开启"
+            return "【投资概况】" + text + "。具体持仓细节在聊到投资时再展开。"
         if not positions:
             if aggressive:
                 return ("【投资】你还没有持仓，但你是 FX 战士：看准了就该重仓上，"

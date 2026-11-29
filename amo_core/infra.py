@@ -184,12 +184,6 @@ class InfraMixin:
         for key, meta in schema.items():
             if not isinstance(meta, dict):
                 continue
-            if key in FORCED_ON_CONFIG_KEYS:
-                # 默认常开、关了会整块失效的开关：不在面板显示，值固定为开。
-                continue
-            if key in PANEL_HIDDEN_KEYS:
-                # 面板不展示（配置文件仍可改）：评分规则、判定提示词这类「改错了很难查」的项
-                continue
             if key.startswith("voice_"):
                 group = "语音"
             elif (
@@ -249,6 +243,7 @@ class InfraMixin:
                     else True
                 ),
                 "sensitive": key in self.SENSITIVE_KEYS,
+                "locked": key in FORCED_ON_CONFIG_KEYS,
             })
         return items
 

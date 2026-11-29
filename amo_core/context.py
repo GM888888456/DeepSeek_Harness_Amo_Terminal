@@ -32,6 +32,11 @@ except Exception:  # pragma: no cover
 
 from .shared import *
 
+try:
+    from .capability_router import detect_capabilities, needs_memory_recall, needs_weather_context
+except Exception:  # pragma: no cover
+    from capability_router import detect_capabilities, needs_memory_recall, needs_weather_context
+
 
 
 # 2026-11-27（用户口径：「老公」+「阿墨」两档）：她自己的名字，绝不能当成叫他的称呼。
@@ -97,6 +102,34 @@ class ContextMixin:
         if tiers:
             return tiers[0]
         return keep[0]
+
+    def _outfit_change_line(self, uid, outfit, allowed=False, force=False):
+        """衣服只在变化时注入一次；用户问穿搭时才主动读取当前穿着。"""
+        if not allowed:
+            return ""
+        current = str(outfit or "").strip()
+        key = "outfit_prompt_seen:%s" % str(uid or "default")
+        try:
+            previous = self.db.kv_get(key, None)
+        except Exception:
+            previous = None
+        if previous is None:
+            # 首次只建立基线，不把整套衣服塞进第一次普通聊天。
+            try:
+                self.db.kv_set(key, current)
+            except Exception:
+                pass
+            return ("【当前穿搭】" + current + "。只在他问起或话题相关时提到。") if (force and current) else ""
+        changed = str(previous or "") != current
+        if changed or force:
+            try:
+                self.db.kv_set(key, current)
+            except Exception:
+                pass
+            if current:
+                label = "穿搭更新" if changed else "当前穿搭"
+                return "【%s】%s。未涉及穿搭时不要主动提起。" % (label, current)
+        return ""
 
     def _draw_live_line(self, umo):
         """【你正在出图】：她得知道自己手上还有一张在画（2026-11-27 用户口径）。
@@ -196,20 +229,18 @@ class ContextMixin:
     def _desk_line(self, event) -> str:
         """她手边的事：待批文件、方向、人事政策、现金储蓄、持仓。
 
-        私聊每轮都给；群里只在聊到公司/钱/家里时才给。
+        只在消息涉及公司、财务或家族事务时注入；业务数据仍由各插件保存，
+        闲聊不重复发送整份经营快照，需要时再按关键词读取。
         """
         try:
             import glob as _glob
             import json as _json
             import time as _time
             text = str(getattr(event, "message_str", "") or "")
-            keys = ("公司", "批", "文件", "签", "方向", "奖金", "降本", "股票", "账户",
-                    "钱", "工资", "分红", "家里", "族谱", "亲戚", "开会", "买")
-            try:
-                is_private = bool(event.is_private_chat())
-            except Exception:
-                is_private = False
-            if not is_private and not any(k in text for k in keys):
+            keys = ("公司", "审批", "签署", "合同", "文件", "方向", "奖金", "降本",
+                    "股票", "账户", "工资", "分红", "家族", "族谱", "亲戚",
+                    "开会", "项目", "部门", "供应商")
+            if not any(k in text for k in keys):
                 return ""
             bits = []
             for path in _glob.glob("/AstrBot/data/plugin_data/*Market/ops_state.json"):
@@ -613,14 +644,24 @@ class ContextMixin:
             wander_text = await self._maybe_wander(event, uid, profile)
         except Exception as exc:
             logger.debug("[amo] 旅游意愿失败: %s" % exc)
-        snap = self.state.snapshot()
+        message_text = str(event.message_str or "")
+        capabilities = detect_capabilities(message_text)
+        # 医疗的完整内分泌快照只在健康话题或已知生病时读取；日常聊天只用本地健康状态。
+        try:
+            known_sick = bool(self.state.health_info().get("sick"))
+        except Exception:
+            known_sick = False
+        snap = self.state.snapshot(include_physiology=("medical" in capabilities or known_sick))
         # 这一轮「她在哪、在干嘛」只取一次：聊天注入和随后那张照片必须用同一份，
         # 否则她刚说在酒店，下一分钟出图按新日程换成景区，看起来就是骗人。
         try:
             self._remember_turn_activity(umo, snap.get("activity") or {})
         except Exception:
             pass
-        _, memory_text = await self._recall(uid, event.message_str or "", event)
+        # 长期记忆默认只写不读；明确回忆、追问过去事实时才检索。
+        memory_text = ""
+        if needs_memory_recall(message_text):
+            _, memory_text = await self._recall(uid, message_text, event)
         self_name, self_uid, self_qq_nick, self_display = await self._self_identity(event)
         alias = str(profile.get("alias") or "").strip()
         sender_nick = str(event.get_sender_name() or profile.get("name") or uid).strip()
@@ -721,22 +762,29 @@ class ContextMixin:
             "也不要说自己“该怎么回”“这轮只回哪句”这种自我说明。",
             "【时间】" + snap["datetime_text"],
             "【心情】" + self.state.feel_text(),
-            "【生理期】" + snap["period"]["phase"] + "第" + str(snap["period"]["day"]) + "天",
-            "【身体】" + snap["health"]["status"],
+            *([("【生理期】" + snap["period"]["phase"] + "第" + str(snap["period"]["day"]) + "天")]
+              if snap.get("period", {}).get("phase") not in ("", "非生理期", None) else []),
+            *([("【身体】" + snap["health"]["status"])] if (
+                snap.get("health", {}).get("sick") or "medical" in capabilities
+            ) else []),
             *([self._sick_line(snap, can_ask_money)] if snap["health"].get("sick") else []),
-            *([self._doctor_line()] if self._doctor_line() else []),
-            "【天气】" + snap["weather_text"] + "（冷热只按这一条）",
+            *([self._doctor_line()] if (
+                snap["health"].get("sick") or ("medical" in capabilities and self._doctor_line())
+            ) else []),
+            *([("【天气】" + snap["weather_text"] + "（冷热只按这一条）")]
+              if needs_weather_context(message_text) else []),
             "【正在】" + snap["activity"].get("activity", "休息") + "（" + self._short_place(snap["activity"].get("place", "家")) + "）",
             *([self._drive_line(snap)] if self._drive_line(snap) else []),
             *self._route_lines(snap),
             *self._promise_lines(snap),
-            self._money_line(),
-            "【钱的事】缺钱只在私聊跟恋人开口；群里和外人面前不提钱。",
-            *([self._gift_line(private_chat)] if self._gift_line(private_chat) else []),
-            *([self._borrow_line(can_ask_money)] if self._borrow_line(can_ask_money) else []),
-            *([self._debt_line(can_ask_money)] if self._debt_line(can_ask_money) else []),
-            *([self._repay_line(private_chat)] if self._repay_line(private_chat) else []),
-            self._invest_line(),
+            *([self._money_line()] if "finance" in capabilities else []),
+            *(["【钱的事】缺钱只在私聊跟恋人开口；群里和外人面前不提钱。"]
+              if "finance" in capabilities else []),
+            *([self._gift_line(private_chat)] if "finance" in capabilities and self._gift_line(private_chat) else []),
+            *([self._borrow_line(can_ask_money)] if "finance" in capabilities and self._borrow_line(can_ask_money) else []),
+            *([self._debt_line(can_ask_money)] if "finance" in capabilities and self._debt_line(can_ask_money) else []),
+            *([self._repay_line(private_chat)] if "finance" in capabilities and self._repay_line(private_chat) else []),
+            *([self._invest_line(detailed=True)] if "investment" in capabilities else []),
             "【怎么说】地点用口语（“商场餐厅”“家”），不念“城市·地点”；"
             "不点评他这个人（“还算稳”“不添乱”“合格了”这种评语出戏），只接他说的事；日记、日程、账本、记录是真实发生过的事，"
             "里面没有的地点、行程、承诺就是没有，拿不准就按【正在】说；"
@@ -775,11 +823,29 @@ class ContextMixin:
             "不因为一句闲话就开始怀疑自己。他凶你可以更凶（不骂脏字），他哄你可以得意，不必卑微。",
             *([self._speech_samples_line()] if self._speech_samples_line() else []),
         ]
+        # 衣柜是本地状态：普通聊天只比较穿搭指纹，变化时注入一次；问穿搭才读取当前值。
+        try:
+            _outfit_line = self._outfit_change_line(
+                uid, (snap.get("activity") or {}).get("outfit"),
+                allowed=(private_chat and str(relation or "") in ("相恋", "恋人")),
+                force=("wardrobe" in capabilities),
+            )
+            if _outfit_line:
+                parts.append(_outfit_line)
+        except Exception as exc:
+            logger.debug("[amo] 穿搭变化状态注入失败: %s" % exc)
+
         if not is_group:
             # 2026-11-21：私聊也得知道自己在哪些群、有多少好友、最近谁新来。
             try:
+                _social_query = bool(re.search(
+                    r"(群|群聊|群名|好友|朋友|加群|拉群|加好友|申请好友|谁加了你)",
+                    event.message_str or "",
+                ))
                 for _circle_line in self._circle_context_lines(event, False):
-                    parts.append(_circle_line)
+                    # 私聊不再每轮重复列出所在群；近期新增/申请仍保留，群资料按话题展开。
+                    if _social_query or _circle_line.startswith("【最近】"):
+                        parts.append(_circle_line)
             except Exception as exc:
                 logger.debug("[amo] 社交圈提示失败: %s" % exc)
             parts.extend(self._his_state_lines(umo))
@@ -1082,7 +1148,11 @@ class ContextMixin:
                 )
         except Exception:
             pass
-        relation_network = self._relation_network_text(uid)
+        _relation_query = bool(_mention_lines) or bool(re.search(
+            r"(关系|认识|熟悉|朋友|同事|同学|亲戚|家人|谁和谁|我和|你和|他和|她和)",
+            event.message_str or "",
+        ))
+        relation_network = self._relation_network_text(uid) if _relation_query else ""
         if relation_network:
             parts.append("【关系网】\n" + relation_network)
         if memory_text:
@@ -1169,28 +1239,18 @@ class ContextMixin:
                 parts.append(pending_hint)
         except Exception as exc:
             logger.debug("[amo] 回家换装补做失败: %s" % exc)
-        # 2026-11-23（用户口径）：不许点评表情包/图片。真人不会对着表情包评头论足。
+        # 表情包已在消息入口静默跳过，不再给模型注入任何表情包解释提示。
+        # 普通图片只保留一句归属约束，避免把别人发来的照片误认成自己。
         try:
-            _raw_now = str(getattr(event, "message_str", "") or "")
-            _is_face = bool(__import__("re").search(r"\[图片\]|<image_caption>|表情包|表情", _raw_now))
-            if not _is_face:
-                _flat = _raw_now.strip()
-                if _flat and len(_flat) <= 16 and not __import__("re").search(r"[\u4e00-\u9fff]", _flat):
-                    _is_face = True
+            _is_sticker = bool(self._is_sticker_message(event))
+            _has_image = bool(getattr(event, "message_obj", None) and any(
+                str(getattr(seg, "type", "") or (seg.get("type") if isinstance(seg, dict) else "")).lower() == "image"
+                for seg in (getattr(getattr(event, "message_obj", None), "message", None) or [])
+            ))
+            if _has_image and not _is_sticker:
+                parts.append("【图片归属】对方发来的图片不是你本人；只按图片内容回应，不认领画面中的人物、外貌或衣着。")
         except Exception:
-            _is_face = False
-        if _is_face:
-            parts.append(
-                "【表情包】这是对方发的表情/图片/颜文字。你一眼看得懂它的意思"
-                "（撒娇、无语、得意、求关注、敷衍、挑衅），就按这个意思接话——"
-                "但不用把画面描述出来，也别念「这只猫/这张图」，更别研究它是什么符号、怎么打的。"
-                "别人光发表情包的时候，你不用去读它、也不用接——那不是一句要回的话。"
-                "只有他配了文字，才按文字接。别描述画面，也别研究这是什么符号。"
-                "【图片都不是你】群里别人发的图、别家机器人生成的照片、图生图的英文提示词"
-                "（masterpiece/1girl/blue hair 这类标签），**全都不是你本人**：不要认领长相和衣着，"
-                "不要说「我什么时候染过」「下次不染了」这种话。你长什么样，只看【我自己的样子】。"
-                "实在要接，就按「他发了张图」来评一句，别往自己身上安。"
-            )
+            pass
 
         try:
             _desk = self._desk_line(event)

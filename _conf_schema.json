@@ -1305,18 +1305,6 @@
     "default": "",
     "hint": "写进提示词「角色：…」，把画面和人格接上；留空自动用陪伴的人格名。"
   },
-  "use_memory_context": {
-    "type": "bool",
-    "description": "接记忆上下文",
-    "default": true,
-    "hint": "打开后会用数据插件（Astr_Amo_data）最近的对话补提示词，让画面接得上剧情；数据插件没装或报错就静默跳过。"
-  },
-  "memory_context_limit": {
-    "type": "int",
-    "description": "上下文条数",
-    "default": 6,
-    "hint": "取最近几条对话做画面参考，太多会把提示词挤爆。"
-  },
   "allow_private": {
     "type": "bool",
     "description": "私聊可用",

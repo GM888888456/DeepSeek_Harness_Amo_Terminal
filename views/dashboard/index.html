@@ -552,6 +552,7 @@ body{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","N
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;transition:none!important;animation:none!important}}
 
 </style>
+  <link rel="stylesheet" href="./amo-warm-white.css?v=1" />
 </head>
 <body>
   <div class="app">
@@ -572,6 +573,7 @@ body{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","N
       <button class="tab" data-tab="bills">账单</button>
       <button class="tab" data-tab="usage">用量</button>
       <button class="tab" data-tab="switches">设置</button>
+      <button class="tab" data-tab="settings">输入</button>
     </nav>
     <div class="quick-actions" aria-label="影像与语音快捷入口">
       <button type="button" id="quickPhoto" class="quick-action"><span aria-hidden="true">▣</span> 拍照</button>
@@ -583,9 +585,10 @@ body{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","N
     <div id="tab-switches" class="tab-panel" hidden>
       <section class="card">
         <div class="row between" style="align-items:center">
-          <div class="label">设置</div>
+          <div class="label">全部开关 <span class="hint" id="switchCount"></span></div>
           <button class="tab" id="switchesSave" type="button">保存</button>
         </div>
+        <input id="switchSearch" class="input" type="search" placeholder="搜索所有开关" autocomplete="off" />
         <div class="settings-list" id="switchList"><div class="sub">读取中…</div></div>
         <div class="settings-list" id="ownedRows">
           <div class="setting-row">
@@ -775,10 +778,15 @@ body{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","N
 
     <div id="tab-settings" class="tab-panel" hidden>
       <section class="card">
+        <div class="row between" style="align-items:center">
+          <div class="label">全部输入项 <span class="hint" id="settingsCount"></span></div>
+          <div class="row">
+            <button id="btnReloadSettings">刷新</button>
+            <button id="btnSaveSettings">保存全部</button>
+          </div>
+        </div>
         <div class="row">
-          <input id="settingsSearch" class="input grow" placeholder="搜索配置项" />
-          <button id="btnReloadSettings">刷新</button>
-          <button id="btnSaveSettings">保存全部</button>
+          <input id="settingsSearch" class="input grow" placeholder="搜索输入项" />
         </div>
         <div class="sub">保存后写入插件配置，并重建心流引擎，立即生效。</div>
         <div id="settingsList" class="settings-list"><div class="sub">加载中…</div></div>
@@ -1797,20 +1805,41 @@ body{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","N
       if (ev.key === "Escape") closeWorldOverlay();
     });
 
-    async function loadSwitches() {
+    let switchItemsCache = null;
+    const switchDraft = Object.create(null);
+
+    function renderSwitches() {
       const box = document.getElementById("switchList");
       if (!box) return;
-      box.textContent = "读取中…";
-      try {
-        const payload = objectFrom(await call("config")) || {};
-        const items = (payload.items || []).filter((item) =>
-          item && item.type === "bool" && !SWITCH_SKIP_GROUPS.has(String(item.group || "")));
-        box.textContent = "";
-        if (!items.length) {
-          box.innerHTML = '<div class="sub">没有可切换的开关。</div>';
-          return;
-        }
-        items.forEach((item) => {
+      const items = Array.isArray(switchItemsCache) ? switchItemsCache : [];
+      const count = document.getElementById("switchCount");
+      if (count) count.textContent = "（" + items.length + "）";
+      const term = String((document.getElementById("switchSearch") || {}).value || "").trim().toLowerCase();
+      const filtered = items.filter((item) => !term || (
+        String(item.key || "") + " " + String(item.description || "") + " " +
+        String(item.hint || "") + " " + String(item.group || "")
+      ).toLowerCase().includes(term));
+      box.textContent = "";
+      if (!items.length) {
+        box.innerHTML = '<div class="sub">没有可切换的开关。</div>';
+        return;
+      }
+      if (!filtered.length) {
+        box.innerHTML = '<div class="sub">没有匹配的开关。</div>';
+        return;
+      }
+      const groups = new Map();
+      filtered.forEach((item) => {
+        const group = item.group || "其他";
+        if (!groups.has(group)) groups.set(group, []);
+        groups.get(group).push(item);
+      });
+      groups.forEach((groupItems, groupName) => {
+        const heading = document.createElement("div");
+        heading.className = "settings-group-title";
+        heading.textContent = groupName;
+        box.appendChild(heading);
+        groupItems.forEach((item) => {
           const row = document.createElement("div");
           row.className = "setting-row";
           const left = document.createElement("div");
@@ -1818,22 +1847,34 @@ body{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","N
           name.className = "name";
           name.textContent = item.description || item.key;
           left.appendChild(name);
+          if (item.hint || item.locked) {
+            const hint = document.createElement("div");
+            hint.className = "hint";
+            hint.textContent = item.hint || "";
+            if (item.locked) hint.textContent += (hint.textContent ? " · " : "") + "系统固定开启";
+            left.appendChild(hint);
+          }
           const control = document.createElement("div");
           control.className = "control";
           const toggle = document.createElement("div");
           toggle.className = "toggle-switch";
           toggle.style.width = "96px";
           toggle.style.height = "30px";
-          const on = item.value === true || item.value === "true" || item.value === 1;
-          toggle.dataset.key = item.key;
+          const on = Object.prototype.hasOwnProperty.call(switchDraft, item.key)
+            ? switchDraft[item.key] === true
+            : (item.value === true || item.value === "true" || item.value === 1);
+          if (!item.locked) toggle.dataset.key = item.key;
           toggle.dataset.checked = on ? "1" : "0";
+          if (item.locked) toggle.title = "系统固定开启，不可关闭";
           [["off", "关"], ["on", "开"]].forEach(([value, label]) => {
             const button = document.createElement("button");
             button.type = "button";
             button.className = value + (on === (value === "on") ? " active" : "");
             button.textContent = label;
+            if (item.locked) button.disabled = true;
             button.addEventListener("click", () => {
               toggle.dataset.checked = value === "on" ? "1" : "0";
+              switchDraft[item.key] = value === "on";
               toggle.querySelectorAll("button").forEach((node) => {
                 node.classList.toggle("active", node === button);
               });
@@ -1845,21 +1886,46 @@ body{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","N
           row.appendChild(control);
           box.appendChild(row);
         });
-      } catch (error) {
-        box.textContent = "读取失败：" + (error.message || error);
-      }
+      });
     }
+
+    async function loadSwitches(force = false) {
+      const box = document.getElementById("switchList");
+      if (!box) return;
+      if (!switchItemsCache || force) {
+        box.textContent = "读取中…";
+        try {
+          const payload = objectFrom(await call("config")) || {};
+          switchItemsCache = (payload.items || []).filter((item) => item && item.type === "bool");
+        } catch (error) {
+          box.textContent = "读取失败：" + (error.message || error);
+          return;
+        }
+      }
+      renderSwitches();
+    }
+    const switchSearch = document.getElementById("switchSearch");
+    if (switchSearch) switchSearch.addEventListener("input", renderSwitches);
 
     async function saveSwitches() {
       const box = document.getElementById("switchList");
       if (!box) return;
-      const changes = {};
-      box.querySelectorAll("[data-key]").forEach((el) => {
-        changes[el.dataset.key] = String(el.dataset.checked) === "1";
-      });
+      const changes = { ...switchDraft };
+      if (!Object.keys(changes).length) {
+        toast("没有改动");
+        return;
+      }
       try {
         const payload = objectFrom(await call("config/save", { changes })) || {};
         const count = payload.saved ? Object.keys(payload.saved).length : 0;
+        if (Array.isArray(switchItemsCache)) {
+          Object.entries(changes).forEach(([key, value]) => {
+            const item = switchItemsCache.find((row) => row.key === key);
+            if (item) item.value = value;
+            delete switchDraft[key];
+          });
+        }
+        renderSwitches();
         toast(count ? ("已保存 " + count + " 项") : "没有改动");
       } catch (error) {
         toast("保存失败：" + (error.message || error), true);
@@ -1870,8 +1936,8 @@ body{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","N
 
     async function openSettingsFor(term) {
       if (!configItems.length) await loadSettings();
-      const paramButton = document.querySelector('.tabs .tab[data-tab="settings"][data-group="状态"]');
-      showTab("settings", "状态", paramButton);
+      const paramButton = document.querySelector('.tabs .tab[data-tab="settings"]');
+      showTab("settings", null, paramButton);
       const input = document.getElementById("settingsSearch");
       input.value = term;
       input.dispatchEvent(new Event("input"));
@@ -2132,7 +2198,7 @@ body{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","N
     }
 
     const tabButtons = Array.from(document.querySelectorAll(".tab[data-tab]"));
-    let settingsGroupFilter = "基础";
+    let settingsGroupFilter = "";
     function showTab(name, group, activeButton) {
       if (!name) return;
       const wrap = document.querySelector(".wrap");
@@ -2159,7 +2225,7 @@ body{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","N
           const search = document.getElementById("settingsSearch");
           if (search) search.value = "";
         }
-        if (group) settingsGroupFilter = group;
+        settingsGroupFilter = group || "";
         if (!configItems.length) loadSettings();
         else renderSettings();
       }
@@ -2885,89 +2951,62 @@ body{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","N
     function renderSettings() {
       const box = document.getElementById("settingsList");
       box.textContent = "";
+      const allInputItems = configItems.filter((item) => item && item.type !== "bool"
+        && item.key !== "weather_city" && item.key !== "weather_city_name");
+      const count = document.getElementById("settingsCount");
+      if (count) count.textContent = "（" + allInputItems.length + "）";
       const term = (document.getElementById("settingsSearch").value || "").trim().toLowerCase();
-      const activeGroup = settingsGroupFilter || "基础";
-      const groups = {};
+      const groups = new Map();
       configItems.forEach((item) => {
-        const groupName = item.group || "基础";
-        if (groupName !== activeGroup) return;
-        if (term) {
-          const haystack = (item.key + " " + (item.description || "") + " " + (item.hint || "")).toLowerCase();
-          if (!haystack.includes(term)) return;
-        }
-        if (!groups[groupName]) groups[groupName] = [];
-        groups[groupName].push(item);
+        // 参数页只放非布尔配置；所有开关统一收在「开关」页。
+        if (!item || item.type === "bool") return;
+        if (settingsGroupFilter && String(item.group || "其他") !== settingsGroupFilter) return;
+        if (item.key === "weather_city" || item.key === "weather_city_name") return;
+        const haystack = (item.key + " " + (item.description || "") + " " + (item.hint || "")).toLowerCase();
+        if (term && !haystack.includes(term)) return;
+        const groupName = item.group || "其他";
+        if (!groups.has(groupName)) groups.set(groupName, []);
+        groups.get(groupName).push(item);
       });
-      const items = (groups[activeGroup] || []).filter((item) =>
-        item.key !== "weather_city" && item.key !== "weather_city_name"
-      );
-      if (activeGroup === "基础") {
-        const themeRow = document.createElement("div");
-        themeRow.className = "setting-row";
-        const left = document.createElement("div");
-        const name = document.createElement("div");
-        name.className = "name";
-        name.textContent = "面板主题";
-        const hint = document.createElement("div");
-        hint.className = "hint";
-        hint.textContent = "只影响当前浏览器，立即切换";
-        left.appendChild(name);
-        left.appendChild(hint);
-        themeRow.appendChild(left);
-        const control = document.createElement("div");
-        control.className = "control";
-        const select = document.createElement("select");
-        select.id = "themeSelect";
-        select.className = "input";
-        [["light", "白色"], ["dark", "深色"]].forEach(([value, label]) => {
-          const option = document.createElement("option");
-          option.value = value;
-          option.textContent = label;
-          select.appendChild(option);
-        });
-        select.value = document.documentElement.dataset.theme === "dark" ? "dark" : "light";
-        select.addEventListener("change", () => applyTheme(select.value, true));
-        control.appendChild(select);
-        themeRow.appendChild(control);
-        box.appendChild(themeRow);
-      }
-      if (activeGroup === "时间天气" && !term) box.appendChild(buildCityRow());
-      if (!term && configGroupNotes[activeGroup]) {
-        const note = document.createElement("div");
-        note.className = "sub";
-        note.textContent = configGroupNotes[activeGroup];
-        box.appendChild(note);
-      }
-      if (!items.length) {
-        if (activeGroup !== "基础") box.textContent = "这个分组没有匹配的配置";
+      if (!term && groups.has("时间天气")) box.appendChild(buildCityRow());
+      if (!groups.size) {
+        box.textContent = "没有匹配的参数";
         return;
       }
-      items.forEach((item) => {
-        const row = document.createElement("div");
-        row.className = "setting-row" + (item.type === "template_list" ? " wide" : "");
-        const left = document.createElement("div");
-        const name = document.createElement("div");
-        name.className = "name";
-        name.textContent = item.description || item.key;
-        left.appendChild(name);
-        if (item.hint || item.type === "list" || item.type === "template_list") {
-          const hint = document.createElement("div");
-          hint.className = "hint";
-          hint.textContent = (item.hint || "") + (item.type === "list" ? "（一行一个，直接输入，不用加引号/JSON）" : (item.type === "template_list" ? "（在下面逐项填写）" : ""));
-          left.appendChild(hint);
+      groups.forEach((items, groupName) => {
+        const heading = document.createElement("div");
+        heading.className = "settings-group-title";
+        heading.textContent = groupName;
+        box.appendChild(heading);
+        if (!term && configGroupNotes[groupName]) {
+          const note = document.createElement("div");
+          note.className = "sub";
+          note.textContent = configGroupNotes[groupName];
+          box.appendChild(note);
         }
-        row.appendChild(left);
-        const control = settingControl(item);
-        if (item.external === "voice") {
-          const input = control.querySelector("[data-config-key]");
-          if (input) {
-            // 只加 voiceKey，不要删 configKey：data-config-type 靠它保留，
-            // 删了类型就变成 undefined，布尔开关读成空字符串->永远存成 false
-            input.dataset.voiceKey = input.dataset.configKey;
+        items.forEach((item) => {
+          const row = document.createElement("div");
+          row.className = "setting-row" + (item.type === "template_list" ? " wide" : "");
+          const left = document.createElement("div");
+          const name = document.createElement("div");
+          name.className = "name";
+          name.textContent = item.description || item.key;
+          left.appendChild(name);
+          if (item.hint || item.type === "list" || item.type === "template_list") {
+            const hint = document.createElement("div");
+            hint.className = "hint";
+            hint.textContent = (item.hint || "") + (item.type === "list" ? "（一行一个，直接输入，不用加引号/JSON）" : (item.type === "template_list" ? "（在下面逐项填写）" : ""));
+            left.appendChild(hint);
           }
-        }
-        row.appendChild(control);
-        box.appendChild(row);
+          row.appendChild(left);
+          const control = settingControl(item);
+          if (item.external === "voice") {
+            const input = control.querySelector("[data-config-key]");
+            if (input) input.dataset.voiceKey = input.dataset.configKey;
+          }
+          row.appendChild(control);
+          box.appendChild(row);
+        });
       });
     }
 
@@ -3262,5 +3301,21 @@ new MutationObserver(records=>records.forEach(r=>{if(r.type==="characterData")wa
 })();
 
 </script>
+
+<style id="amo-no-glass-final">
+/* 暖白极简最终覆盖：保留原控件尺寸与布局，只移除毛玻璃和半透明层 */
+:root{--amo-bg:#f7f5f0;--amo-card:#fff;--amo-ink:#292720;--amo-muted:#827c72;--amo-line:#e9e3d9;--amo-accent:#a88b72;--amo-soft:#f2ede5}
+html,body,.app,.wrap.app{background:#f7f5f0!important;color:#292720!important}
+.top,.tabs,.card,.side-card,.pane>.card,.amo-state .cell,.hf-row{
+  backdrop-filter:none!important;-webkit-backdrop-filter:none!important
+}
+.top{background:#fff!important;box-shadow:none!important;border-bottom:1px solid #e9e3d9!important}
+.tabs{background:#f7f5f0!important;box-shadow:none!important}
+.card,.side-card,.pane>.card{background:#fff!important;box-shadow:none!important;border-color:#e9e3d9!important}
+.amo-state .cell,.hf-row{background:#fff!important;border-color:#e9e3d9!important}
+.amo-state .k,.hf-group-title,.hf-name{color:#827c72!important}
+.hf-num,.hf-row .fill{color:#a88b72!important;background:#a88b72!important}
+.dot{background:#a88b72!important;box-shadow:none!important}
+</style>
 </body>
 </html>

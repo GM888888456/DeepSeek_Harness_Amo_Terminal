@@ -258,6 +258,120 @@ class WebApiMixin:
             },
         }
 
+    def _external_config_sources(self):
+        """Locate the loaded domain plugins without importing or waking their Agents."""
+        wanted = {
+            "medical": ("deepseek_harness_amo_medical", "amo_medical"),
+            "finance": ("deepseek_harness_amo_finance", "amo_finance"),
+            "relationship": ("deepseek_harness_amo_relationship", "amo_relationship"),
+            "market": ("deepseek_harness_amo_market", "amo_market"),
+        }
+        found = {}
+        try:
+            metas = list(self.context.get_all_stars() or [])
+        except Exception:
+            metas = []
+        for meta in metas:
+            marker = " ".join(str(getattr(meta, name, "") or "")
+                              for name in ("name", "module_path", "plugin_name")).lower()
+            for slug, tokens in wanted.items():
+                if slug in found or not any(token in marker for token in tokens):
+                    continue
+                instance = None
+                for attr in ("instance", "star", "plugin", "star_cls"):
+                    candidate = getattr(meta, attr, None)
+                    if candidate is not None and not isinstance(candidate, type) and hasattr(candidate, "config"):
+                        instance = candidate
+                        break
+                if instance is not None:
+                    plugin_dir = str(getattr(instance, "plugin_dir", "") or "")
+                    if not plugin_dir:
+                        try:
+                            import inspect as _inspect
+                            plugin_dir = os.path.dirname(_inspect.getfile(type(instance)))
+                        except Exception:
+                            plugin_dir = ""
+                    found[slug] = {"plugin": instance, "plugin_dir": plugin_dir}
+        # Older AstrBot versions may expose registered stars but omit them from get_all_stars().
+        aliases = {
+            "medical": ("DeepSeek_Harness_Amo_Medical", "deepseek_harness_amo_medical"),
+            "finance": ("DeepSeek_Harness_Amo_Finance", "deepseek_harness_amo_finance"),
+            "relationship": ("DeepSeek_Harness_Amo_Relationship", "deepseek_harness_amo_relationship"),
+            "market": ("DeepSeek_Harness_Amo_Market", "deepseek_harness_amo_market"),
+        }
+        for slug, names in aliases.items():
+            if slug in found:
+                continue
+            for name in names:
+                try:
+                    meta = self.context.get_registered_star(name)
+                except Exception:
+                    meta = None
+                if meta is None:
+                    continue
+                instance = None
+                for attr in ("instance", "star", "plugin", "star_cls"):
+                    candidate = getattr(meta, attr, None)
+                    if candidate is not None and not isinstance(candidate, type) and hasattr(candidate, "config"):
+                        instance = candidate
+                        break
+                if instance is None and hasattr(meta, "config"):
+                    instance = meta
+                if instance is not None:
+                    root = str(getattr(instance, "plugin_dir", "") or "")
+                    if not root:
+                        try:
+                            import inspect as _inspect
+                            root = os.path.dirname(_inspect.getfile(type(instance)))
+                        except Exception:
+                            root = ""
+                    found[slug] = {"plugin": instance, "plugin_dir": root}
+                    break
+        return found
+
+    def _external_config_items(self):
+        """Expose domain-plugin settings in the Terminal's single settings UI."""
+        items = []
+        labels = {"medical": "医疗", "finance": "金融",
+                  "relationship": "关系", "market": "市场"}
+        sources = self._external_config_sources()
+        for slug, source in sources.items():
+            plugin = source.get("plugin")
+            root = source.get("plugin_dir") or ""
+            try:
+                with open(os.path.join(root, "_conf_schema.json"), "r", encoding="utf-8") as fh:
+                    schema = json.load(fh) or {}
+            except Exception:
+                continue
+            config = getattr(plugin, "config", {}) or {}
+            for key, meta in schema.items():
+                if not isinstance(meta, dict):
+                    continue
+                kind = str(meta.get("type") or "string")
+                sensitive = any(part in str(key).lower() for part in ("api_key", "secret", "token", "password", "private_key"))
+                try:
+                    value = config.get(key, meta.get("default"))
+                except Exception:
+                    value = meta.get("default")
+                if sensitive:
+                    value = self._mask_secret(str(value or ""))
+                items.append({
+                    "key": "__amo_ext__%s__%s" % (slug, key),
+                    "external_plugin": slug,
+                    "external_key": key,
+                    "type": kind,
+                    "description": meta.get("description") or key,
+                    "hint": meta.get("hint", ""),
+                    "default": meta.get("default"),
+                    "options": meta.get("options") or [],
+                    "special": meta.get("_special", ""),
+                    "group": labels.get(slug, slug),
+                    "value": value,
+                    "configured": bool(str(value or "").strip()) if sensitive else True,
+                    "sensitive": sensitive,
+                })
+        return items
+
     async def api_config(self):
         await self._ensure_ready()
         # 面板「设置」打开前先跟 AstrBot 的配置文件对一次：
@@ -267,6 +381,8 @@ class WebApiMixin:
         except Exception as exc:
             logger.debug("[amo] 读取配置前重载失败: %s" % exc)
         items = self._config_schema_items()
+        # 领域插件只提供配置和数据；统一由 Terminal 面板管理，不唤醒它们的 Agent。
+        items.extend(self._external_config_items())
         # 语音配置已纳入 Terminal 自己的 voice_* schema，不再依赖独立语音插件。
         return {"code": 0, "data": {"items": items, "groupNotes": {}}}
 
@@ -403,7 +519,41 @@ class WebApiMixin:
         changes = data.get("changes") if isinstance(data.get("changes"), dict) else data
         schema = self._schema_map()
         saved = {}
+        external_sources = self._external_config_sources()
         for key, value in (changes or {}).items():
+            if str(key).startswith("__amo_ext__"):
+                try:
+                    external_id = str(key)[len("__amo_ext__"):]
+                    slug, external_key = external_id.split("__", 1)
+                    source = external_sources.get(slug) or {}
+                    plugin = source.get("plugin")
+                    root = source.get("plugin_dir") or ""
+                    if plugin is None:
+                        continue
+                    with open(os.path.join(root, "_conf_schema.json"), "r", encoding="utf-8") as fh:
+                        external_schema = json.load(fh) or {}
+                    meta = external_schema.get(external_key)
+                    if not isinstance(meta, dict):
+                        continue
+                    coerced = self._coerce_config_value(meta.get("type", "string"), value)
+                    config = getattr(plugin, "config", None)
+                    if config is None:
+                        continue
+                    sensitive = any(part in external_key.lower() for part in ("api_key", "secret", "token", "password", "private_key"))
+                    if sensitive:
+                        current = str(config.get(external_key, "") or "")
+                        incoming = str(coerced or "")
+                        if not incoming or incoming == self._mask_secret(current):
+                            continue
+                    config[external_key] = coerced
+                    saver = getattr(config, "save_config", None)
+                    if callable(saver):
+                        saver()
+                    saved[key] = True
+                    continue
+                except Exception as exc:
+                    logger.warning("[amo] 外部插件配置 %s 保存失败: %s" % (key, exc))
+                    continue
             if key in FORCED_ON_CONFIG_KEYS:
                 continue
             meta = schema.get(key)
