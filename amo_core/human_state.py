@@ -2423,12 +2423,12 @@ class HumanState:
         return 0.1
 
     # ---------- 汇总 ----------
-    def snapshot(self):
+    def snapshot(self, include_physiology=True):
         period = self.period_info()
         health = self.health_info()
         activity = self.current_activity()
         weather = self.weather or {}
-        physio = self.physiology_info()
+        physio = self.physiology_info() if include_physiology else {}
         return {
             "physiology": physio,
             "date": today_str(),
