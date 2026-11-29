@@ -170,6 +170,12 @@ class Heartflow:
             state.update(raw)
             for key, default in AXIS_DEFAULTS.items():
                 state["axes"][key] = _signed(state["axes"].get(key, default))
+            if not isinstance(state.get("needs"), dict):
+                state["needs"] = dict(NEED_DEFAULTS)
+            if not isinstance(state.get("body"), dict):
+                state["body"] = dict(BODY_DEFAULTS)
+            if not isinstance(state.get("axes"), dict):
+                state["axes"] = dict(AXIS_DEFAULTS)
             for key, default in NEED_DEFAULTS.items():
                 state["needs"][key] = _clamp(state["needs"].get(key, default))
             for key, default in BODY_DEFAULTS.items():
@@ -227,6 +233,8 @@ class Heartflow:
         ranked = sorted(emotions.items(), key=lambda pair: pair[1]["intensity"], reverse=True)
         primary = ranked[0][0] if ranked else "neutral"
         secondary = [key for key, _ in ranked[1:4]]
+        baseline = dict(state.get("baseline") or AXIS_DEFAULTS)
+        baseline["valence"] = self.drift_baseline()
         return {
             "version": 2,
             "axes": {k: round(v, 1) for k, v in state["axes"].items()},
@@ -235,7 +243,7 @@ class Heartflow:
             "secondary": secondary,
             "needs": {k: round(v, 1) for k, v in state["needs"].items()},
             "body": {k: round(v, 1) for k, v in state["body"].items()},
-            "baseline": {k: round(v, 1) for k, v in state["baseline"].items()},
+            "baseline": {k: round(float(v), 1) for k, v in baseline.items()},
             "last_event": state.get("last_event"),
             "updated_at": state.get("updated_at"),
         }
