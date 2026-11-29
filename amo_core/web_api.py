@@ -718,6 +718,11 @@ class WebApiMixin:
     async def api_status(self):
         await self._ensure_ready()
         data = await self._status_data()
+        # Dashboard status contract: always expose the canonical Heartflow 2.0 snapshot.
+        try:
+            data["heartflow"] = self.state.feel_snapshot()
+        except Exception:
+            data["heartflow"] = {}
         return {"code": 0, "data": data}
 
     async def api_get_status(self):

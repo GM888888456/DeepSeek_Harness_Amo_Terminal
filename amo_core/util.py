@@ -50,7 +50,7 @@ def md5_int(text):
     return int(hashlib.md5(str(text).encode("utf-8")).hexdigest()[:8], 16)
 _CATEGORY_FEEL_CACHE = None
 def schedule_category_feel():
-    """日程类别 → 每小时七情六欲增量（复用 schedule_engine.CATEGORY_FEEL）。"""
+    """日程类别 → 每小时情绪/需求/身体状态增量（旧字段由 Heartflow 2.0 兼容映射）。"""
     global _CATEGORY_FEEL_CACHE
     if _CATEGORY_FEEL_CACHE is not None:
         return _CATEGORY_FEEL_CACHE

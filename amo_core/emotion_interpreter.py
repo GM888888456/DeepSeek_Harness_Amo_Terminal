@@ -1,11 +1,8 @@
 # -*- coding: utf-8 -*-
-"""情绪解释器 (EmotionInterpreter)。
+"""Interpret Heartflow 2.0 snapshots for concise, context-aware reply guidance.
 
-职责与设计约束：
-- 严格按照方案原则：不新建第二套 EmotionState 数值仓库；
-- 基于现有七情六欲 + 最近事件 + 关系上下文 + 生理调制，派生细粒度情绪标签；
-  （如：委屈、吃醋、心虚、期待、被冷落、安心、想被哄、暗喜等）
-- 输出结构化的派生情绪对象，并提供面向 Prompt 的自然语言情绪摘要（控制在 1~3 句，100~180 字内）。
+The interpreter derives labels from the canonical axes/emotion traces/needs. It
+never creates or persists a second emotion state.
 """
 from __future__ import annotations
 
@@ -23,89 +20,80 @@ class EmotionInterpreter:
     ) -> dict[str, Any]:
         feel = feel or {}
         physiology = physiology or {}
-        base = float(feel.get("base", 30.0))
+        axes = feel.get("axes") or {}
+        traces = feel.get("emotions") or {}
+        needs = feel.get("needs") or {}
+        body = feel.get("body") or {}
 
-        def dev(key: str) -> float:
-            return float(feel.get(key, base)) - base
+        ranked = sorted(
+            ((key, item) for key, item in traces.items() if isinstance(item, dict)),
+            key=lambda pair: float(pair[1].get("intensity", 0) or 0),
+            reverse=True,
+        )
+        active = [
+            {"key": key, "label": str(item.get("label") or key),
+             "intensity": round(float(item.get("intensity", 0) or 0), 1),
+             "cause": str(item.get("cause") or "")}
+            for key, item in ranked if float(item.get("intensity", 0) or 0) >= 6
+        ][:4]
+        primary = active[0]["label"] if active else "平稳"
+        secondary = [item["label"] for item in active[1:3]]
+        need_labels = {
+            "companionship": "陪伴", "reassurance": "安慰与确定感",
+            "understanding": "理解", "closeness": "亲近",
+            "autonomy": "自主空间", "rest": "休息",
+            "expression": "表达", "resolution": "解决问题", "comfort": "舒适感", "comfort": "舒适感",
+        }
+        top_needs = sorted(needs.items(), key=lambda pair: float(pair[1] or 0), reverse=True)
+        wants = [need_labels.get(k, k) for k, v in top_needs if float(v or 0) >= 18][:2]
+        cause = recent_note or next((item["cause"] for item in active if item["cause"]), "")
+        if not cause:
+            cause = str((feel.get("last_event") or {}).get("cause") or "日常状态变化")
 
-        anger = dev("anger")
-        sadness = dev("sadness")
-        joy = dev("joy")
-        fear = dev("fear")
-        love = dev("love")
-        surprise = dev("surprise")
-        fatigue = float(physiology.get("fatigue", 25.0))
-        stress = float(physiology.get("stress", 25.0))
-
-        primary = "平常"
-        secondary = []
-        cause = recent_note or "日常相处"
-
-        # 1. 关系与事件复合派生
-        is_intimate = relation in ("相恋", "恋人", "情侣", "夫妻", "爱人")
-
-        if sadness >= 8.0 and anger >= 5.0:
-            if is_intimate:
-                primary = "委屈"
-                secondary = ["想被哄", "舍不得冷下来"]
-            else:
-                primary = "不满"
-                secondary = ["防备", "想拉开距离"]
-        elif sadness >= 12.0:
-            if is_intimate:
-                primary = "失落"
-                secondary = ["缺乏安全感", "渴望关注"]
-            else:
-                primary = "低落"
-                secondary = ["提不起精神"]
-        elif anger >= 12.0:
-            primary = "烦躁"
-            if fatigue >= 40.0:
-                secondary.append("身心俱疲")
-            if is_intimate:
-                secondary.append("想听软话")
-        elif joy >= 12.0 and love >= 10.0:
-            if is_intimate:
-                primary = "甜意与依赖"
-                secondary = ["黏人", "暗喜"]
-            else:
-                primary = "欣喜"
-                secondary = ["信任"]
-        elif joy >= 12.0:
-            primary = "开心"
-            secondary = ["轻快", "话多"]
-        elif fear >= 10.0:
-            primary = "心虚慌张" if anger < 0 else "担忧发愁"
-            secondary = ["小心翼翼"]
-        elif love >= 12.0:
-            primary = "依恋想念"
-            secondary = ["心软", "想贴近"]
-
-        # 2. 结合生理状态的次生情绪修正
-        if fatigue >= 50.0 and primary in ("平常", "低落"):
-            secondary.append("身体乏力想歇息")
-        if stress >= 55.0 and "容易紧绷敏感" not in secondary:
-            secondary.append("容易紧绷敏感")
-
+        valence = float(axes.get("valence", 8) or 0)
+        arousal = float(axes.get("arousal", 32) or 0)
+        agency = float(axes.get("agency", 12) or 0)
+        affinity = float(axes.get("affinity", 62) or 0)
+        fatigue = float(physiology.get("fatigue", 100 - float(body.get("energy", 65) or 0)))
         return {
             "primary": primary,
             "secondary": secondary,
-            "intensity": round(min(1.0, max(0.2, (max(abs(anger), abs(sadness), abs(joy), abs(love)) / 25.0))), 2),
+            "emotions": active,
+            "needs": wants,
             "cause": cause,
-            "relation": relation or "普通",
+            "axes": {
+                "valence": round(valence, 1), "arousal": round(arousal, 1),
+                "agency": round(agency, 1), "affinity": round(affinity, 1),
+            },
+            "intensity": round(min(1.0, max(0.0, (active[0]["intensity"] / 100) if active else abs(valence) / 100)), 2),
+            "fatigue": round(fatigue, 1),
+            "relation": relation,
+            "recent_event": recent_event,
         }
 
     @staticmethod
-    def prompt_summary(interpreted: dict[str, Any]) -> str:
-        """生成紧凑的模型提示词情绪行。"""
-        primary = interpreted.get("primary", "平常")
-        secondary = interpreted.get("secondary", [])
-        cause = interpreted.get("cause", "")
+    def prompt_summary(state: dict[str, Any] | None) -> str:
+        state = state or {}
+        primary = str(state.get("primary") or "平稳")
+        secondary = "、".join(state.get("secondary") or [])
+        emotions = state.get("emotions") or []
+        cause = str(state.get("cause") or "")
+        needs = "、".join(state.get("needs") or [])
+        axes = state.get("axes") or {}
+        valence = float(axes.get("valence", 0) or 0)
+        arousal = float(axes.get("arousal", 0) or 0)
 
-        lines = [f"现在内心感受：{primary}。"]
+        parts = ["当前情绪以%s为主" % primary]
         if secondary:
-            lines.append("细节倾向：" + "、".join(secondary) + "。")
-        if cause and cause != "日常相处":
-            lines.append(f"主要起因：{cause}。")
-        lines.append("情绪会随后续互动自然平复或变化，不要刻意生硬复读状态。")
-        return "".join(lines)
+            parts.append("同时有%s" % secondary)
+        if cause and cause != "日常状态变化":
+            parts.append("这与%s有关" % cause)
+        if needs:
+            parts.append("内在更需要%s" % needs)
+        if valence <= -25:
+            parts.append("整体感受偏负面")
+        elif valence >= 25:
+            parts.append("整体感受偏积极")
+        if arousal >= 70:
+            parts.append("情绪唤醒较高")
+        return "；".join(parts) + "。"

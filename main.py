@@ -1755,6 +1755,62 @@ class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, Repl
             except Exception as exc:
                 event.amo_sender_is_lover = False
                 logger.debug("[amo] 认人失败: %s" % exc)
+            # HEARTFLOW 2.0：只把明确指向她的交流写入情绪引擎；群友互聊不污染她的关系情绪。
+            try:
+                if self.feelings is not None and raw_text:
+                    _direct_feel = bool(event.is_private_chat())
+                    if not _direct_feel:
+                        try:
+                            _direct_feel = bool(self._taunt_mentions_her(event, raw_text) or self._is_talking_to_me(event))
+                        except Exception:
+                            _direct_feel = False
+                    if _direct_feel:
+                        _event_key = ""
+                        if any(word in raw_text for word in self.INSULT_WORDS):
+                            _event_key = "chat_insult"
+                        elif any(word in raw_text for word in self.CHAT_AFFECTION_WORDS):
+                            _event_key = "chat_affection"
+                        elif any(word in raw_text for word in self.PRAISE_WORDS):
+                            _event_key = "chat_praise"
+                        elif any(word in raw_text for word in self.CHAT_TEASE_WORDS):
+                            _event_key = "chat_tease"
+                        elif any(word in raw_text for word in self.CHAT_FOOD_WORDS):
+                            _event_key = "chat_food"
+                        elif any(word in raw_text for word in self.CHAT_GREED_WORDS):
+                            _event_key = "chat_greed"
+                        if not _event_key:
+                            _event_key = "chat_reply"
+                        _cooldowns = {
+                            "chat_reply": 1200, "chat_praise": 900, "chat_insult": 120,
+                            "chat_affection": 1800, "chat_tease": 1800,
+                            "chat_food": 1800, "chat_greed": 1800,
+                        }
+                        _marks = getattr(self, "_heartflow_chat_marks", None)
+                        if _marks is None:
+                            _marks = {}
+                            self._heartflow_chat_marks = _marks
+                        _now_feel = time.time()
+                        _mark_key = "%s:%s" % (_uid, _event_key)
+                        if _now_feel - float(_marks.get(_mark_key) or 0) >= _cooldowns.get(_event_key, 1200):
+                            _weight = 1.0
+                            try:
+                                _weight = self.state.relation_feel_weight(_uid, _profile.get("relation", ""))
+                            except Exception:
+                                pass
+                            _physiology = {}
+                            try:
+                                _physiology = self.state.physiology_info()
+                            except Exception:
+                                pass
+                            self.state.feel_event(
+                                _event_key, relation_weight=_weight, physiology=_physiology
+                            )
+                            _marks[_mark_key] = _now_feel
+                            if len(_marks) > 500:
+                                _marks = dict(sorted(_marks.items(), key=lambda pair: pair[1])[-300:])
+                                self._heartflow_chat_marks = _marks
+            except Exception as _hf_exc:
+                logger.debug("[amo] Heartflow 2.0 消息事件更新失败: %s" % _hf_exc)
             # 2026-11-26：他说话了 → 社交欲掉、被在意感涨
             try:
                 self._drives_on_message(raw_text)
@@ -2078,7 +2134,7 @@ class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, Repl
     INSULT_WORDS = ("滚", "闭嘴", "烦死了", "讨厌你", "别说话", "废物", "傻", "丑",
                     "不想理你", "走开")
 
-    #: 聊这些会让她的七情六欲真的动。
+    #: 这些关键词只用于识别明确的互动事件，实际情绪由 Heartflow 2.0 计算。
     #: 13.0.0 的规矩：**一条消息最多推动一个方向**（取最先命中的那一类），
     #: 而且有独立的冷却——不是每句话都能把她往上顶一格。
     CHAT_GREED_WORDS = ("股票", "股市", "杠杆", "期货", "梭哈", "发财", "暴富",
@@ -2089,27 +2145,6 @@ class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, Repl
                        "小龙虾", "零食", "夜宵", "螺蛳粉", "串串")
     CHAT_AFFECTION_WORDS = ("想你", "爱你", "喜欢你", "宝贝", "老婆", "抱抱", "亲亲",
                             "心疼", "哄你", "乖乖", "在等你", "最爱你")
-
-    #: 每一类的冷却（秒）。普通聊天 20 分钟才推一点，被夸 15 分钟一次，
-    #: 撩/吃 半小时一次——聊一整天也堆不出一个「开心上天」。
-    #: 一条消息能推多少（13.4.0：每一句都算，所以量必须小）。
-    #: 靠累积出情绪、靠自然回落散掉；单条再重也推不穿 100。
-    CHAT_FEEL_WEIGHTS = {
-        "insult": {"anger": 2.0, "sadness": 1.2, "love": -1.0},
-        "praise": {"joy": 1.2, "love": 0.6, "desire_ear": 0.8},
-        "tease": {"love": 1.0, "desire_body": 1.2, "desire_eye": 0.8},
-        "food": {"desire_tongue": 1.5, "joy": 0.5},
-        "affection": {"love": 1.2, "desire_ear": 1.0, "desire_mind": 0.6},
-        "greed": {"joy": 0.8, "desire_eye": 1.2, "desire_mind": 0.6},
-        "reply": {"joy": 0.4, "desire_ear": 0.3, "desire_mind": 0.3},
-        # 群里别人之间的闲聊：只是「热闹」，极少量，防止几百条/小时把她顶死
-        "ambient": {"joy": 0.03, "desire_ear": 0.02, "desire_mind": 0.02},
-    }
-
-
-
-
-
 
 
 
@@ -2646,7 +2681,7 @@ class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, Repl
             except Exception:
                 urge = 0.0
             if urge <= 0:
-                # 私聊没有心流小模型打分：用七情六欲算出来的冲动；群聊打分失败时也走这条
+                # 私聊没有心流小模型打分：用当前情绪与内在需求计算出的冲动；群聊打分失败时也走这条
                 urge = self._voice_urge_from_state()
             asked_voice = self._user_asks_voice(event.message_str or "")
             if asked_voice:
@@ -3080,7 +3115,7 @@ class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, Repl
                 parts = [_drop_dot(p) for p in parts] or parts
             except Exception:
                 pass
-            # 颜文字：按此刻七情六欲挑，18% 概率，上一条带过就跳过
+            # 颜文字：按此刻情绪状态挑，18% 概率，上一条带过就跳过
             try:
                 try:
                     from .amo_core.kaomoji import maybe_append as _kao_append

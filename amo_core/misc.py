@@ -479,13 +479,14 @@ class MiscMixin:
     def _device_wish(self) -> dict:
         """当前最想换的那件（手机/电脑），没有就空 dict。"""
         data = self._devices()
-        moods = {}
+        needs = {}
         try:
-            moods = self.feelings.values() if getattr(self, "feelings", None) else {}
+            state = self.feelings.snapshot() if getattr(self, "feelings", None) else {}
+            needs = state.get("needs") or {}
         except Exception:
-            moods = {}
-        eye = float(moods.get("desire_eye") or 0)
-        mind = float(moods.get("desire_mind") or 0)
+            needs = {}
+        eye = float(needs.get("companionship") or 0)
+        mind = float(needs.get("understanding") or 0)
         phone = data.get("phone") or {}
         pc = data.get("pc") or {}
         if eye >= 70 and self._device_age_days(phone) >= 240:
@@ -509,7 +510,13 @@ class MiscMixin:
         # 就 return」，而后台循环正好 30 秒一轮 —— 每两轮就白丢一次衰减（实测 3 分钟
         # 只走了 2 分钟的量）。现在攒着，够 0.5 分钟再一次性结算。
         if last and 0.5 <= minutes <= 24 * 60:
-            self.feelings.decay(minutes, sleeping=self._is_sleeping_hour())
+            sleeping = self._is_sleeping_hour()
+            try:
+                phase = self.sleep.phase() if getattr(self, "sleep", None) else None
+                sleeping = sleeping or str(getattr(phase, "value", phase)) in ("asleep", "night_wake")
+            except Exception:
+                pass
+            self.feelings.decay(minutes, sleeping=sleeping)
             self.db.kv_set("heartflow_tick_ts", now)
         elif not last or minutes > 24 * 60:
             # 第一次跑，或者断开太久（>24 小时）：只把表拨到当下，不补算这一大截
@@ -547,8 +554,17 @@ class MiscMixin:
             return {}
         payload = payload if isinstance(payload, dict) else {}
         severity = payload.get("severity")
+        physiology = {}
         try:
-            return self.feelings.apply(name, severity=severity)
+            if getattr(self, "state", None) is not None:
+                physiology = self.state.physiology_info()
+        except Exception:
+            physiology = {}
+        try:
+            return self.feelings.apply(
+                name, severity=severity, physiology=physiology,
+                relation_weight=payload.get("relation_weight"),
+            )
         except Exception as exc:
             logger.debug("[amo] 事件 %s 处理失败: %s" % (name, exc))
             return {}
