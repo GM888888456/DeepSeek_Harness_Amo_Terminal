@@ -1729,7 +1729,7 @@ class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, Repl
             try:
                 if self._is_sticker_message(event):
                     _no_text = __import__("re").sub(
-                        r"\\[[^\\]]{1,80}\\]|<image_caption>.*?</image_caption>", "", raw_text or "").strip()
+                        r"\[[^\]]{1,80}\]|<image_caption>.*?</image_caption>", "", raw_text or "").strip()
                     if not _no_text:
                         logger.debug("[amo] 纯表情包，跳过模型与视觉读取")
                         return
@@ -2403,7 +2403,7 @@ class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, Repl
         try:
             import re as _re
             raw = str(getattr(event, "message_str", "") or "")
-            if _re.search(r"\\[CQ:(?:face|mface|marketface)\\b|\\[(?:表情|动画表情|原创表情|emoji)\\]", raw, _re.I):
+            if _re.search(r"\[CQ:(?:face|mface|marketface)\b|\[(?:表情包|表情|动画表情|原创表情|emoji)\]", raw, _re.I):
                 return True
             message_obj = getattr(event, "message_obj", None)
             segments = getattr(message_obj, "message", None) or []
