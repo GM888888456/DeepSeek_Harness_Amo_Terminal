@@ -42,7 +42,7 @@ class EmotionInterpreter:
             "companionship": "陪伴", "reassurance": "安慰与确定感",
             "understanding": "理解", "closeness": "亲近",
             "autonomy": "自主空间", "rest": "休息",
-            "expression": "表达", "resolution": "解决问题", "comfort": "舒适感",
+            "expression": "表达", "resolution": "解决问题", "comfort": "舒适感", "comfort": "舒适感",
         }
         top_needs = sorted(needs.items(), key=lambda pair: float(pair[1] or 0), reverse=True)
         wants = [need_labels.get(k, k) for k, v in top_needs if float(v or 0) >= 18][:2]
