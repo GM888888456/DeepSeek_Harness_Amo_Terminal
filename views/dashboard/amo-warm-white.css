@@ -16,3 +16,9 @@ input,select,textarea,.input{color:#292821!important;background:#fffefa!importan
 .section-head{background:#f4f1e9!important;border-color:#e8e3d9!important}.section-head .mark{background:#eee2d9!important;color:#8d5f4e!important}
 .toast{background:#292821!important;color:#fffefa!important}
 *{-webkit-tap-highlight-color:transparent}
+
+.settings-group-title{margin:14px 0 5px;padding:5px 7px;border-left:2px solid #b77b63;background:#f4f1e9;color:#5f594f;font-size:11px;font-weight:650}
+.settings-group-title:first-child{margin-top:4px}
+#tab-settings .settings-list{display:flex;flex-direction:column;gap:2px}
+#tab-switches .settings-list{display:flex;flex-direction:column;gap:2px}
+#tab-settings .setting-row,#tab-switches .setting-row{min-height:34px}
