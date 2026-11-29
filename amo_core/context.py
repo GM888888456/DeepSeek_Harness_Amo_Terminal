@@ -209,8 +209,9 @@ class ContextMixin:
             import json as _json
             import time as _time
             text = str(getattr(event, "message_str", "") or "")
-            keys = ("公司", "批", "文件", "签", "方向", "奖金", "降本", "股票", "账户",
-                    "钱", "工资", "分红", "家里", "族谱", "亲戚", "开会", "买")
+            keys = ("公司", "审批", "签署", "合同", "文件", "方向", "奖金", "降本",
+                    "股票", "账户", "工资", "分红", "家族", "族谱", "亲戚",
+                    "开会", "项目", "部门", "供应商")
             if not any(k in text for k in keys):
                 return ""
             bits = []
