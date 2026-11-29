@@ -77,21 +77,34 @@ class CommandMixin:
             snap = self.state.snapshot()
             feel = snap.get("feel") or {}
             if not feel:
-                return "🫀 七情六欲没数据（feelings 未初始化）"
-            base = feel.get("base", 34.0)
-            lines = ["🫀 七情六欲（常态约 %.0f，离常态越远越算情绪）" % base]
-            for key in ("joy", "anger", "sadness", "fear", "love", "disgust", "surprise"):
-                value = float(feel.get(key, base))
-                bar = "█" * int(round(value / 10)) + "░" * (10 - int(round(value / 10)))
-                lines.append("%s %s %d" % (self.state.FEEL_NAMES.get(key, key), bar, int(round(value))))
-            lines.append("身体：饿 %.0f / 精力 %.0f" % (
-                float(feel.get("hunger", 0)), float(feel.get("energy", 0))))
-            wants = sorted(
-                ((key, float(value)) for key, value in feel.items() if key.startswith("desire_")),
-                key=lambda item: item[1], reverse=True)[:3]
-            if wants:
-                lines.append("六欲最强：" + "、".join(
-                    "%s%.0f" % (self.state.FEEL_NAMES.get(k, k), v) for k, v in wants))
+                return "🫀 情绪引擎暂无数据"
+            axes = feel.get("axes") or {}
+            labels = {"valence": "愉悦度", "arousal": "唤醒度",
+                      "agency": "掌控感", "affinity": "亲近感"}
+            lines = ["🫀 Heartflow 2.0 · 当前情绪"]
+            for key, label in labels.items():
+                value = float(axes.get(key, 0))
+                lines.append("%s：%+.0f" % (label, value))
+            active = sorted((feel.get("emotions") or {}).items(),
+                            key=lambda item: float((item[1] or {}).get("intensity", 0)),
+                            reverse=True)[:4]
+            if active:
+                lines.append("情绪：" + "、".join(
+                    "%s %.0f" % (item.get("label", key), float(item.get("intensity", 0)))
+                    for key, item in active if float(item.get("intensity", 0)) >= 5))
+            needs = sorted((feel.get("needs") or {}).items(),
+                           key=lambda item: float(item[1] or 0), reverse=True)[:3]
+            need_labels = {"companionship": "陪伴", "reassurance": "安慰",
+                           "understanding": "理解", "closeness": "亲近",
+                           "autonomy": "自主空间", "rest": "休息",
+                           "expression": "表达", "resolution": "解决问题"}
+            if needs:
+                lines.append("当前需求：" + "、".join(
+                    "%s %.0f" % (need_labels.get(k, k), float(v))
+                    for k, v in needs if float(v) >= 12))
+            body = feel.get("body") or {}
+            lines.append("身体：饥饿 %.0f / 精力 %.0f" % (
+                float(body.get("hunger", 0)), float(body.get("energy", 0))))
             lines.append("此刻：%s；语气：%s" % (
                 self.state.feel_word(), self.state.tone_text(snap, "普通")))
             return "\n".join(lines)
