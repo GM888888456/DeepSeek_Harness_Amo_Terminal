@@ -196,7 +196,8 @@ class ContextMixin:
     def _desk_line(self, event) -> str:
         """她手边的事：待批文件、方向、人事政策、现金储蓄、持仓。
 
-        私聊每轮都给；群里只在聊到公司/钱/家里时才给。
+        只在消息涉及公司、财务或家族事务时注入；业务数据仍由各插件保存，
+        闲聊不重复发送整份经营快照，需要时再按关键词读取。
         """
         try:
             import glob as _glob
@@ -205,11 +206,7 @@ class ContextMixin:
             text = str(getattr(event, "message_str", "") or "")
             keys = ("公司", "批", "文件", "签", "方向", "奖金", "降本", "股票", "账户",
                     "钱", "工资", "分红", "家里", "族谱", "亲戚", "开会", "买")
-            try:
-                is_private = bool(event.is_private_chat())
-            except Exception:
-                is_private = False
-            if not is_private and not any(k in text for k in keys):
+            if not any(k in text for k in keys):
                 return ""
             bits = []
             for path in _glob.glob("/AstrBot/data/plugin_data/*Market/ops_state.json"):
