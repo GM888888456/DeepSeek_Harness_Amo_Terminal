@@ -823,8 +823,13 @@ input,select,textarea{background:#0b0f0d!important;color:#dce7df!important;borde
         try { render(lastData); } catch (error) {}
       }
     }
-    try { applyTheme(localStorage.getItem(THEME_KEY) || "dark", false); }
-    catch (error) { applyTheme("dark", false); }
+    try {
+      if (localStorage.getItem("amo_theme_restored_v1") !== "1") {
+        localStorage.setItem(THEME_KEY, "dark");
+        localStorage.setItem("amo_theme_restored_v1", "1");
+      }
+      applyTheme(localStorage.getItem(THEME_KEY) || "dark", false);
+    } catch (error) { applyTheme("dark", false); }
 
     function officialBridge() {
       if (!window.parent || window.parent === window) return null;
