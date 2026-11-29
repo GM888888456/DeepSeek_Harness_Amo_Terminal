@@ -1905,6 +1905,12 @@ body{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","N
       try {
         const payload = objectFrom(await call("config/save", { changes })) || {};
         const count = payload.saved ? Object.keys(payload.saved).length : 0;
+        if (Array.isArray(switchItemsCache)) {
+          Object.entries(changes).forEach(([key, value]) => {
+            const item = switchItemsCache.find((row) => row.key === key);
+            if (item) item.value = value;
+          });
+        }
         toast(count ? ("已保存 " + count + " 项") : "没有改动");
       } catch (error) {
         toast("保存失败：" + (error.message || error), true);
