@@ -603,6 +603,95 @@ class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, Repl
         logger.debug("[amo] 我想永远陪着你-终端 %s loaded; stale web routes purged" % PLUGIN_VERSION)
         self._boot_task = self._spawn(self._ensure_ready())
 
+    @filter.llm_tool(name="amo_take_photo")
+    async def amo_take_photo(self, event: AstrMessageEvent, prompt: str = "") -> str:
+        """给用户拍一张她自己的照片并直接发到当前会话。
+
+        用户明确要求「拍照、拍张照片、发照片、发张自拍、给我看看你」时调用。
+        默认拍她自己的自拍；不要只告诉用户“我去拍”，必须调用工具实际生成并发送。
+        生成成功后再用一句很短的文字回复即可。
+
+        Args:
+            prompt(string): 可选的拍摄要求，例如“坐在窗边”“今天的穿搭”。不要写露骨内容。
+        """
+        await self._ensure_ready()
+        plugin = self._image_plugin()
+        if plugin is None:
+            return "照片功能当前没有加载成功，请直接用文字回复，不要假装已经发出照片。"
+
+        umo = str(getattr(event, "unified_msg_origin", "") or "")
+        uid = str(self._canonical_uid(event) or "")
+        scene = self._activity_snapshot(umo) if umo else {}
+        if not isinstance(scene, dict):
+            scene = {}
+
+        try:
+            base_prompt = self._image_share_prompt(scene)
+        except Exception:
+            base_prompt = "自拍，自然光，看向镜头"
+
+        extra = str(prompt or "").strip()
+        final_prompt = base_prompt
+        if extra:
+            final_prompt += "，" + extra
+
+        try:
+            data = await self._image_bytes(
+                final_prompt,
+                umo=umo,
+                uid=uid,
+                selfie=True,
+                scene=scene,
+            )
+        except Exception as exc:
+            logger.warning("[amo] 用户主动拍照失败: %s", exc)
+            data = None
+
+        if not data:
+            return "这次照片没有生成出来，请直接用文字告诉用户没有拍成，不要说已经发出了。"
+
+        quote_id = self._event_message_id(event)
+        sent = await self._send_image_to_umo(
+            umo,
+            data,
+            text="给你拍的",
+            quote_id=quote_id,
+            label="自拍",
+            prompt=final_prompt,
+            scene=scene,
+        )
+        if not sent:
+            return "照片已经生成，但发送失败了，请直接告诉用户没发出去。"
+
+        try:
+            self.db.kv_set("image_share_note", {"ts": now_ts(), "text": "给你拍的"})
+        except Exception:
+            pass
+        return "照片已经发出去了。"
+
+    @filter.llm_tool(name="amo_speak")
+    async def amo_speak(self, event: AstrMessageEvent, text: str = "", mood: str = "", scene: str = "") -> str:
+        """把指定内容实际发成语音消息。
+
+        用户明确要求「发语音、用语音说、让我听听你的声音、念给我听」时调用。
+        必须实际发送语音，不要只在文字里说“我发语音了”。
+
+        Args:
+            text(string): 要念出来的正文，只写要说的话，不要加入动作描写。
+            mood(string): 可选的语气，例如“开心、带笑”或“低落、轻声”。
+            scene(string): 可选场景，可填写 sleep、tender、sad、angry、happy、home、out。
+        """
+        speech = self._speech()
+        if speech is None:
+            return "语音模块没有加载成功，请直接用文字回复，不要声称已经发出语音。"
+        result = await speech.amo_speak(
+            event,
+            text=str(text or "").strip(),
+            mood=str(mood or "").strip(),
+            scene=str(scene or "").strip(),
+        )
+        return str(result or "语音处理完成。")
+
     @filter.command("speak", alias={"语音"})
     async def cmd_speak(self, event: AstrMessageEvent):
         speech = self._speech()
