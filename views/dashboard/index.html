@@ -572,8 +572,8 @@ body{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","N
       <button class="tab" data-tab="actions">操作</button>
       <button class="tab" data-tab="bills">账单</button>
       <button class="tab" data-tab="usage">用量</button>
-      <button class="tab" data-tab="switches">开关</button>
-      <button class="tab" data-tab="settings">参数</button>
+      <button class="tab" data-tab="switches">设置</button>
+      <button class="tab" data-tab="settings">输入</button>
     </nav>
     <div class="quick-actions" aria-label="影像与语音快捷入口">
       <button type="button" id="quickPhoto" class="quick-action"><span aria-hidden="true">▣</span> 拍照</button>
@@ -778,10 +778,15 @@ body{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","N
 
     <div id="tab-settings" class="tab-panel" hidden>
       <section class="card">
+        <div class="row between" style="align-items:center">
+          <div class="label">全部输入项 <span class="hint" id="settingsCount"></span></div>
+          <div class="row">
+            <button id="btnReloadSettings">刷新</button>
+            <button id="btnSaveSettings">保存全部</button>
+          </div>
+        </div>
         <div class="row">
-          <input id="settingsSearch" class="input grow" placeholder="搜索配置项" />
-          <button id="btnReloadSettings">刷新</button>
-          <button id="btnSaveSettings">保存全部</button>
+          <input id="settingsSearch" class="input grow" placeholder="搜索输入项" />
         </div>
         <div class="sub">保存后写入插件配置，并重建心流引擎，立即生效。</div>
         <div id="settingsList" class="settings-list"><div class="sub">加载中…</div></div>
