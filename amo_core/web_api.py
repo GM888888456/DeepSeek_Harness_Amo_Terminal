@@ -292,6 +292,41 @@ class WebApiMixin:
                         except Exception:
                             plugin_dir = ""
                     found[slug] = {"plugin": instance, "plugin_dir": plugin_dir}
+        # Older AstrBot versions may expose registered stars but omit them from get_all_stars().
+        aliases = {
+            "medical": ("DeepSeek_Harness_Amo_Medical", "deepseek_harness_amo_medical"),
+            "finance": ("DeepSeek_Harness_Amo_Finance", "deepseek_harness_amo_finance"),
+            "relationship": ("DeepSeek_Harness_Amo_Relationship", "deepseek_harness_amo_relationship"),
+            "market": ("DeepSeek_Harness_Amo_Market", "deepseek_harness_amo_market"),
+        }
+        for slug, names in aliases.items():
+            if slug in found:
+                continue
+            for name in names:
+                try:
+                    meta = self.context.get_registered_star(name)
+                except Exception:
+                    meta = None
+                if meta is None:
+                    continue
+                instance = None
+                for attr in ("instance", "star", "plugin", "star_cls"):
+                    candidate = getattr(meta, attr, None)
+                    if candidate is not None and not isinstance(candidate, type) and hasattr(candidate, "config"):
+                        instance = candidate
+                        break
+                if instance is None and hasattr(meta, "config"):
+                    instance = meta
+                if instance is not None:
+                    root = str(getattr(instance, "plugin_dir", "") or "")
+                    if not root:
+                        try:
+                            import inspect as _inspect
+                            root = os.path.dirname(_inspect.getfile(type(instance)))
+                        except Exception:
+                            root = ""
+                    found[slug] = {"plugin": instance, "plugin_dir": root}
+                    break
         return found
 
     def _external_config_items(self):
