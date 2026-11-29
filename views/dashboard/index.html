@@ -1806,6 +1806,7 @@ body{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","N
     });
 
     let switchItemsCache = null;
+    const switchDraft = Object.create(null);
 
     function renderSwitches() {
       const box = document.getElementById("switchList");
@@ -1859,7 +1860,9 @@ body{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","N
           toggle.className = "toggle-switch";
           toggle.style.width = "96px";
           toggle.style.height = "30px";
-          const on = item.value === true || item.value === "true" || item.value === 1;
+          const on = Object.prototype.hasOwnProperty.call(switchDraft, item.key)
+            ? switchDraft[item.key] === true
+            : (item.value === true || item.value === "true" || item.value === 1);
           if (!item.locked) toggle.dataset.key = item.key;
           toggle.dataset.checked = on ? "1" : "0";
           if (item.locked) toggle.title = "系统固定开启，不可关闭";
@@ -1871,6 +1874,7 @@ body{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","N
             if (item.locked) button.disabled = true;
             button.addEventListener("click", () => {
               toggle.dataset.checked = value === "on" ? "1" : "0";
+              switchDraft[item.key] = value === "on";
               toggle.querySelectorAll("button").forEach((node) => {
                 node.classList.toggle("active", node === button);
               });
@@ -1906,10 +1910,11 @@ body{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","N
     async function saveSwitches() {
       const box = document.getElementById("switchList");
       if (!box) return;
-      const changes = {};
-      box.querySelectorAll("[data-key]").forEach((el) => {
-        changes[el.dataset.key] = String(el.dataset.checked) === "1";
-      });
+      const changes = { ...switchDraft };
+      if (!Object.keys(changes).length) {
+        toast("没有改动");
+        return;
+      }
       try {
         const payload = objectFrom(await call("config/save", { changes })) || {};
         const count = payload.saved ? Object.keys(payload.saved).length : 0;
@@ -1917,8 +1922,10 @@ body{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","N
           Object.entries(changes).forEach(([key, value]) => {
             const item = switchItemsCache.find((row) => row.key === key);
             if (item) item.value = value;
+            delete switchDraft[key];
           });
         }
+        renderSwitches();
         toast(count ? ("已保存 " + count + " 项") : "没有改动");
       } catch (error) {
         toast("保存失败：" + (error.message || error), true);
