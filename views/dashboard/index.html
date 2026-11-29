@@ -2085,7 +2085,7 @@ input,select,textarea{background:#0b0f0d!important;color:#dce7df!important;borde
         panel.hidden = panel.id !== "tab-" + name;
       });
       if (name === "status" && lastData) drawEmotionChart(lastData.heartflow || {}, Number((lastData.heartflow || {}).base ?? 30));
-      if (name === "world") loadWorld();
+      if (name === "world") return loadWorld();
       if (name === "schedule") loadSchedule();
       if (name === "profiles") loadProfiles();
       if (name === "usage") loadUsage();
@@ -2196,8 +2196,7 @@ input,select,textarea{background:#0b0f0d!important;color:#dce7df!important;borde
     const quickPhotoButton=document.getElementById("quickPhoto");
     if(quickPhotoButton)quickPhotoButton.addEventListener("click",async()=>{
       try{
-        showTab("world");
-        await loadWorld();
+        await showTab("world");
         const worldBox=document.getElementById("worldDoc");
         if(worldBox)ensureWorldPhoto(worldBox);
         await requestWorldPhoto("self","");
