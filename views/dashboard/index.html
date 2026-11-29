@@ -419,12 +419,67 @@
     }
     .world-overlay-box .label { font-size: 15px; }
     .world-overlay-box #worldToday div { margin-top: 4px; line-height: 1.5; }
+
+/* Amo Terminal v2：结构化终端样式 */
+:root{
+ --bg1:#0b0f0d;--bg2:#0b0f0d;--card:#101613;--line:#29382e;
+ --text:#dce7df;--muted:#839187;--pink:#58d68b;--pink2:#2fb96a;
+ --ok:#58d68b;--hover:#19231c;--track:#080d0a;
+}
+html,body{background:#0b0f0d!important;color:var(--text)!important}
+body{padding:max(8px,env(safe-area-inset-top)) 8px calc(12px + env(safe-area-inset-bottom))!important;font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,"PingFang SC",monospace!important}
+.app{width:100%;max-width:1080px;margin:0 auto;min-width:0}
+.wrap{width:100%;max-width:1080px;margin:0 auto;display:block;gap:0}
+header.top{position:relative;z-index:20;display:flex;align-items:center;justify-content:space-between;gap:6px;min-height:34px;padding:5px 7px;margin:0;border:1px solid #29382e;border-radius:6px;background:#101613}
+.brand{font-size:11px!important;font-weight:700;letter-spacing:.3px;color:#dce7df}
+.brand .dot,.dot{width:6px;height:6px;border-radius:1px;background:#58d68b;box-shadow:0 0 9px rgba(88,214,139,.45)}
+.clock{font-size:7px!important;color:#839187}
+.tabs{display:grid!important;grid-template-columns:repeat(7,minmax(0,1fr));gap:0;margin-top:6px;border:1px solid #29382e;border-radius:6px;background:#101613;overflow:hidden}
+.tabs .tab{min-width:0;width:auto;min-height:25px;padding:5px 2px!important;border:0;border-right:1px solid #29382e;border-radius:0;background:transparent;color:#839187;font-size:8px!important;text-align:center;white-space:nowrap}
+.tabs .tab:last-child{border-right:0}
+.tabs .tab.active{color:#58d68b;background:#163722}
+.layout{display:grid;grid-template-columns:minmax(0,1fr) 260px;gap:7px;margin-top:9px;align-items:start}
+.main,.side{min-width:0}
+.tab-panel{min-width:0}
+.card{background:#101613!important;border:1px solid #29382e!important;border-radius:6px!important;padding:9px!important;box-shadow:none!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important;margin-bottom:7px}
+.label{font-size:8px!important;color:#839187!important;letter-spacing:.2px}
+.dominant{font-size:17px!important;color:#dce7df}
+.hero-score{font-size:18px!important;color:#58d68b}
+.sub{font-size:7px!important;line-height:1.55;color:#839187}
+.value{font-size:13px!important;color:#dce7df}
+.status-grid{display:grid;grid-template-columns:1fr;gap:5px;margin-top:0}
+.status-grid .card,.status-item{background:#141c17;border:1px solid #29382e;border-radius:4px;padding:7px}
+.status-item .value{font-size:11px!important}
+.track{height:5px;background:#080d0a;border-radius:0}
+.fill{background:#58d68b!important;border-radius:0}
+.tab button,.stack-actions button,button{font-family:inherit}
+button{border-radius:4px}
+.side .card{margin-bottom:7px}
+.side .section-head{display:flex;align-items:center;gap:7px;padding:5px 6px;border-bottom:1px solid #29382e;background:#141c17}
+.side .section-head .mark{width:4px;height:13px;background:#58d68b;border-radius:1px}
+.side .section-head strong{font-size:9px}
+.side .section-head .hint{margin-left:auto;font-size:7px;color:#839187}
+.side .section-body{padding:6px}
+.side .status-grid .status-item{margin:0}
+.side-note .section-body{padding:7px}
+.amo-state{gap:5px!important;margin-top:7px}
+.amo-state .cell{background:#0a100c!important;border-color:#29382e!important;padding:6px!important}
+.amo-state .k{font-size:7px!important}.amo-state .v{font-size:9px!important}
+.amo-expression span{font-size:7px!important;border-color:#29382e!important}
+button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:1px solid #58d68b;outline-offset:2px}
+input,select,textarea{background:#0b0f0d!important;color:#dce7df!important;border-color:#29382e!important}
+[hidden]{display:none!important}
+@media(max-width:900px){.layout{grid-template-columns:1fr}.side{display:grid;grid-template-columns:1fr 1fr;gap:7px}.side .card{margin-bottom:0}}
+@media(max-width:650px){body{padding-left:5px!important;padding-right:5px!important}.layout{grid-template-columns:1fr}.side{display:block}.side .card{margin-bottom:7px}.tabs .tab{font-size:7px!important;padding:5px 1px!important}.brand{font-size:10px!important}}
+@media(orientation:landscape) and (max-height:620px){.layout{grid-template-columns:minmax(0,1.4fr) minmax(230px,.7fr)}.side{display:block}.side .card{margin-bottom:7px}}
+@media(min-width:1200px){.layout{grid-template-columns:minmax(0,1fr) 290px}}
+
 </style>
 <style id="amo-v2-extra">.amo-state{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;margin-top:7px}.amo-state .cell{border:1px solid var(--line);padding:6px 7px;background:#070b09;min-width:0}.amo-state .k{font-size:7px;color:var(--muted)}.amo-state .v{font-size:9px;color:var(--text);margin-top:2px;overflow-wrap:anywhere}.amo-state .wide{grid-column:1/-1}.amo-expression{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}.amo-expression span{border:1px solid var(--line);padding:2px 5px;font-size:7px;color:var(--muted)}@media(max-width:520px){.amo-state{grid-template-columns:1fr 1fr}}</style><!-- Amo Terminal v2 中文界面层 -->
 </head>
 <body>
-  <div class="wrap">
-    <header>
+  <div class="app">
+    <header class="top">
       <div style="display:flex;align-items:center">
         <div class="brand" id="btnBrand" role="button" tabindex="0" title="陪伴"><span class="dot"></span> 陪伴</div>
       </div>
@@ -443,6 +498,8 @@
       <button class="tab" data-tab="switches">设置</button>
     </nav>
 
+
+    <div class="layout"><main class="main">
 
     <div id="tab-switches" class="tab-panel" hidden>
       <section class="card">
@@ -496,33 +553,7 @@
         <div class="sub" id="radarHint" style="display:none">—</div>
         <div class="sub" id="physioLine" style="margin-top:8px">—</div>
 
-        <div class="status-grid">
-          <div class="status-item" id="periodCard" title="生理期设置在「医疗」插件的面板里改">
-            <div class="label">生理期</div>
-            <div class="value" id="period">—</div>
-            <div class="track status-track"><span class="fill" id="periodBar"></span></div>
-            <div class="phase-strip" id="periodPhases"></div>
-            <div class="sub" id="periodSub"></div>
-          </div>
-          <div class="status-item clickable" id="healthCard" title="点击修改身体设置">
-            <div class="label">身体</div>
-            <div class="value" id="health">—</div>
-            <div class="track status-track"><span class="fill" id="healthBar"></span></div>
-            <div class="sub" id="healthSub"></div>
-          </div>
-          <div class="status-item">
-            <div class="label">天气</div>
-            <div class="value" id="weather">—</div>
-            <div class="track status-track"><span class="fill" id="weatherBar"></span></div>
-            <div class="sub" id="weatherSub"></div>
-          </div>
-          <div class="status-item">
-            <div class="label">正在</div>
-            <div class="value" id="activity">—</div>
-            <div class="track status-track"><span class="fill" id="activityBar"></span></div>
-            <div class="sub" id="activitySub"></div>
-          </div>
-        </div>
+        
 
       </section>
     </div>
@@ -691,7 +722,48 @@
       </section>
     </div>
 
-    <div id="inlineView" hidden>
+    </main>
+<aside class="side">
+  <section class="card side-status">
+    <div class="section-head" ondblclick="this.nextElementSibling.classList.toggle('open')"><span class="mark"></span><strong>身体与环境</strong><span class="hint">双击展开</span></div>
+    <div class="section-body">
+<div class="status-grid">
+          <div class="status-item" id="periodCard" title="生理期设置在「医疗」插件的面板里改">
+            <div class="label">生理期</div>
+            <div class="value" id="period">—</div>
+            <div class="track status-track"><span class="fill" id="periodBar"></span></div>
+            <div class="phase-strip" id="periodPhases"></div>
+            <div class="sub" id="periodSub"></div>
+          </div>
+          <div class="status-item clickable" id="healthCard" title="点击修改身体设置">
+            <div class="label">身体</div>
+            <div class="value" id="health">—</div>
+            <div class="track status-track"><span class="fill" id="healthBar"></span></div>
+            <div class="sub" id="healthSub"></div>
+          </div>
+          <div class="status-item">
+            <div class="label">天气</div>
+            <div class="value" id="weather">—</div>
+            <div class="track status-track"><span class="fill" id="weatherBar"></span></div>
+            <div class="sub" id="weatherSub"></div>
+          </div>
+          <div class="status-item">
+            <div class="label">正在</div>
+            <div class="value" id="activity">—</div>
+            <div class="track status-track"><span class="fill" id="activityBar"></span></div>
+            <div class="sub" id="activitySub"></div>
+          </div>
+        </div>
+    </div>
+  </section>
+  <section class="card side-note">
+    <div class="section-head"><span class="mark"></span><strong>终端说明</strong></div>
+    <div class="section-body"><div class="sub">这里汇总她的生理、环境与活动状态。情绪由心流状态机维护，界面只负责呈现，不在前端推算。</div></div>
+  </section>
+</aside>
+</div>
+
+<div id="inlineView" hidden>
       <section id="view-time" class="inline-panel" hidden>
         <div class="inline-top"><button class="close-text" type="button" data-close-inline>关闭</button></div>
         <div class="inline-body" id="timeBody"></div>
