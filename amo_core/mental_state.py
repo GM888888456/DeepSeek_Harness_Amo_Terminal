@@ -791,7 +791,14 @@ class MentalState:
                 continue
             if number > 1.0:
                 number /= 100.0
-            self._set_axis(name, number)
+            if name in self.data["axes"]:
+                self._set_axis(name, number)
+            else:
+                # pain 这类只在 physiology 里的量：没有轴可镜像，直接写生理层
+                number = _clamp(number)
+                if abs(number - float(self.data["physiology"].get(name, -1))) >= 1e-4:
+                    self.data["physiology"][name] = number
+                    self._dirty = True
         return self
 
     def set_focus(self, text, ttl=None, kind="normal", now=None):

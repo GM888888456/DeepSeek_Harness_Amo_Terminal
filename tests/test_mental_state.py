@@ -89,6 +89,11 @@ class InitTest(unittest.TestCase):
         ms.bump_axis("valence", -5)
         self.assertEqual(ms.data["axes"]["valence"], 0.0)
 
+    def test_physiology_only_value(self):
+        ms = make()
+        ms.set_physiology(pain=0.4)
+        self.assertAlmostEqual(ms.data["physiology"]["pain"], 0.4, places=3)
+
     def test_calm_summary_has_no_adverb(self):
         ms = make()
         text = ms.summary()
