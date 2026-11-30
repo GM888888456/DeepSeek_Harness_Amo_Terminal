@@ -274,6 +274,9 @@
     .setting-row.wide .control { justify-content: flex-start; }
     .setting-row .control input[type=checkbox] { width: 20px; height: 20px; accent-color: var(--pink); }
     .setting-row .control .input { max-width: 100%; }
+    .setting-row.input-row { grid-template-columns: minmax(0, 4fr) minmax(0, 1fr); gap: 8px; }
+    .setting-row.input-row .control { justify-content: stretch; }
+    .setting-row.input-row .control .input { width: 100%; }
     .ghost { background: transparent; border-color: var(--line); }
     .group-link { color: var(--pink); text-decoration: none; font-size: 12.5px; line-height: 1.6; word-break: break-all; }
     .group-link:hover { text-decoration: underline; }
@@ -685,12 +688,6 @@
 
     <div id="tab-input" class="tab-panel" hidden>
       <section class="card">
-        <div class="label">输入配置</div>
-        <div class="sub">所有要手填的文本项：密钥、Token、地址、模板、名单。保存后立即生效。</div>
-        <div class="row" style="margin-top:12px">
-          <input id="inputSearch" class="input grow" placeholder="搜索配置项（键名 / 说明）" />
-          <button id="btnSaveInputs" type="button">保存全部</button>
-        </div>
         <div id="inputList" class="settings-list"><div class="sub">加载中…</div></div>
       </section>
     </div>
@@ -2960,23 +2957,14 @@
       if (!box) return;
       box.textContent = "";
       if (!configItems.length) { box.textContent = "加载中…"; return; }
-      const search = document.getElementById("inputSearch");
-      const term = (search && search.value || "").trim().toLowerCase();
       const groups = {};
       const order = [];
       inputConfigItems().forEach((item) => {
-        if (term) {
-          const hay = (item.key + " " + (item.description || "") + " " + (item.hint || "")).toLowerCase();
-          if (!hay.includes(term)) return;
-        }
         const groupName = item.group || "基础";
         if (!groups[groupName]) { groups[groupName] = []; order.push(groupName); }
         groups[groupName].push(item);
       });
-      if (!order.length) {
-        box.textContent = term ? "没有匹配的配置项" : "没有需要手填的文本配置";
-        return;
-      }
+      if (!order.length) { box.textContent = "没有需要手填的文本配置"; return; }
       order.forEach((groupName) => {
         const head = document.createElement("div");
         head.className = "sub";
@@ -2985,11 +2973,11 @@
         box.appendChild(head);
         groups[groupName].forEach((item) => {
           const row = document.createElement("div");
-          row.className = "setting-row wide";
+          row.className = "setting-row input-row";
           const left = document.createElement("div");
           const name = document.createElement("div");
           name.className = "name";
-          const flag = item.sensitive ? (item.configured ? "　已填写" : "　未填写") : "";
+          const flag = item.sensitive ? (item.configured ? "（已填）" : "（未填）") : "";
           name.textContent = (item.description || item.key) + flag;
           left.appendChild(name);
           const hint = document.createElement("div");
@@ -3003,14 +2991,27 @@
             if (item.sensitive) {
               input.type = "password";
               input.value = "";
-              input.placeholder = item.configured ? "已填写；留空表示不修改" : "未填写";
+              input.placeholder = item.configured ? "已填，留空不改" : "未填";
             }
             if (item.external === "voice") input.dataset.voiceKey = input.dataset.configKey;
-            if (input.dataset.configKey) {
-              input.addEventListener("blur", () => {
-                if (item.sensitive && !input.value) input.value = "";
-              });
-            }
+            // 没有保存按钮了：改完（失焦/回车）就把这一项写回配置
+            input.addEventListener("change", async () => {
+              try {
+                const payload = collectConfigChanges(control);
+                if (!Object.keys(payload.changes).length && !Object.keys(payload.voiceChanges).length) return;
+                const result = await call("config_save", { changes: payload.changes });
+                if (result && result.code && result.code !== 0) throw new Error(result.msg || "保存失败");
+                if (Object.keys(payload.voiceChanges).length) {
+                  const voiceResult = await call("voice/save", { changes: payload.voiceChanges });
+                  if (voiceResult && voiceResult.code && voiceResult.code !== 0) {
+                    throw new Error(voiceResult.msg || "语音设置保存失败");
+                  }
+                }
+                toast("已保存：" + (item.description || item.key));
+              } catch (error) {
+                toast("保存失败：" + (error.message || error), true);
+              }
+            });
           }
           row.appendChild(control);
           box.appendChild(row);
@@ -3055,39 +3056,6 @@
       return { changes, voiceChanges };
     }
 
-    (function bindInputTab() {
-      const saveBtn = document.getElementById("btnSaveInputs");
-      const loadBtn = document.getElementById("btnLoadInputs");
-      const search = document.getElementById("inputSearch");
-      if (search) search.addEventListener("input", renderInputs);
-      if (loadBtn) loadBtn.addEventListener("click", loadInputs);
-      if (!saveBtn) return;
-      saveBtn.addEventListener("click", async () => {
-        const box = document.getElementById("inputList");
-        const label = saveBtn.textContent;
-        try {
-          saveBtn.disabled = true;
-          saveBtn.textContent = "保存中…";
-          const { changes, voiceChanges } = collectConfigChanges(box);
-          const result = await call("config_save", { changes });
-          if (result && result.code && result.code !== 0) throw new Error(result.msg || "保存失败");
-          if (Object.keys(voiceChanges).length) {
-            const voiceResult = await call("voice/save", { changes: voiceChanges });
-            if (voiceResult && voiceResult.code && voiceResult.code !== 0) {
-              throw new Error(voiceResult.msg || "语音设置保存失败");
-            }
-          }
-          toast("输入配置已保存");
-          await loadInputs();
-          await load();
-        } catch (error) {
-          toast("保存失败：" + (error.message || error), true);
-        } finally {
-          saveBtn.disabled = false;
-          saveBtn.textContent = label || "保存";
-        }
-      });
-    })();
 
 const QQ_GROUP_URL = "http://qm.qq.com/cgi-bin/qm/qr?_wv=1027&group_code=100000006";
     async function copyGroupLink() {
