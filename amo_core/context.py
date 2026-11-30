@@ -31,7 +31,10 @@ except Exception:  # pragma: no cover
     logger = logging.getLogger("amo_terminal")
 
 from .shared import *
-from .context_policy import compact_context_parts
+try:
+    from .context_budget import ContextBudget
+except ImportError:  # pragma: no cover
+    from context_budget import ContextBudget  # type: ignore
 
 
 
@@ -43,10 +46,37 @@ _SELF_CALL_NAMES = ("沈晓沫", "晓沫酱", "晓沫", "沫沫", "沫酱", "沫
 
 class ContextMixin:
 
-    @staticmethod
-    def _lean_parts(parts):
-        """统一入口：上下文策略独立维护。"""
-        return compact_context_parts(parts)
+    def _budget_for(self, umo):
+        """一次请求一个预算器：动态上下文与系统提示共用一个总预算。"""
+        budgets = getattr(self, "_turn_budgets", None)
+        if budgets is None:
+            budgets = {}
+            self._turn_budgets = budgets
+        key = str(umo or "")
+        budget = budgets.get(key)
+        if budget is None:
+            try:
+                limit = int(self.cfg_int("context_budget_tokens", 0) or 0)
+            except Exception:
+                limit = 0
+            budget = ContextBudget(limit) if limit > 0 else ContextBudget()
+            budgets[key] = budget
+            if len(budgets) > 64:
+                budgets.pop(next(iter(budgets)))
+        return budget
+
+    def _lean_parts(self, parts, umo=""):
+        """统一入口：只由 ContextBudget 决定注入多少。"""
+        try:
+            budget = self._budget_for(umo)
+            kept, audit = budget.fit(
+                parts, allow_layers=("state", "memory", "task", "dialogue", "tools")
+            )
+            logger.debug("[amo] %s" % audit)
+            return kept
+        except Exception as exc:
+            logger.debug("[amo] 上下文预算失败，降级原文: %s" % exc)
+            return parts
     
     @staticmethod
     def _clean_call_name(raw, fallback=""):
@@ -594,6 +624,11 @@ class ContextMixin:
             return ""
 
     async def _dynamic_context(self, event):
+        # 每轮新建预算器：动态上下文与系统提示共用一个总预算
+        try:
+            getattr(self, "_turn_budgets", {}).pop(event.unified_msg_origin, None)
+        except Exception:
+            pass
         await self._sync_persona_name(event)
         umo = event.unified_msg_origin
         try:
@@ -1249,7 +1284,7 @@ class ContextMixin:
             "他来找你，哪怕你在上班、在忙，也先接住；"
             "禁止说“你先忙 / 你去忙 / 忙你的 / 那你先忙 / 不打扰你了 / 晚点聊”。"
         )
-        parts = self._lean_parts(parts)
+        parts = self._lean_parts(parts, umo)
         return "\n".join(parts)
 
     async def _recall(self, uid, text, event=None):
