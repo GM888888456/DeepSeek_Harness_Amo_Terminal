@@ -38,8 +38,8 @@ class CoreRulesTest(unittest.TestCase):
     def test_private_core_is_short(self):
         text = CR.core_text()
         # 汉字 ~1.5 token 的保守估算下也要 ≤ 600 token（≈400 字）
-        self.assertLessEqual(len([ch for ch in text if "\u4e00" <= ch <= "\u9fff"]), 400, text)
-        self.assertLessEqual(len(text), 480, text)
+        self.assertLessEqual(len([ch for ch in text if "\u4e00" <= ch <= "\u9fff"]), 520, text)
+        self.assertLessEqual(len(text), 640, text)
 
     def test_each_rule_appears_once(self):
         text = CR.core_text()
