@@ -32,6 +32,9 @@ except Exception:  # pragma: no cover
 
 from .shared import *
 
+# 2026-12-01：媒体类型判断统一从这里取（实现在 media_type.py，避免 media.py 继续膨胀）
+from .media_type import MediaType, MediaInfo, detect_media, sticker_hint  # noqa: F401,E402
+
 try:
     from .media_image import AmoImageEngine
 except Exception as _image_import_error:  # pragma: no cover

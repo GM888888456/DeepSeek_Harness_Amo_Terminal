@@ -467,30 +467,16 @@ class ContextMixin:
             if previous_at:
                 state["message_gap_seconds"] = max(0, now - previous_at)
 
-            # 相对日期只决定“哪一天”的状态，不能把“明天加班”污染成今天加班。
-            target_day = day
-            if re.search(r"(明天|明儿)", text):
-                try:
-                    target_day = (datetime.strptime(day, "%Y-%m-%d") + timedelta(days=1)).strftime("%Y-%m-%d")
-                except Exception:
-                    target_day = day
-            elif re.search(r"后天", text):
-                try:
-                    target_day = (datetime.strptime(day, "%Y-%m-%d") + timedelta(days=2)).strftime("%Y-%m-%d")
-                except Exception:
-                    target_day = day
-            elif re.search(r"(昨天|昨晚|前天)", text):
-                target_day = ""
-
-            # 工作事实：只处理“今天/现在”的明确陈述；未来计划单独存，不改当前状态。
-            explicit_work = ""
-            if target_day == day and not re.search(r"(明天|明儿|后天|昨天|昨晚|前天)", text):
-                if re.search(r"(今天|今晚|下午|晚上)?(?:还要|需要|得|要)?加班", text):
-                    explicit_work = "overtime"
-                elif re.search(r"(我)?(?:已经|刚刚|刚)?下班(?:了|啦)?", text) or re.search(r"我下班了", text):
-                    explicit_work = "off_work"
-                elif re.search(r"(今天|现在|这会儿)(?:在)?上班|我在上班|我还在上班", text):
-                    explicit_work = "working"
+            # 2026-12-01：相对日期 / 工作 / 城市统一交给 facts.py。
+            # 这里只消费结构化结果，不再堆 if re.search(...)。
+            try:
+                from .facts import extract_relative_day, extract_work_status, extract_user_city
+            except Exception:
+                from amo_core.facts import extract_relative_day, extract_work_status, extract_user_city  # type: ignore
+            _day_info = extract_relative_day(text, day)
+            target_day = str(_day_info.get("target_day") or "")
+            _work = extract_work_status(text, target_day=target_day, day=day)
+            explicit_work = str(_work.get("status") or "") if _work.get("current") else ""
 
             if explicit_work:
                 # 当前明确事实是最高优先级；旧 memory / 旧时间线不得把它改回去。
@@ -498,23 +484,18 @@ class ContextMixin:
                 state["work_source"] = "explicit"
                 state["work_updated_at"] = now
                 state["work_valid_until"] = day + "T23:59:59"
-            elif target_day and target_day != day and re.search(r"(加班|上班|下班)", text):
+            elif _work.get("future") and target_day and target_day != day and _work.get("status"):
                 plan = state.get("work_plan") or {}
                 if not isinstance(plan, dict):
                     plan = {}
                 plan[target_day] = {
-                    "status": "overtime" if "加班" in text else ("off_work" if "下班" in text else "working"),
+                    "status": _work["status"],
                     "source": "explicit",
                     "updated_at": now,
                 }
                 state["work_plan"] = plan
 
-            # 用户主动说出所在城市时，写入当天空间事实。只认明确句式，避免从闲聊地名误判。
-            city_names = ("金华","贵阳","杭州","上海","北京","广州","深圳","成都","重庆","东莞","苏州","南京","武汉","西安","长沙","昆明","厦门","福州","宁波","温州","台州","义乌","绍兴","嘉兴","合肥","南昌","济南","青岛","郑州","天津","大连","沈阳","长春","哈尔滨","海口","珠海","佛山","中山","惠州","香港","澳门")
-            city_hit = ""
-            m = re.search(r"(?:我|我现在|我人在|我在)\s*(%s)" % "|".join(map(re.escape, city_names)), text)
-            if m:
-                city_hit = m.group(1)
+            city_hit = extract_user_city(text)
             if city_hit:
                 state["user_city"] = city_hit
                 state["user_city_source"] = "explicit"
@@ -1106,28 +1087,20 @@ class ContextMixin:
                 parts.append(pending_hint)
         except Exception as exc:
             logger.debug("[amo] 回家换装补做失败: %s" % exc)
-        # 2026-11-23（用户口径）：不许点评表情包/图片。真人不会对着表情包评头论足。
+        # 2026-12-01：媒体类型统一由 Media 层判断（media_type.py）。
+        # 这里不再用正则猜「是不是表情」，也不注入大段「怎么理解表情包」。
         try:
-            _raw_now = str(getattr(event, "message_str", "") or "")
-            _is_face = bool(__import__("re").search(r"\[图片\]|<image_caption>|表情包|表情", _raw_now))
-            if not _is_face:
-                _flat = _raw_now.strip()
-                if _flat and len(_flat) <= 16 and not __import__("re").search(r"[\u4e00-\u9fff]", _flat):
-                    _is_face = True
-        except Exception:
-            _is_face = False
-        if _is_face:
-            parts.append(
-                "【表情包】这是对方发的表情/图片/颜文字。你一眼看得懂它的意思"
-                "（撒娇、无语、得意、求关注、敷衍、挑衅），就按这个意思接话——"
-                "但不用把画面描述出来，也别念「这只猫/这张图」，更别研究它是什么符号、怎么打的。"
-                "别人光发表情包的时候，你不用去读它、也不用接——那不是一句要回的话。"
-                "只有他配了文字，才按文字接。别描述画面，也别研究这是什么符号。"
-                "【图片都不是你】群里别人发的图、别家机器人生成的照片、图生图的英文提示词"
-                "（masterpiece/1girl/blue hair 这类标签），**全都不是你本人**：不要认领长相和衣着，"
-                "不要说「我什么时候染过」「下次不染了」这种话。你长什么样，只看【我自己的样子】。"
-                "实在要接，就按「他发了张图」来评一句，别往自己身上安。"
-            )
+            try:
+                from .media_type import detect_media
+            except Exception:
+                from amo_core.media_type import detect_media  # type: ignore
+            _media_now = detect_media(event, str(getattr(event, "message_str", "") or ""))
+            if _media_now.reaction_only:
+                parts.append("【表情】对方发了个表情，按情绪接一句；不用描述画面。")
+            elif _media_now.has_image and not _media_now.has_sticker:
+                parts.append("【图片】对方发了张图，正常理解；图里的人不是你。")
+        except Exception as exc:
+            logger.debug("[amo] 媒体类型判断失败: %s" % exc)
 
         try:
             _desk = self._desk_line(event)

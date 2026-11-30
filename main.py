@@ -1725,18 +1725,24 @@ class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, Repl
                     _seen[_key] = _now
             except Exception as _dup_exc:
                 logger.debug("[amo] 去重检查失败: %s" % _dup_exc)
-            # STICKER_SKIP 2026-11-26（用户口径）：别人发的表情包不用读、不用回。
-            # 只有「除了表情/图片之外一个字都没有」才算；带字的消息照常处理。
+            # 2026-12-01：纯表情/纯 Emoji 不进 LLM，也不读图。
+            # 类型判断交给 Media 层；带文字的消息照常走。
             try:
-                _no_text = __import__("re").sub(
-                    r"\[[^\]]{1,14}\]|<image_caption>.*?</image_caption>", "", raw_text or "").strip()
-                if (not _no_text) and __import__("re").search(
-                    r"\[表情|\[动画表情|\[GIF\]|<image_caption>", raw_text or ""
-                ):
-                    logger.debug("[amo] 纯表情包，不回也不读：%s" % (raw_text or "")[:30])
+                try:
+                    from .amo_core.media_type import detect_media as _detect_media
+                except Exception:
+                    from amo_core.media_type import detect_media as _detect_media  # type: ignore
+                _media_in = _detect_media(event, raw_text or "")
+                try:
+                    event.amo_media_type = _media_in.kind.value
+                except Exception:
+                    pass
+                if _media_in.reaction_only:
+                    logger.debug("[amo] 纯表情/Emoji，不回也不读：%s（%s）"
+                                 % ((raw_text or "")[:30], _media_in.sticker_signal or "表情"))
                     return
             except Exception as _st_exc:
-                logger.debug("[amo] 表情包判定失败: %s" % _st_exc)
+                logger.debug("[amo] 媒体类型判断失败: %s" % _st_exc)
             # GROUP_PREFILTER 2026-11-26：省 token——群聊里没信息量的短消息不进主模型。
             # 2026-11-23：日志只留「来了什么 / 回不回 / 回了什么」三行
             try:
@@ -2389,34 +2395,61 @@ class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, Repl
                 + caption[:120])
 
     async def _caption_images(self, event, req):
-        """图片按需转述；表情包/贴纸永不走视觉模型，避免白烧一次 vision token。"""
+        """图片按需转述；表情包/贴纸/Emoji 永不走视觉模型。"""
         try:
+            try:
+                from .amo_core.media_type import detect_media, sticker_hint
+            except Exception:
+                from amo_core.media_type import detect_media, sticker_hint  # type: ignore
             raw = str(getattr(event, "message_str", "") or "")
-            has_face = bool(re.search(
-                r"\[表情[^\]]*\]|\[动画表情[^\]]*\]|\[GIF\]|<face>|<sticker>",
-                raw, re.I
-            ))
-            if not has_face:
-                try:
-                    for comp in getattr(getattr(event, "message_obj", None), "message", None) or []:
-                        name = type(comp).__name__.lower()
-                        if "face" in name or "sticker" in name:
-                            has_face = True
-                            break
-                except Exception:
-                    pass
+            urls = list(getattr(req, "image_urls", None) or [])
+            media = detect_media(event, raw, urls=urls)
 
-            # 表情包不是信息源：即使旁边带文字，也不读取表情本身。
-            if has_face:
-                self._strip_context_images(req)
+            # 历史里残留的图片一律换成 [图片] 文本；本轮图片下面单独处理
+            self._strip_context_images(req)
+
+            kinds = list(media.image_kinds or [])
+            normal, stickers = [], []
+            for idx, url in enumerate(urls):
+                if idx < len(kinds):
+                    kind = kinds[idx]
+                else:
+                    kind = "sticker" if (media.has_sticker and not media.has_image) else "image"
+                if kind in ("sticker", "gif"):
+                    stickers.append(url)
+                else:
+                    normal.append(url)
+
+            # 用户明确问「这个表情什么意思/图里写的什么」时，才允许表情也走一次视觉
+            allow_sticker_vision = bool(media.explicit_image_intent)
+            to_caption = list(normal)
+            if allow_sticker_vision:
+                to_caption.extend(stickers)
+
+            # 默认：只把普通图片交给视觉；表情不 base64、不 OCR、不描述
+            req.image_urls = list(normal)   # 自我形象比对只给普通图片
+            if stickers and not allow_sticker_vision:
+                logger.debug("[amo] 表情跳过视觉：%d 张（%s）"
+                             % (len(stickers), media.sticker_signal or "表情"))
+                # 表情只给一个极简信号（临时 part，不落库）；普通照片仍走下面的视觉
+                hint = sticker_hint(media)
+                if hint:
+                    try:
+                        if TextPart is not None:
+                            part = TextPart(text=hint).mark_as_temp()
+                        else:
+                            part = {"type": "text", "text": hint, "_no_save": True}
+                    except Exception:
+                        part = {"type": "text", "text": hint, "_no_save": True}
+                    try:
+                        req.extra_user_content_parts.append(part)
+                    except Exception:
+                        pass
+
+            # 没有普通图片可读：不调视觉，直接返回
+            if not to_caption:
                 self._last_image_caption = ""
                 self._last_image_caption_at = 0
-                logger.debug("[amo] 检测到表情包：跳过视觉读取")
-                return
-
-            urls = list(getattr(req, "image_urls", None) or [])
-            self._strip_context_images(req)
-            if not urls:
                 return
 
             provider = None
@@ -2432,7 +2465,7 @@ class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, Repl
             )
             resp = await provider.text_chat(
                 prompt=prompt,
-                image_urls=urls,
+                image_urls=to_caption,
                 request_max_retries=2,
             )
             text = (getattr(resp, "completion_text", "") or "").strip()
@@ -2460,7 +2493,10 @@ class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, Repl
                 self._last_image_caption_at = time.time()
             except Exception:
                 pass
-            logger.debug("[amo] 图片转述 %d 张：%s" % (len(urls), text[:60]))
+            logger.debug("[amo] 图片转述 %d 张（表情 %d 张%s）：%s"
+                         % (len(to_caption), len(stickers),
+                            "，用户明确要看" if allow_sticker_vision else "，已跳过",
+                            text[:60]))
         except Exception as exc:
             logger.debug("[amo] 图片转述失败: %s" % exc)
 
@@ -2597,6 +2633,17 @@ class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, Repl
                 return
             await self._caption_images(event, req)
             self._trim_contexts(req)
+            # 2026-12-01：API 原生 reasoning 字段不进入 Amo 的上下文。
+            try:
+                try:
+                    from .amo_core.output_sanitizer import strip_reasoning_from_contexts as _strip_rsn_ctx
+                except Exception:
+                    from amo_core.output_sanitizer import strip_reasoning_from_contexts as _strip_rsn_ctx  # type: ignore
+                _rsn_n = _strip_rsn_ctx(getattr(req, "contexts", None))
+                if _rsn_n:
+                    logger.debug("[amo] 上下文剥离 reasoning 字段：%d 处" % _rsn_n)
+            except Exception as _rsn_exc:
+                logger.debug("[amo] 上下文 reasoning 剥离失败: %s" % _rsn_exc)
             self._scrub_speak_contexts(req)
             self._flatten_self_history(req)
             # ContextState 结构化时空与事实上下文挂载（支持群聊拓扑与动态预算）
@@ -2911,6 +2958,33 @@ class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, Repl
                         _m["text"] = _body_t
                     _kept.append(_m)
                 _arg["messages"] = _kept
+                # URGENT 2026-12-01：工具消息（send_message_to_user）同样过滤思维链。
+                try:
+                    try:
+                        from .amo_core.output_sanitizer import sanitize_reply as _sanitize_tool
+                    except Exception:
+                        from amo_core.output_sanitizer import sanitize_reply as _sanitize_tool  # type: ignore
+                    _san_group_t = True
+                    try:
+                        _san_group_t = not bool(event.is_private_chat())
+                    except Exception:
+                        _san_group_t = True
+                    _kept2 = []
+                    for _m2 in _kept:
+                        if isinstance(_m2, dict) and isinstance(_m2.get("text"), str):
+                            _s2, _i2 = _sanitize_tool(_m2["text"], group=_san_group_t)
+                            if _i2.get("hits"):
+                                logger.warning("[amo] 工具消息拦截思维链：%s（%s）→ %d 字"
+                                               % (truncate(_m2["text"], 50),
+                                                  "、".join(_i2.get("hits") or []) or "-",
+                                                  len(_s2)))
+                            if not _s2.strip():
+                                continue
+                            _m2["text"] = _s2
+                        _kept2.append(_m2)
+                    _arg["messages"] = _kept2
+                except Exception as _san_tool_exc:
+                    logger.debug("[amo] 工具消息思维链拦截失败: %s" % _san_tool_exc)
         except Exception as _ts_exc:
             logger.debug("[amo] 工具参数 SPEAK 清洗失败: %s" % _ts_exc)
         # 一行指令协议（框架里工具调用没通，靠解析她的回复办事）
@@ -3060,6 +3134,65 @@ class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, Repl
                             _run(list(_jobs), list(_trades), list(_spends))
         except Exception as _dc_exc:
             logger.debug("[amo] 指令解析失败: %s" % _dc_exc)
+
+        # URGENT 2026-12-01：思维链/内部分析出口拦截（群里实发三条）。
+        # 只做代码过滤：不重写、不二次调模型；整条只剩分析时群聊不发。
+        try:
+            try:
+                from .amo_core.output_sanitizer import sanitize_reply as _sanitize_reply
+            except Exception:
+                from amo_core.output_sanitizer import sanitize_reply as _sanitize_reply  # type: ignore
+            _san_group = True
+            try:
+                _san_group = not bool(event.is_private_chat())
+            except Exception:
+                _san_group = True
+            # 原生 reasoning 字段只隔离，绝不拼进正文
+            try:
+                try:
+                    from .amo_core.output_sanitizer import clear_reasoning_fields as _clear_reasoning
+                except Exception:
+                    from amo_core.output_sanitizer import clear_reasoning_fields as _clear_reasoning  # type: ignore
+                _rsn_cleared = _clear_reasoning(resp)
+                if _rsn_cleared:
+                    logger.info("[amo] 已隔离 reasoning 字段：%s" % "、".join(_rsn_cleared))
+            except Exception as _rsn_resp_exc:
+                logger.debug("[amo] reasoning 字段隔离失败: %s" % _rsn_resp_exc)
+            _san_raw = ""
+            for _san_attr in ("completion_text", "text", "content"):
+                _san_v = getattr(resp, _san_attr, None)
+                if isinstance(_san_v, str) and _san_v.strip():
+                    _san_raw = _san_v
+                    break
+            if _san_raw:
+                _san_clean, _san_info = _sanitize_reply(_san_raw, group=_san_group)
+                if _san_clean != _san_raw:
+                    for _san_attr in ("completion_text", "text", "content"):
+                        if isinstance(getattr(resp, _san_attr, None), str):
+                            setattr(resp, _san_attr, _san_clean)
+                    _san_res = getattr(resp, "result", None)
+                    if _san_res is not None and hasattr(_san_res, "chain"):
+                        try:
+                            _san_res.chain = [Comp.Plain(_san_clean)] if _san_clean else []
+                        except Exception:
+                            pass
+                    logger.warning("[amo] 出口拦截思维链：%s（%s）→ %d 字"
+                                   % (truncate(_san_raw, 60),
+                                      "、".join(_san_info.get("hits") or []) or "-",
+                                      len(_san_clean)))
+                if not _san_clean.strip():
+                    try:
+                        event.set_extra("amo_llm_blocked", True)
+                    except Exception:
+                        pass
+                    _san_res2 = getattr(resp, "result", None)
+                    if _san_res2 is not None and hasattr(_san_res2, "chain"):
+                        try:
+                            _san_res2.chain = []
+                        except Exception:
+                            pass
+        except Exception as _san_exc:
+            logger.debug("[amo] 思维链出口拦截失败: %s" % _san_exc)
 
         if _speak_dec == "0":
             return
@@ -3561,6 +3694,26 @@ class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, Repl
                     text = _meta_text
             except Exception as _meta_exc:
                 logger.debug("[amo] 思维外泄清洗失败: %s" % _meta_exc)
+            # URGENT 2026-12-01：最后一层——模型自述「我在判断要不要回」的整条拦下。
+            try:
+                try:
+                    from .amo_core.output_sanitizer import sanitize_reply as _san_final
+                except Exception:
+                    from amo_core.output_sanitizer import sanitize_reply as _san_final  # type: ignore
+                _san_f_text, _san_f_info = _san_final(text, group=group)
+                if _san_f_text != text:
+                    logger.warning("[amo] 发送前拦截思维链：%s（%s）→ %d 字"
+                                   % (truncate(text, 60),
+                                      "、".join(_san_f_info.get("hits") or []) or "-",
+                                      len(_san_f_text)))
+                    text = _san_f_text
+                if _san_f_info.get("blocked") and not text.strip():
+                    logger.warning("[amo] 整条都是内部分析，这条不发")
+                    result.chain = []
+                    event.stop_event()
+                    return
+            except Exception as _san_f_exc:
+                logger.debug("[amo] 发送前思维链拦截失败: %s" % _san_f_exc)
             if not text.strip():
                 logger.warning("[amo] 整条都是思维外泄，这条不发")
                 result.chain = []
