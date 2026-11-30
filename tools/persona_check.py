@@ -187,21 +187,6 @@ def print_query(archive, queries):
 def print_switches():
     print()
     print("== 开关现状 ==")
-    # 方言：不 import（会拖 astrbot），用 AST 看那个开关是不是「只有一句 return False」
-    try:
-        src = io.open(os.path.join(ROOT, "amo_core", "persona.py"), encoding="utf-8").read()
-        hard_off = False
-        for node in ast.walk(ast.parse(src)):
-            if isinstance(node, ast.FunctionDef) and node.name == "_dialect_active":
-                body = [stmt for stmt in node.body if not isinstance(stmt, ast.Expr)]
-                hard_off = (len(body) == 1 and isinstance(body[0], ast.Return)
-                            and isinstance(getattr(body[0], "value", None), ast.Constant)
-                            and body[0].value.value is False)
-                break
-        print("  方言：_dialect_active() %s" % ("恒 False（已下线）" if hard_off
-                                              else "⚠️ 不是恒 False，检查一下"))
-    except Exception as exc:
-        print("  方言：源码检查失败（%s）" % exc)
     for key in ("aux_provider_polish", "aux_provider_judge", "aux_provider_extract"):
         cfg = os.path.join(os.environ.get("AMO_DATA", "/data/astrbot"), "config",
                            "DeepSeek_Harness_Amo_Terminal_config.json")

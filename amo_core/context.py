@@ -680,10 +680,17 @@ class ContextMixin:
             _mention_lines = []
         _draw_live_line = self._draw_live_line(umo)
         _world_state = self._world_state_line(uid)
+        # 心情结论：优先用「心相状态机」给的结论（有限状态 + 迟滞，不会一句话一变），
+        # 拿不到再退回旧的五轴摘要。两边都只是一行字，长度没变。
         try:
-            _emotion_text=str(self.state.feel_text() or "").strip()
+            _emotion_text=str(self.state.mental_text() or "").strip()
         except Exception:
             _emotion_text=""
+        if not _emotion_text:
+            try:
+                _emotion_text=str(self.state.feel_text() or "").strip()
+            except Exception:
+                _emotion_text=""
         _last_emotion_text=str(getattr(self,"_last_compact_emotion","") or "")
         emotion_line=("【心情】"+_emotion_text) if (_emotion_text and _emotion_text!=_last_emotion_text) else ""
         if _emotion_text:
@@ -1008,11 +1015,6 @@ class ContextMixin:
             pass
         if re.search(r"(怎么|如何|为什么|步骤|怎么办|该怎么做|教程|方法|建议|教我|能不能|是什么|该不该|可不可以)", event.message_str or ""):
             parts.append("【回答方式】这是咨询/步骤类问题：先给结论，最多 2-3 句，口语化，保留角色感，不要客服腔。")
-        if self._dialect_active():
-            style = self._dialect_style()
-            samples = DIALECT_SAMPLES.get(style, "")
-            if style and samples:
-                parts.append("【方言】你的语种设定是「" + style + "」，偶尔自然用一点当地方言口语（如" + samples + "），但不要每句都用，也不要硬替换“就是/什么/怎么”。")
         if is_weather_query(event.message_str or ""):
             try:
                 parts.append(await self._weather_query_context(event.message_str or ""))
@@ -1023,10 +1025,6 @@ class ContextMixin:
                 )
             except Exception as exc:
                 logger.debug("[amo] 天气查询注入失败: %s" % exc)
-        if re.search(r"(旅游|景区|景点|去哪|好玩|假期|游玩)", event.message_str or ""):
-            scenic_text = await self._scenic_kb_context(event.message_str or "")
-            if scenic_text:
-                parts.append("【景区参考】\n" + scenic_text)
         if relation == "相恋":
             # 2026-11-23：跟 reply.py 同一份分级授权，别再各写一份文案。
             try:
@@ -1084,12 +1082,6 @@ class ContextMixin:
                 "【低落】你最近主动找对方多次都没得到回应，现在很抑郁、委屈，"
                 "需要对方哄你；回复会冷淡、低落，或者直接说“你是不是不想理我”。"
             )
-        try:
-            dialect_context = await self._dialect_kb_context(event.message_str or "")
-            if dialect_context:
-                parts.append("【方言参考】只在合适口语词上偶尔用，不要硬改“就是/什么/怎么”，句子要通顺。\n" + dialect_context)
-        except Exception:
-            pass
         # 按需检索人格档案：只在这句话真问到身份/资产/家里时才注入，闲聊不占 token。
         try:
             archive_line = await self.llm.persona_answer(umo, event.message_str or "")

@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <meta name="theme-color" content="#070b09" />
+  <meta name="theme-color" content="#f8f6fc" />
   <title>我想永远陪着你-终端</title>
   <style>
     :root {
@@ -14,8 +14,8 @@
       --line: #e7e2f0;
       --text: #2c2738;
       --muted: #857d94;
-      --pink: #58d68b;
-      --pink2: #2fb96a;
+      --pink: #e8489a;
+      --pink2: #f43f5e;
       --ok: #0284c7;
       --hover: #ece6f2;
       --track: rgba(44, 39, 56, 0.08);
@@ -32,8 +32,8 @@
       --line: #3a3a40;
       --text: #f3eff8;
       --muted: #a89fb8;
-      --pink: #58d68b;
-      --pink2: #2fb96a;
+      --pink: #f472b6;
+      --pink2: #fb7185;
       --hover: #2a2434;
       --track: rgba(255, 255, 255, 0.10);
       --canvas-grid: rgba(255, 255, 255, 0.12);
@@ -61,6 +61,7 @@
     .tab.icon-tab { width: 32px; height: 32px; min-width: 32px; padding: 0; display: grid; place-items: center;
       border: 0; background: transparent; color: #8a7f96; border-radius: 0; }
     .tab.icon-tab.active, .tab.icon-tab:hover { color: #8a7f96; background: transparent; border-color: transparent; }
+      background: transparent; color: #8a7f96; display: grid; place-items: center; cursor: pointer; transform: translateY(-1px); }
     .card {
       background: var(--card);
       border: 1px solid var(--line);
@@ -219,8 +220,11 @@
     .theme-btn { width: auto; padding: 7px 14px; border-radius: 99px; }
     .theme-btn.active { color: var(--pink); border-color: var(--pink); }
     .status-shell { display: flex; flex-direction: column; }
-    .status-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 14px; }
-    #radar { width: 240px; height: 240px; margin: 6px auto 0; display: block; touch-action: manipulation; }
+    .status-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 6px; }
+    .radar-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin-top: 8px; }
+    .radar-cell { min-width: 0; text-align: center; }
+    .radar-cell canvas { width: 100%; height: auto; display: block; touch-action: manipulation; }
+    .radar-cap { margin-top: 2px; font-size: 11px; letter-spacing: .02em; }
     /* 24 小时计价格：高峰=橙，空闲=青，红线是此刻 */
     .peak-clock { margin-top: 14px; }
     .clock-track { position: relative; display: flex; height: 10px; border-radius: 999px;
@@ -230,7 +234,8 @@
     .clock-seg.idle { background: #56b6c2; }
     .clock-now { position: absolute; top: -4px; bottom: -4px; width: 2px; background: #d83b3b; }
     .clock-scale { display: flex; justify-content: space-between; font-size: 10px; opacity: .55; margin-top: 4px; }
-    .status-item { padding: 12px 0; border-top: 1px solid var(--line); min-width: 0; }
+    .status-item { padding: 4px 0; border-top: 1px solid var(--line); min-width: 0; }
+    .status-item .value { margin-top: 2px; }
     .status-section { padding: 14px 0; border-top: 1px solid var(--line); min-width: 0; }
     .status-actions { padding-top: 12px; border-top: 1px solid var(--line); }
     .relation-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 11px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); }
@@ -287,8 +292,8 @@
     #thresholdCard .threshold .num { font-size: 16px; }
     .card.clickable { cursor: pointer; transition: border-color .2s ease, transform .2s ease; }
     .card.clickable:hover { border-color: rgba(232, 72, 154, 0.35); }
-    .status-track { margin-top: 9px; height: 8px; }
-    .phase-strip { display: flex; gap: 4px; margin-top: 7px; flex-wrap: wrap; }
+    .status-track { margin-top: 3px; height: 3px; }
+    .phase-strip { display: flex; gap: 4px; margin-top: 4px; flex-wrap: wrap; }
     .phase-chip { font-size: 10px; padding: 2px 6px; border-radius: 99px; background: var(--card); border: 1px solid var(--line); color: var(--muted); }
     .phase-chip.active { background: rgba(232, 72, 154, 0.14); color: var(--pink); font-weight: 600; }
     .actions.compact { grid-template-columns: 1fr; gap: 6px; padding: 10px; }
@@ -366,6 +371,7 @@
     .inline-body .settings-list { margin-top: 0; }
 
     /* 关系图是一级页，和心情一样用主标签页展开，不浮层、不关闭 */
+      font-size: 11.5px; color: var(--muted); line-height: 1.4; }
 
     .modal {
       position: fixed; inset: 0; z-index: 20; display: flex; align-items: center;
@@ -417,145 +423,11 @@
     }
     .world-overlay-box .label { font-size: 15px; }
     .world-overlay-box #worldToday div { margin-top: 4px; line-height: 1.5; }
-
-/* Amo Terminal v2：结构化终端样式 */
-:root{
- --bg1:#0b0f0d;--bg2:#0b0f0d;--card:#101613;--line:#29382e;
- --text:#dce7df;--muted:#839187;--pink:#58d68b;--pink2:#2fb96a;
- --ok:#58d68b;--hover:#19231c;--track:#080d0a;
-}
-html,body{background:#0b0f0d!important;color:var(--text)!important}
-body{padding:max(8px,env(safe-area-inset-top)) 8px calc(12px + env(safe-area-inset-bottom))!important;font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,"PingFang SC",monospace!important}
-.app{width:100%;max-width:1080px;margin:0 auto;min-width:0}
-.wrap{width:100%;max-width:1080px;margin:0 auto;display:block;gap:0}
-header.top{position:relative;z-index:20;display:flex;align-items:center;justify-content:space-between;gap:6px;min-height:34px;padding:5px 7px;margin:0;border:1px solid #29382e;border-radius:6px;background:#101613}
-.brand{font-size:11px!important;font-weight:700;letter-spacing:.3px;color:#dce7df}
-.brand .dot,.dot{width:6px;height:6px;border-radius:1px;background:#58d68b;box-shadow:0 0 9px rgba(88,214,139,.45)}
-.clock{font-size:7px!important;color:#839187}
-.tabs{display:grid!important;grid-template-columns:repeat(7,minmax(0,1fr));gap:0;margin-top:6px;border:1px solid #29382e;border-radius:6px;background:#101613;overflow:hidden}
-.tabs .tab{min-width:0;width:auto;min-height:25px;padding:5px 2px!important;border:0;border-right:1px solid #29382e;border-radius:0;background:transparent;color:#839187;font-size:8px!important;text-align:center;white-space:nowrap}
-.tabs .tab:last-child{border-right:0}
-.tabs .tab.active{color:#58d68b;background:#163722}
-.layout{display:grid;grid-template-columns:minmax(0,1fr) 260px;gap:7px;margin-top:9px;align-items:start}
-.main,.side{min-width:0}
-.tab-panel{min-width:0}
-.card{background:#101613!important;border:1px solid #29382e!important;border-radius:6px!important;padding:9px!important;box-shadow:none!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important;margin-bottom:7px}
-.label{font-size:8px!important;color:#839187!important;letter-spacing:.2px}
-.dominant{font-size:17px!important;color:#dce7df}
-.hero-score{font-size:18px!important;color:#58d68b}
-.sub{font-size:7px!important;line-height:1.55;color:#839187}
-.value{font-size:13px!important;color:#dce7df}
-.status-grid{display:grid;grid-template-columns:1fr;gap:5px;margin-top:0}
-.status-grid .card,.status-item{background:#141c17;border:1px solid #29382e;border-radius:4px;padding:7px}
-.status-item .value{font-size:11px!important}
-.track{height:5px;background:#080d0a;border-radius:0}
-.fill{background:#58d68b!important;border-radius:0}
-.tab button,.stack-actions button,button{font-family:inherit}
-button{border-radius:4px}
-.side .card{margin-bottom:7px}
-.side .section-head{display:flex;align-items:center;gap:7px;padding:5px 6px;border-bottom:1px solid #29382e;background:#141c17}
-.side .section-head .mark{width:4px;height:13px;background:#58d68b;border-radius:1px}
-.side .section-head strong{font-size:9px}
-.side .section-head .hint{margin-left:auto;font-size:7px;color:#839187}
-.side .section-body{padding:6px}
-.side .status-grid .status-item{margin:0}
-.side-note .section-body{padding:7px}
-.amo-state{gap:5px!important;margin-top:7px}
-.amo-state .cell{background:#0a100c!important;border-color:#29382e!important;padding:6px!important}
-.amo-state .k{font-size:7px!important}.amo-state .v{font-size:9px!important}
-.amo-expression span{font-size:7px!important;border-color:#29382e!important}
-button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:1px solid #58d68b;outline-offset:2px}
-input,select,textarea{background:#0b0f0d!important;color:#dce7df!important;border-color:#29382e!important}
-[hidden]{display:none!important}
-@media(max-width:900px){.layout{grid-template-columns:1fr}.side{display:grid;grid-template-columns:1fr 1fr;gap:7px}.side .card{margin-bottom:0}}
-@media(max-width:650px){body{padding-left:5px!important;padding-right:5px!important}.layout{grid-template-columns:1fr}.side{display:block}.side .card{margin-bottom:7px}.tabs .tab{font-size:7px!important;padding:5px 1px!important}.brand{font-size:10px!important}}
-@media(orientation:landscape) and (max-height:620px){.layout{grid-template-columns:minmax(0,1.4fr) minmax(230px,.7fr)}.side{display:block}.side .card{margin-bottom:7px}}
-@media(min-width:1200px){.layout{grid-template-columns:minmax(0,1fr) 290px}}
-
-</style>
-<style id="amo-v2-extra">.amo-state{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;margin-top:7px}.amo-state .cell{border:1px solid var(--line);padding:6px 7px;background:#070b09;min-width:0}.amo-state .k{font-size:7px;color:var(--muted)}.amo-state .v{font-size:9px;color:var(--text);margin-top:2px;overflow-wrap:anywhere}.amo-state .wide{grid-column:1/-1}.amo-expression{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}.amo-expression span{border:1px solid var(--line);padding:2px 5px;font-size:7px;color:var(--muted)}@media(max-width:520px){.amo-state{grid-template-columns:1fr 1fr}}</style><!-- Amo Terminal v2 中文界面层 -->
-
-<style id="amo-heartflow-v2">
-.hf-group{margin-top:9px;padding-top:7px;border-top:1px solid #29382e}
-.hf-group-title{font-size:8px;color:#839187;margin-bottom:6px;letter-spacing:.3px}
-.hf-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
-.hf-row{min-width:0;padding:5px 6px;background:#0b100c;border:1px solid #29382e;border-radius:3px}
-.hf-row-top{display:flex;justify-content:space-between;gap:5px;margin-bottom:4px}
-.hf-name{font-size:8px;color:#dce7df}
-.hf-num{font-size:7px;color:#58d68b;font-variant-numeric:tabular-nums;white-space:nowrap}
-.hf-row .track{height:3px!important;background:#19231c!important;border-radius:0!important}
-.hf-row .fill{background:#58d68b!important;border-radius:0!important;transition:width .25s ease}
-.hf-foot{margin-top:8px}
-@media(max-width:520px){.hf-grid{gap:4px}.hf-row{padding:4px}}
-</style>
-  <link rel="stylesheet" href="./terminal-theme.css?v=5">
-<style id="amo-warm-responsive">
-
-/* Amo Warm Minimal UI · responsive portrait/landscape layer */
-:root{--amo-bg:#f7f5f0;--amo-card:#fff;--amo-ink:#292720;--amo-muted:#827c72;--amo-line:#e9e3d9;--amo-accent:#a88b72;--amo-soft:#f2ede5;--amo-shadow:0 5px 20px rgba(75,58,40,.055);--amo-top-h:58px;color-scheme:light}
-html,body{background:var(--amo-bg)!important;color:var(--amo-ink)!important;min-height:100%;overscroll-behavior-y:contain}
-body{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Noto Sans CJK SC",sans-serif!important}
-.app,.wrap.app{background:var(--amo-bg)!important;color:var(--amo-ink)!important;min-height:100dvh}
-.top{position:sticky!important;top:0!important;z-index:1000!important;min-height:var(--amo-top-h)!important;padding:8px clamp(12px,2vw,24px)!important;background:rgba(255,255,255,.94)!important;color:var(--amo-ink)!important;border:0!important;border-bottom:1px solid var(--amo-line)!important;box-shadow:0 2px 12px rgba(55,43,31,.035)!important;backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px)}
-.brand{color:var(--amo-ink)!important;font-weight:650!important;letter-spacing:.02em}
-.clock{color:var(--amo-muted)!important;font-variant-numeric:tabular-nums}
-.tabs{position:sticky!important;top:var(--amo-top-h)!important;z-index:900!important;background:rgba(247,245,240,.96)!important;border-bottom:1px solid var(--amo-line)!important;backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);overflow-x:auto!important;scrollbar-width:none}
-.tabs::-webkit-scrollbar{display:none}
-.tab,.btn,button{font-family:inherit}
-.tab{color:var(--amo-muted)!important;border-color:var(--amo-line)!important}
-.tab.active,.tab.on{background:var(--amo-soft)!important;color:var(--amo-ink)!important;border-color:#d8c9b8!important}
-.layout{width:100%;max-width:1600px;margin:0 auto!important;padding:clamp(10px,1.8vw,22px)!important;gap:clamp(10px,1.5vw,20px)!important;align-items:start}
-.main{min-width:0!important;color:var(--amo-ink)!important}
-.card,.side-card,.pane>.card{background:var(--amo-card)!important;color:var(--amo-ink)!important;border:1px solid var(--amo-line)!important;border-radius:16px!important;box-shadow:var(--amo-shadow)!important}
-.card-title,.section-head,.label,.section-head strong{color:var(--amo-ink)!important}
-.section-head{border-color:var(--amo-line)!important}
-.section-body,.sub,.hint,.side-hint{color:var(--amo-muted)!important}
-.input,select,textarea{background:#fff!important;color:var(--amo-ink)!important;border:1px solid var(--amo-line)!important;border-radius:10px!important}
-.btn{border-radius:10px!important}
-.side{min-width:0}
-.amo-plugin-tag{display:inline-flex;align-items:center;white-space:nowrap;margin-left:8px;padding:5px 9px;border:1px solid var(--amo-line);border-radius:999px;background:#faf8f4;color:var(--amo-muted);font-size:11px;font-weight:600}
-.amo-restore{border:1px solid var(--amo-line)!important;border-radius:999px!important;background:#fff!important;color:var(--amo-muted)!important;padding:5px 9px!important;font-size:11px!important;white-space:nowrap}
-.amo-card-actions{display:flex;gap:5px;align-items:center;margin-left:auto;flex-shrink:0}
-.amo-card-action{border:1px solid var(--amo-line)!important;border-radius:8px!important;background:#faf8f4!important;color:var(--amo-muted)!important;padding:3px 7px!important;font-size:11px!important;line-height:1.4!important}
-.amo-card-collapsed>.section-body,.amo-card-collapsed>.card-body,.amo-card-collapsed>.content,.amo-card-collapsed>[data-amo-body]{display:none!important}
-.amo-card-hidden{display:none!important}
-.amo-empty-state{padding:10px 12px;color:var(--amo-muted);font-size:12px}
-@media (orientation:portrait),(max-aspect-ratio:1/1){
- :root{--amo-top-h:54px}
- .layout{display:block!important;padding:10px!important}
- .main{width:100%!important}
- .side{display:grid;grid-template-columns:1fr;gap:10px;margin-top:10px}
- .tabs{white-space:nowrap}
- .card{margin-bottom:10px}
- .status-grid,.hf-grid{grid-template-columns:repeat(2,minmax(0,1fr))!important}
-}
-@media (orientation:landscape) and (min-aspect-ratio:4/3){
- :root{--amo-top-h:56px}
- .layout{display:grid!important;grid-template-columns:minmax(0,1fr) minmax(240px, min(28vw,360px))!important}
- .main{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;align-content:start}
- .main>.tab-panel,.main>.pane,.main>#stage{grid-column:1/-1;min-width:0}
- .side{display:flex;flex-direction:column;gap:12px;position:sticky;top:calc(var(--amo-top-h) + 54px)}
- .status-grid,.hf-grid{grid-template-columns:repeat(3,minmax(0,1fr))!important}
-}
-@media (orientation:landscape) and (max-width:900px){
- .layout{grid-template-columns:minmax(0,1fr) 220px!important;padding:8px!important}
- .side{position:static}
- .card{border-radius:12px!important}
-}
-@media (max-width:520px){
- .top{padding-left:10px!important;padding-right:10px!important}
- .brand{font-size:14px!important}
- .amo-plugin-tag{font-size:10px;padding:4px 7px}
- .layout{padding:8px!important}
- .card{border-radius:13px!important}
-}
-@media (prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;transition:none!important;animation:none!important}}
-
 </style>
 </head>
 <body>
-  <div class="app">
-    <header class="top">
+  <div class="wrap">
+    <header>
       <div style="display:flex;align-items:center">
         <div class="brand" id="btnBrand" role="button" tabindex="0" title="陪伴"><span class="dot"></span> 陪伴</div>
       </div>
@@ -568,17 +440,12 @@ body{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","N
       <button class="tab active" data-tab="status">状态</button>
       <button class="tab" data-tab="world">世界</button>
       <button class="tab" data-tab="schedule">日程</button>
-      <button class="tab" data-tab="actions">操作</button>
+      <button class="tab" data-tab="profiles">记忆</button>
       <button class="tab" data-tab="bills">账单</button>
-      <button class="tab" data-tab="usage">用量</button>
+      <button class="tab" data-tab="input">输入</button>
       <button class="tab" data-tab="switches">设置</button>
     </nav>
-    <div class="quick-actions" aria-label="影像与语音快捷入口">
-      <button type="button" id="quickPhoto" class="quick-action"><span aria-hidden="true">▣</span> 拍照</button>
-      <button type="button" id="quickVoice" class="quick-action"><span aria-hidden="true">♫</span> 语音</button>
-    </div>
 
-    <div class="layout"><main class="main">
 
     <div id="tab-switches" class="tab-panel" hidden>
       <section class="card">
@@ -613,27 +480,57 @@ body{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","N
     <div id="tab-status" class="tab-panel" hidden>
       <section class="card status-shell">
         <div class="hero-top">
-          <div><div class="label">心流状态机</div><div class="dominant">情绪动力</div></div>
-          <div class="hero-score"><span id="hfBaseline">—</span><small>常态基线</small></div>
+          <div>
+            <div class="label">此刻心相</div>
+            <div class="dominant" id="dominant">读取中…</div>
+          </div>
+          <div class="hero-score"><span id="moodScore">--</span><small>/100</small></div>
         </div>
-        <div class="sub" id="heartflowEvent">心流数据读取中…</div>
-        <div class="hf-chart-wrap">
-          <div class="hf-chart-head"><span>情绪变化图</span><span>当前强度 / 0–100</span></div>
-          <canvas id="hfEmotionChart" height="156" role="img" aria-label="七情强度图表"></canvas>
+        <div class="radar-grid">
+          <div class="radar-cell">
+            <canvas id="radarMental" width="300" height="300"></canvas>
+            <div class="sub radar-cap" id="radarMentalCap">心相</div>
+          </div>
+          <div class="radar-cell">
+            <canvas id="radarEmotion" width="300" height="300"></canvas>
+            <div class="sub radar-cap" id="radarEmotionCap">七情</div>
+          </div>
+          <div class="radar-cell">
+            <canvas id="radarDesire" width="300" height="300"></canvas>
+            <div class="sub radar-cap" id="radarDesireCap">六欲</div>
+          </div>
         </div>
-        <div class="hf-group">
-          <div class="hf-group-title">情绪维度</div>
-          <div id="hfEmotionGrid" class="hf-grid"></div>
+        <div class="sub" id="mentalLine" style="text-align:center;margin-top:4px">—</div>
+        <div class="sub" id="physioLine" style="margin-top:2px">—</div>
+
+        <div class="status-grid">
+          <div class="status-item" id="periodCard" title="生理期设置在「医疗」插件的面板里改">
+            <div class="label">生理期</div>
+            <div class="value" id="period">—</div>
+            <div class="track status-track"><span class="fill" id="periodBar"></span></div>
+            <div class="phase-strip" id="periodPhases"></div>
+            <div class="sub" id="periodSub"></div>
+          </div>
+          <div class="status-item clickable" id="healthCard" title="点击修改身体设置">
+            <div class="label">身体</div>
+            <div class="value" id="health">—</div>
+            <div class="track status-track"><span class="fill" id="healthBar"></span></div>
+            <div class="sub" id="healthSub"></div>
+          </div>
+          <div class="status-item">
+            <div class="label">天气</div>
+            <div class="value" id="weather">—</div>
+            <div class="track status-track"><span class="fill" id="weatherBar"></span></div>
+            <div class="sub" id="weatherSub"></div>
+          </div>
+          <div class="status-item">
+            <div class="label">饥饿</div>
+            <div class="value" id="hunger">—</div>
+            <div class="track status-track"><span class="fill" id="hungerBar"></span></div>
+            <div class="sub" id="hungerSub"></div>
+          </div>
         </div>
-        <div class="hf-group">
-          <div class="hf-group-title">内在欲求</div>
-          <div id="hfDesireGrid" class="hf-grid"></div>
-        </div>
-        <div class="hf-group">
-          <div class="hf-group-title">基础生理</div>
-          <div id="hfPhysioGrid" class="hf-grid"></div>
-        </div>
-        <div class="sub hf-foot">数值来自心流持久化状态；基线会随时段变化。此处只读展示，不在前端改写状态。</div>
+
       </section>
     </div>
 
@@ -655,7 +552,7 @@ body{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","N
           <div class="label">日程一览</div>
         </div>
         <div class="sub" id="scheduleDay"></div>
-        <div id="scheduleList" class="schedule-groups" aria-live="polite"><div class="sub">加载中…</div></div>
+        <div id="scheduleList" class="schedule-groups"><div class="sub">加载中…</div></div>
       </section>
     </div>
 
@@ -666,7 +563,7 @@ body{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","N
           <div class="sub" id="billsCount">—</div>
         </div>
         <div class="sub">她买了什么、进账多少，都记在这里。</div>
-        <div id="billsList" aria-live="polite"></div>
+        <div id="billsList"></div>
       </section>
     </div>
 
@@ -677,7 +574,7 @@ body{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","N
           <button id="btnProfileSearch">搜索</button>
           <button id="btnNewProfile">新建档案</button>
         </div>
-        <div id="profileList" class="profile-list" aria-live="polite"><div class="sub">加载中…</div></div>
+        <div id="profileList" class="profile-list"><div class="sub">加载中…</div></div>
       </section>
       <section class="card" id="profileEditor" hidden>
         <div class="row between">
@@ -786,63 +683,22 @@ body{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","N
 
     </div>
 
-    <div id="tab-actions" class="tab-panel" hidden>
+    <div id="tab-input" class="tab-panel" hidden>
       <section class="card">
-        <div class="label">刷新与重建</div>
-        <div class="sub">刷新状态、天气、日程；重建世界、景区。</div>
-        <div class="sub">语种：方言已下线（2026-11-28）。生成链路不再注入方言风格；方言词表与方言数据表保留未删，普通中文口语与原有语感不变。</div>
-<div class="stack-actions">
-          <button id="btnRefresh">刷新状态</button>
-          <button id="btnWeather">刷新天气</button>
-          <button id="btnSchedule">重建日程</button>
-          <button id="btnWorld">重建世界</button>
-          <button id="btnScenicKb">重建景区</button>
+        <div class="label">输入配置</div>
+        <div class="sub">所有要手填的文本项：密钥、Token、地址、模板、名单。保存后立即生效。</div>
+        <div class="row" style="margin-top:12px">
+          <input id="inputSearch" class="input grow" placeholder="搜索配置项（键名 / 说明）" />
+          <button id="btnSaveInputs" type="button">保存全部</button>
         </div>
+        <div id="inputList" class="settings-list"><div class="sub">加载中…</div></div>
       </section>
     </div>
 
-    </main>
-<aside class="side">
-  <section class="card side-status">
-    <div class="section-head"><span class="mark"></span><strong>身体与环境</strong><span class="hint">实时状态</span></div>
-    <div class="section-body">
-<div class="status-grid">
-          <div class="status-item" id="periodCard" title="生理期设置在「医疗」插件的面板里改">
-            <div class="label">生理期</div>
-            <div class="value" id="period">—</div>
-            <div class="track status-track"><span class="fill" id="periodBar"></span></div>
-            <div class="phase-strip" id="periodPhases"></div>
-            <div class="sub" id="periodSub"></div>
-          </div>
-          <div class="status-item clickable" id="healthCard" title="点击修改身体设置">
-            <div class="label">身体</div>
-            <div class="value" id="health">—</div>
-            <div class="track status-track"><span class="fill" id="healthBar"></span></div>
-            <div class="sub" id="healthSub"></div>
-          </div>
-          <div class="status-item">
-            <div class="label">天气</div>
-            <div class="value" id="weather">—</div>
-            <div class="track status-track"><span class="fill" id="weatherBar"></span></div>
-            <div class="sub" id="weatherSub"></div>
-          </div>
-          <div class="status-item">
-            <div class="label">正在</div>
-            <div class="value" id="activity">—</div>
-            <div class="track status-track"><span class="fill" id="activityBar"></span></div>
-            <div class="sub" id="activitySub"></div>
-          </div>
-        </div>
-    </div>
-  </section>
-  <section class="card side-note">
-    <div class="section-head"><span class="mark"></span><strong>终端说明</strong></div>
-    <div class="section-body"><div class="sub">这里汇总她的生理、环境与活动状态。情绪由心流状态机维护，界面只负责呈现，不在前端推算。</div></div>
-  </section>
-</aside>
-</div>
 
-<div id="inlineView" hidden>
+
+
+    <div id="inlineView" hidden>
       <section id="view-time" class="inline-panel" hidden>
         <div class="inline-top"><button class="close-text" type="button" data-close-inline>关闭</button></div>
         <div class="inline-body" id="timeBody"></div>
@@ -859,16 +715,16 @@ body{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","N
     </div>
   </div>
 
-  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <div class="toast" id="toast"></div>
 
   <script>
     const PLUGIN_NAME = "Astrbot_Amo_forever";
-    const IMAGE_PLUGIN_NAME = "DeepSeek_Harness_Amo_Terminal";   // 图片与语音接口统一由 Terminal 持有
+    const IMAGE_PLUGIN_NAME = "Astrbot_Amo_Image";   // 照片状态在生图插件
     const MOOD_KEYS = ["开心", "平静", "郁闷", "生气", "暴躁", "委屈", "疲惫", "焦虑", "兴奋", "依恋"];
     const MOOD_COLORS = {
-      "开心": "#58d68b", "平静": "#58d68b", "郁闷": "#58d68b", "生气": "#58d68b",
-      "暴躁": "#58d68b", "委屈": "#58d68b", "疲惫": "#58d68b", "焦虑": "#58d68b",
-      "兴奋": "#58d68b", "依恋": "#58d68b"
+      "开心": "#e8489a", "平静": "#e8489a", "郁闷": "#e8489a", "生气": "#e8489a",
+      "暴躁": "#e8489a", "委屈": "#e8489a", "疲惫": "#e8489a", "焦虑": "#e8489a",
+      "兴奋": "#e8489a", "依恋": "#e8489a"
     };
     let lastData = null;
     let toastTimer = null;
@@ -886,13 +742,8 @@ body{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","N
         try { render(lastData); } catch (error) {}
       }
     }
-    try {
-      if (localStorage.getItem("amo_theme_restored_v1") !== "1") {
-        localStorage.setItem(THEME_KEY, "dark");
-        localStorage.setItem("amo_theme_restored_v1", "1");
-      }
-      applyTheme(localStorage.getItem(THEME_KEY) || "dark", false);
-    } catch (error) { applyTheme("dark", false); }
+    try { applyTheme(localStorage.getItem(THEME_KEY) || "light", false); }
+    catch (error) { applyTheme("light", false); }
 
     function officialBridge() {
       if (!window.parent || window.parent === window) return null;
@@ -987,8 +838,6 @@ body{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","N
       if (action === "profiles") list.push("get_profile");
       if (action === "schedule_regen") list.push("schedule/regen");
       if (action === "schedule_detail") list.push("schedule/detail");      if (action === "providers") list.push("providers_list");
-      if (action === "kb_regen") list.push("kb/regen");
-      if (action === "scenic_kb_regen") list.push("scenic_kb/regen");
       if (action === "worldview_regen") list.push("worldview/regen");
       if (action === "profile_save") list.push("profile/save");
       if (action === "memory_add") list.push("memory/add");
@@ -1089,11 +938,11 @@ body{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","N
 
     // 写操作在后端只接受 POST：这里强制带上 body，避免面板按钮变成 GET 被拒
     const WRITE_ACTIONS = new Set([
-      "schedule_regen", "kb_regen", "scenic_kb_regen", "worldview_regen",
+      "schedule_regen", "worldview_regen",
       "mood_update", "config_save", "profile_save", "profile_delete",
       "relation_save", "relation_delete", "memory_add", "memory_delete",
       "say", "city_set", "profiles_sync", "diary/write",
-      "voice/save", "config/save", "photo/self", "photo/clear",
+      "voice/save", "config/save",
     ]);
 
     // 照片：先走页面桥接（那条路才带鉴权，别的动作都靠它），
@@ -1138,9 +987,7 @@ body{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","N
           health: { status: data.health || "—", note: "" },
           weather_text: data.weather || "—",
           weather: {},
-          activity: { activity: data.schedule || "—", place: "" },
           threshold: data.threshold || { value: 0, base: 0 },
-          activity_rate: 0,
           schedule: [],
           counts: data.counts || {},
         };
@@ -1166,6 +1013,7 @@ body{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","N
     function render(data) {
       const time = data.time || "";
       document.getElementById("clock").textContent = time;
+      const statusConfig = data.config || {};
       renderHeartflow(data.heartflow || {});
 
       const period = data.period || {};
@@ -1204,30 +1052,23 @@ body{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","N
       document.getElementById("weatherBar").style.width = Math.max(0, Math.min(100, Number(weather.humidity || 0))) + "%";
       document.getElementById("weatherSub").textContent = [weather.city, weather.humidity ? "湿度 " + weather.humidity + "%" : "", weather.wind || ""]
         .filter(Boolean).join(" · ");
+      // 饥饿：优先读 physiology.hunger_drive，兼容其他字段
+      const hungerValue = Number(
+        (data.physiology && data.physiology.hunger_drive) ??
+        (data.vitals && data.vitals.hunger_drive) ??
+        (typeof data.hunger === "number" ? data.hunger : (data.hunger && data.hunger.value)) ??
+        50
+      );
+      document.getElementById("hunger").textContent = hungerValue.toFixed(0);
+      document.getElementById("hungerBar").style.width = Math.max(0, Math.min(100, hungerValue)) + "%";
+      document.getElementById("hungerSub").textContent =
+        hungerValue >= 75 ? "很饿" : hungerValue >= 55 ? "想吃东西" : hungerValue >= 30 ? "正常" : "饱足";
 
-      const activity = data.activity || {};
-      const city = weather.city || (data.worldview && data.worldview.city) || "";
-      const place = activity.place || "";
-      const act = activity.activity || "—";
-      document.getElementById("activity").textContent = [city, place, act].filter(Boolean).join(" · ");
-      const windowText = activity.start && activity.end ? activity.start + "-" + activity.end : "";
-      document.getElementById("activitySub").textContent =
-        [windowText ? "日程 " + windowText : "", place ? "地点 " + place : ""].filter(Boolean).join(" · ");
-      const toMin = (value) => {
-        const parts = String(value || "").split(":");
-        return parts.length === 2 ? Number(parts[0]) * 60 + Number(parts[1]) : NaN;
-      };
-      let activityPct = 0;
-      const startMin = toMin(activity.start);
-      let endMin = toMin(activity.end);
-      if (Number.isFinite(startMin) && Number.isFinite(endMin)) {
-        if (endMin <= startMin) endMin += 1440;
-        const now = new Date();
-        let nowMin = now.getHours() * 60 + now.getMinutes();
-        if (nowMin < startMin && endMin > 1440) nowMin += 1440;
-        activityPct = Math.max(0, Math.min(100, (nowMin - startMin) / Math.max(1, endMin - startMin) * 100));
-      }
-      document.getElementById("activityBar").style.width = activityPct + "%";
+        const mentalLine = document.getElementById("mentalLine");
+        if (mentalLine) {
+          const mental = data.mental || {};
+          mentalLine.textContent = mental.summary ? "心相：" + mental.summary : "";
+        }
 
       const counts = data.counts || {};
       // 8.0.0 精简面板时删掉了页脚 #counts，这里必须容忍元素不存在，
@@ -1448,14 +1289,14 @@ body{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","N
       }
     }
 
-    document.getElementById("btnRefresh").addEventListener("click", async (event) => {
+    document.getElementById("btnRefresh")?.addEventListener("click", async (event) => {
       const btn = event.currentTarget;
       btn.disabled = true;
       try { await load(); toast("已刷新"); } catch (e) { toast(e.message || "刷新失败", true); }
       finally { btn.disabled = false; }
     });
-    document.getElementById("btnWeather").addEventListener("click", (e) => action("weather", e.currentTarget));
-    document.getElementById("btnSchedule").addEventListener("click", async (e) => {
+    document.getElementById("btnWeather")?.addEventListener("click", (e) => action("weather", e.currentTarget));
+    document.getElementById("btnSchedule")?.addEventListener("click", async (e) => {
       const btn = e.currentTarget;
       btn.disabled = true;
       try {
@@ -1469,11 +1310,10 @@ body{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","N
         btn.disabled = false;
       }
     });
-    document.getElementById("btnWorld").addEventListener("click", async (e) => {
+    document.getElementById("btnWorld")?.addEventListener("click", async (e) => {
       await action("worldview_regen", e.currentTarget);
       await loadWorld();
     });
-    document.getElementById("btnScenicKb").addEventListener("click", (e) => action("scenic_kb_regen", e.currentTarget));
 
     function worldText(value) {
       if (Array.isArray(value)) return value.join("、");
@@ -1889,98 +1729,166 @@ body{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","N
       return [];
     }
 
-    const EMOTION_CN = {
-      joy:"喜", anger:"怒", sadness:"哀", fear:"惧", love:"爱", disgust:"恶", surprise:"惊"
-    };
-    const DESIRE_CN = {
-      desire_eye:"想看", desire_ear:"想被哄", desire_nose:"想闻",
-      desire_tongue:"想吃", desire_body:"想被抱", desire_mind:"想被理解"
-    };
-    function heartflowRow(label,value,base){
-      const row=document.createElement("div");row.className="hf-row";
-      const top=document.createElement("div");top.className="hf-row-top";
-      const name=document.createElement("span");name.className="hf-name";name.textContent=label;
-      const num=document.createElement("span");num.className="hf-num";
-      const v=Number(value||0),delta=v-Number(base||0);
-      num.textContent=Math.round(v)+" · "+(delta>0?"+":"")+Math.round(delta);
-      top.appendChild(name);top.appendChild(num);
-      const track=document.createElement("div");track.className="track";
-      const fill=document.createElement("span");fill.className="fill";
-      fill.style.width=Math.max(0,Math.min(100,v))+"%";
-      track.appendChild(fill);row.appendChild(top);row.appendChild(track);return row;
+    const EMOTION_CN = { joy: "喜", anger: "怒", sadness: "哀", fear: "惧", love: "爱", disgust: "恶", surprise: "惊" };
+    const DESIRE_CN = { desire_eye: "眼", desire_ear: "耳", desire_nose: "鼻", desire_tongue: "舌", desire_body: "身", desire_mind: "意" };
+
+    function heartflowRow(label, value) {
+      const row = document.createElement("div");
+      row.className = "bar-row";
+      const name = document.createElement("span");
+      name.textContent = label;
+      const track = document.createElement("div");
+      track.className = "track";
+      const fill = document.createElement("span");
+      fill.className = "fill";
+      fill.style.width = Math.max(0, Math.min(100, value)) + "%";
+      fill.style.background = "linear-gradient(90deg, var(--pink), #f3a6c8)";
+      track.appendChild(fill);
+      const num = document.createElement("span");
+      num.className = "num";
+      num.textContent = String(Math.round(value));
+      row.appendChild(name); row.appendChild(track); row.appendChild(num);
+      return row;
     }
-    function drawEmotionChart(values, base){
-      const canvas=document.getElementById("hfEmotionChart");
-      if(!canvas)return;
-      const entries=Object.keys(EMOTION_CN)
-        .filter(key=>values[key]!==undefined&&values[key]!==null)
-        .map(key=>({label:EMOTION_CN[key],value:Math.max(0,Math.min(100,Number(values[key])||0))}));
-      const width=Math.max(260,Math.floor(canvas.clientWidth||320));
-      const height=156;
-      const ratio=Math.min(2,Math.max(1,window.devicePixelRatio||1));
-      canvas.width=Math.round(width*ratio);
-      canvas.height=Math.round(height*ratio);
-      canvas.style.height=height+"px";
-      const ctx=canvas.getContext("2d");
-      if(!ctx)return;
-      ctx.setTransform(ratio,0,0,ratio,0,0);
-      ctx.clearRect(0,0,width,height);
-      const styles=getComputedStyle(document.documentElement);
-      const grid=styles.getPropertyValue("--canvas-grid").trim()||"rgba(105,213,139,.16)";
-      const text=styles.getPropertyValue("--muted").trim()||"#7f9f87";
-      const accent=styles.getPropertyValue("--pink").trim()||"#69d58b";
-      const left=22,right=8,top=8,bottom=26,plotH=height-top-bottom,plotW=width-left-right;
-      ctx.font="10px ui-monospace, monospace";
-      ctx.textBaseline="middle";
-      [0,25,50,75,100].forEach(v=>{
-        const y=top+plotH*(1-v/100);
-        ctx.strokeStyle=grid;ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(left,y);ctx.lineTo(width-right,y);ctx.stroke();
-        ctx.fillStyle=text;ctx.textAlign="left";ctx.fillText(String(v),2,y);
+
+    /* 心相 / 七情 / 六欲 三张图并排（仪表盘），数值只能由事件驱动，面板改不了 */
+    const MENTAL_STATES = ["平静", "愉悦", "兴奋", "低落", "烦躁", "紧张", "依恋", "疏离"];
+    const MENTAL_CN = MENTAL_STATES.reduce((acc, key) => { acc[key] = key; return acc; }, {});
+    let radarValues = {};
+    let mentalScores = {};
+
+    function topOf(labels, values) {
+      let name = "", best = -1;
+      Object.keys(labels).forEach((key) => {
+        const value = Number(values[key] || 0);
+        if (value > best) { best = value; name = labels[key]; }
       });
-      if(!entries.length){
-        ctx.fillStyle=text;ctx.textAlign="center";ctx.fillText("暂无情绪数据",width/2,height/2);
-        return;
+      return best > 0 ? name : "";
+    }
+
+    /* 单张雷达：宽度跟着格子走，手机上自动缩，不再写死 230 */
+    function drawRadar(canvasId, keys, labels, values) {
+      const canvas = document.getElementById(canvasId);
+      if (!canvas) return;
+      const cell = canvas.parentElement;
+      const width = Math.max(96, Math.floor((cell && cell.clientWidth) || 240));
+      const dpr = window.devicePixelRatio || 1;
+      canvas.width = Math.round(width * dpr);
+      canvas.height = Math.round(width * dpr);
+      canvas.style.width = "100%";
+      canvas.style.height = "auto";
+      const ctx = canvas.getContext("2d");
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, width, width);
+      const cx = width / 2, cy = width / 2;
+      const radius = width / 2 - Math.max(14, width * 0.16);
+      const step = (Math.PI * 2) / Math.max(1, keys.length);
+      ctx.strokeStyle = "rgba(128,128,128,.26)";
+      ctx.lineWidth = 1;
+      for (let ring = 1; ring <= 3; ring += 1) {
+        ctx.beginPath();
+        keys.forEach((_, i) => {
+          const angle = -Math.PI / 2 + step * i;
+          const r = radius * ring / 3;
+          const x = cx + Math.cos(angle) * r;
+          const y = cy + Math.sin(angle) * r;
+          if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+        });
+        ctx.closePath();
+        ctx.stroke();
       }
-      const slot=plotW/entries.length,barW=Math.min(24,slot*.52);
-      entries.forEach((item,index)=>{
-        const x=left+slot*index+(slot-barW)/2;
-        const bh=plotH*item.value/100;
-        ctx.fillStyle=accent;ctx.globalAlpha=.78;
-        ctx.fillRect(x,top+plotH-bh,barW,bh);
-        ctx.globalAlpha=1;
-        ctx.fillStyle=text;ctx.textAlign="center";
-        ctx.fillText(item.label,x+barW/2,height-12);
+      ctx.font = Math.max(9, Math.round(width * 0.055)) + "px system-ui, sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      const points = [];
+      keys.forEach((key, i) => {
+        const angle = -Math.PI / 2 + step * i;
+        const value = Math.max(0, Math.min(100, Number(values[key] || 0)));
+        const r = radius * value / 100;
+        points.push([cx + Math.cos(angle) * r, cy + Math.sin(angle) * r]);
+        ctx.beginPath();
+        ctx.moveTo(cx, cy);
+        ctx.lineTo(cx + Math.cos(angle) * radius, cy + Math.sin(angle) * radius);
+        ctx.stroke();
+        const lx = cx + Math.cos(angle) * (radius + Math.max(8, width * 0.075));
+        const ly = cy + Math.sin(angle) * (radius + Math.max(8, width * 0.075));
+        ctx.fillStyle = "rgba(120,120,128,.9)";
+        ctx.fillText(labels[key], lx, ly);
+      });
+      if (!points.length) return;
+      ctx.beginPath();
+      points.forEach(([x, y], i) => { if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y); });
+      ctx.closePath();
+      ctx.fillStyle = "rgba(232,72,154,.16)";
+      ctx.fill();
+      ctx.strokeStyle = "#e8489a";
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+      points.forEach(([x, y]) => {
+        ctx.beginPath();
+        ctx.arc(x, y, 2.2, 0, Math.PI * 2);
+        ctx.fillStyle = "#e8489a";
+        ctx.fill();
       });
     }
 
-    function renderHeartflow(hf){
-      const values=hf&&typeof hf==="object"?hf:{};
-      const base=Number(values.base??30);
-      const baseline=document.getElementById("hfBaseline");
-      if(baseline)baseline.textContent=String(Math.round(base));
-      const event=document.getElementById("heartflowEvent");
-      if(event)event.textContent="当前常态基线 "+Math.round(base)+"；数值显示为当前值 · 相对基线偏移";
-      function renderGroup(id,map){
-        const box=document.getElementById(id);if(!box)return;
-        box.textContent="";
-        Object.keys(map).forEach(key=>{
-          if(values[key]===undefined||values[key]===null)return;
-          box.appendChild(heartflowRow(map[key],values[key],base));
-        });
-        if(!box.children.length){const empty=document.createElement("div");empty.className="sub";empty.textContent="暂无数据";box.appendChild(empty)}
-      }
-      renderGroup("hfEmotionGrid",EMOTION_CN);
-      drawEmotionChart(values,base);
-      renderGroup("hfDesireGrid",DESIRE_CN);
-      const phys=document.getElementById("hfPhysioGrid");
-      if(phys){
-        phys.textContent="";
-        [["hunger","饥饿"],["energy","精力"]].forEach(([key,label])=>{
-          if(values[key]!==undefined&&values[key]!==null)phys.appendChild(heartflowRow(label,values[key],50));
-        });
-        if(!phys.children.length){const empty=document.createElement("div");empty.className="sub";empty.textContent="暂无生理读数";phys.appendChild(empty)}
-      }
+    function drawRadarNow() {
+      const mentalValues = {};
+      MENTAL_STATES.forEach((key) => {
+        mentalValues[key] = Math.max(0, Math.min(100, Math.round(Number(mentalScores[key] || 0) * 100)));
+      });
+      drawRadar("radarMental", MENTAL_STATES.slice(), MENTAL_CN, mentalValues);
+      drawRadar("radarEmotion", Object.keys(EMOTION_CN), EMOTION_CN, radarValues);
+      drawRadar("radarDesire", Object.keys(DESIRE_CN), DESIRE_CN, radarValues);
     }
+
+    function renderHero() {
+      const mental = (lastData && lastData.mental) || {};
+      const emotionState = (mental.emotion && mental.emotion.state) || "";
+      const scores = mental.scores || {};
+      const dominant = document.getElementById("dominant");
+      if (dominant) dominant.textContent = emotionState || "—";
+      const score = document.getElementById("moodScore");
+      if (score) {
+        const value = Number(scores[emotionState]);
+        score.textContent = Number.isFinite(value) ? String(Math.round(value * 100)) : "--";
+      }
+      const capMental = document.getElementById("radarMentalCap");
+      if (capMental) capMental.textContent = emotionState ? "心相 · " + emotionState : "心相";
+      const capEmotion = document.getElementById("radarEmotionCap");
+      if (capEmotion) capEmotion.textContent = "七情 · " + (topOf(EMOTION_CN, radarValues) || "—");
+      const capDesire = document.getElementById("radarDesireCap");
+      if (capDesire) capDesire.textContent = "六欲 · " + (topOf(DESIRE_CN, radarValues) || "—");
+    }
+
+    function renderHeartflow(hf) {
+      const values = hf || {};
+      radarValues = values;
+      const mental = (lastData && lastData.mental) || {};
+      mentalScores = (mental.scores && typeof mental.scores === "object") ? mental.scores : mentalScores;
+      renderHero();
+      const physioEl = document.getElementById("physioLine");
+      if (physioEl) {
+        // 生理事实一律取自后端 physiology 快照；heartflow 里的同名字段只作兜底
+        const p = (lastData && lastData.physiology) || {};
+        const pick = (name) => (p[name] !== undefined && p[name] !== null) ? p[name] : values[name];
+        const parts = [];
+        const hunger = pick("hunger_drive");
+        const energy = pick("energy");
+        const fatigue = pick("fatigue");
+        if (hunger !== undefined && hunger !== null) parts.push("饿 " + Math.round(Number(hunger) || 0));
+        if (energy !== undefined && energy !== null) parts.push("精力 " + Math.round(Number(energy) || 0));
+        if (fatigue !== undefined && fatigue !== null) parts.push("疲劳 " + Math.round(Number(fatigue) || 0));
+        physioEl.textContent = parts.length ? "生理：" + parts.join(" · ") : "生理：—";
+      }
+      drawRadarNow();
+    }
+
+    let radarResizeTimer = null;
+    window.addEventListener("resize", () => {
+      if (radarResizeTimer) clearTimeout(radarResizeTimer);
+      radarResizeTimer = setTimeout(() => { drawRadarNow(); }, 120);
+    });
 
     let usageLoaded = false;
 
@@ -2147,12 +2055,13 @@ body{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","N
       document.querySelectorAll(".tab-panel").forEach((panel) => {
         panel.hidden = panel.id !== "tab-" + name;
       });
-      if (name === "status" && lastData) drawEmotionChart(lastData.heartflow || {}, Number((lastData.heartflow || {}).base ?? 30));
-      if (name === "world") return loadWorld();
+      if (name === "status") drawRadarNow();
+      if (name === "world") loadWorld();
       if (name === "schedule") loadSchedule();
       if (name === "profiles") loadProfiles();
       if (name === "usage") loadUsage();
       if (name === "switches") loadSwitches();
+      if (name === "input") loadInputs();
       if (name === "settings") {
         const groupChanged = !!group && group !== settingsGroupFilter;
         if (groupChanged) {
@@ -2231,6 +2140,7 @@ body{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","N
           panel.hidden = panel.id !== "tab-" + name;
         });
       }
+      if (name === "input") loadInputs();
       if (name === "settings") {
         const groupChanged = !!group && group !== settingsGroupFilter;
         if (groupChanged) {
@@ -2255,18 +2165,6 @@ body{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","N
       if (search) search.value = "";
       showSheetPanel(target.sheet, target.group, sheetNavButtons[index]);
     }
-
-    const quickPhotoButton=document.getElementById("quickPhoto");
-    if(quickPhotoButton)quickPhotoButton.addEventListener("click",async()=>{
-      try{
-        await showTab("world");
-        const worldBox=document.getElementById("worldDoc");
-        if(worldBox)ensureWorldPhoto(worldBox);
-        await requestWorldPhoto("self","");
-      }catch(error){toast("无法打开拍照："+(error.message||error),true)}
-    });
-    const quickVoiceButton=document.getElementById("quickVoice");
-    if(quickVoiceButton)quickVoiceButton.addEventListener("click",()=>openSheet("语音"));
 
     function closeSheet() {
       if (!sheet || sheet.hidden) return;
@@ -3042,7 +2940,156 @@ body{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","N
       }
     });
 
-    const QQ_GROUP_URL = "http://qm.qq.com/cgi-bin/qm/qr?_wv=1027&group_code=100000006";
+    
+    // ---- 输入 标签：所有需要手填的文本类配置（密钥/地址/模板/名单） ----
+    const INPUT_TYPES = ["string", "text", "list", "template_list"];
+    function inputConfigItems() {
+      return (configItems || []).filter((item) => {
+        if (!item || !item.key) return false;
+        const type = String(item.type || "string");
+        if (INPUT_TYPES.indexOf(type) < 0) return false;
+        if (Array.isArray(item.options) && item.options.length) return false;
+        if (item.special === "select_provider") return false;
+        if (item.key === "weather_city" || item.key === "weather_city_name") return false;
+        return true;
+      });
+    }
+
+    function renderInputs() {
+      const box = document.getElementById("inputList");
+      if (!box) return;
+      box.textContent = "";
+      if (!configItems.length) { box.textContent = "加载中…"; return; }
+      const search = document.getElementById("inputSearch");
+      const term = (search && search.value || "").trim().toLowerCase();
+      const groups = {};
+      const order = [];
+      inputConfigItems().forEach((item) => {
+        if (term) {
+          const hay = (item.key + " " + (item.description || "") + " " + (item.hint || "")).toLowerCase();
+          if (!hay.includes(term)) return;
+        }
+        const groupName = item.group || "基础";
+        if (!groups[groupName]) { groups[groupName] = []; order.push(groupName); }
+        groups[groupName].push(item);
+      });
+      if (!order.length) {
+        box.textContent = term ? "没有匹配的配置项" : "没有需要手填的文本配置";
+        return;
+      }
+      order.forEach((groupName) => {
+        const head = document.createElement("div");
+        head.className = "sub";
+        head.style.cssText = "margin-top:12px;font-weight:600;opacity:.75";
+        head.textContent = groupName;
+        box.appendChild(head);
+        groups[groupName].forEach((item) => {
+          const row = document.createElement("div");
+          row.className = "setting-row wide";
+          const left = document.createElement("div");
+          const name = document.createElement("div");
+          name.className = "name";
+          const flag = item.sensitive ? (item.configured ? "　已填写" : "　未填写") : "";
+          name.textContent = (item.description || item.key) + flag;
+          left.appendChild(name);
+          const hint = document.createElement("div");
+          hint.className = "hint";
+          hint.textContent = item.key + (item.hint ? " · " + item.hint : "");
+          left.appendChild(hint);
+          row.appendChild(left);
+          const control = settingControl(item);
+          const input = control.querySelector("[data-config-key]");
+          if (input) {
+            if (item.sensitive) {
+              input.type = "password";
+              input.value = "";
+              input.placeholder = item.configured ? "已填写；留空表示不修改" : "未填写";
+            }
+            if (item.external === "voice") input.dataset.voiceKey = input.dataset.configKey;
+            if (input.dataset.configKey) {
+              input.addEventListener("blur", () => {
+                if (item.sensitive && !input.value) input.value = "";
+              });
+            }
+          }
+          row.appendChild(control);
+          box.appendChild(row);
+        });
+      });
+    }
+
+    async function loadInputs() {
+      const box = document.getElementById("inputList");
+      try {
+        const data = objectFrom(await call("config")) || {};
+        configItems = (Array.isArray(data.items) ? data.items : [])
+          .filter((item) => !HIDDEN_CONFIG_KEYS.has(String((item && item.key) || "")));
+        configGroupNotes = (data.groupNotes && typeof data.groupNotes === "object") ? data.groupNotes : {};
+        renderInputs();
+      } catch (error) {
+        if (box) box.textContent = "读取配置失败：" + (error.message || error);
+      }
+    }
+
+    function collectConfigChanges(root) {
+      const changes = {};
+      const voiceChanges = {};
+      (root || document).querySelectorAll("[data-config-key],[data-voice-key]").forEach((el) => {
+        const type = el.dataset.configType;
+        let value;
+        if (type === "bool") value = el.classList.contains("toggle-switch") ? el.dataset.checked === "1" : el.checked;
+        else if (type === "int") value = parseInt(el.value || "0", 10);
+        else if (type === "float") value = parseFloat(el.value || "0");
+        else if (type === "template_list") value = readTemplateList(el);
+        else if (type === "list_text") {
+          const lines = el.value.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+          const numeric = lines.length && lines.every((line) => /^-?\d+(?:\.\d+)?$/.test(line));
+          value = numeric ? lines.map(Number) : lines;
+        } else if (["template_list", "dict", "object"].includes(type)) {
+          try { value = JSON.parse(el.value || (type === "dict" || type === "object" ? "{}" : "[]")); }
+          catch (error) { throw new Error(el.dataset.configKey + " 的 JSON 格式错误"); }
+        } else value = el.value;
+        if (el.dataset.voiceKey) voiceChanges[el.dataset.voiceKey] = value;
+        else changes[el.dataset.configKey] = value;
+      });
+      return { changes, voiceChanges };
+    }
+
+    (function bindInputTab() {
+      const saveBtn = document.getElementById("btnSaveInputs");
+      const loadBtn = document.getElementById("btnLoadInputs");
+      const search = document.getElementById("inputSearch");
+      if (search) search.addEventListener("input", renderInputs);
+      if (loadBtn) loadBtn.addEventListener("click", loadInputs);
+      if (!saveBtn) return;
+      saveBtn.addEventListener("click", async () => {
+        const box = document.getElementById("inputList");
+        const label = saveBtn.textContent;
+        try {
+          saveBtn.disabled = true;
+          saveBtn.textContent = "保存中…";
+          const { changes, voiceChanges } = collectConfigChanges(box);
+          const result = await call("config_save", { changes });
+          if (result && result.code && result.code !== 0) throw new Error(result.msg || "保存失败");
+          if (Object.keys(voiceChanges).length) {
+            const voiceResult = await call("voice/save", { changes: voiceChanges });
+            if (voiceResult && voiceResult.code && voiceResult.code !== 0) {
+              throw new Error(voiceResult.msg || "语音设置保存失败");
+            }
+          }
+          toast("输入配置已保存");
+          await loadInputs();
+          await load();
+        } catch (error) {
+          toast("保存失败：" + (error.message || error), true);
+        } finally {
+          saveBtn.disabled = false;
+          saveBtn.textContent = label || "保存";
+        }
+      });
+    })();
+
+const QQ_GROUP_URL = "http://qm.qq.com/cgi-bin/qm/qr?_wv=1027&group_code=100000006";
     async function copyGroupLink() {
       try {
         await navigator.clipboard.writeText(QQ_GROUP_URL);
@@ -3196,71 +3243,5 @@ body{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","N
   </div>
 </div>
 
-<script>(function(){const M={"READY":"就绪","LIVE":"运行中","LINKED":"已连接","OK":"正常","INFO":"信息","ERROR":"错误","CORE":"核心","WORLD":"世界","SCHEDULE":"日程","MEMORY":"记忆","MEDIA":"媒体","RUNTIME":"运行时","CONSOLE":"控制台","API":"接口","DEBUG":"调试","CONFIG":"配置","CHAIN":"调用链","LINK":"连接","FILTER":"筛选","EXPORT":"导出","ACCOUNTING":"统计归类","MODEL ROUTER":"模型路由","USAGE":"用量","ITEMS":"项","INPUT":"输入","OUTPUT":"输出","TODAY":"今日","TOTAL":"合计","STATUS":"状态","SETTINGS":"设置","REFRESH":"刷新","SAVE":"保存","DELETE":"删除","CLOSE":"关闭","SEARCH":"搜索","EMOTION STATE":"情绪状态","HEARTFLOW":"情绪状态机","EVENT":"事件","CAUSE":"原因","ACCUMULATION":"情绪积累","DECAY":"衰减","PERSISTENCE":"持续","PRIMARY":"主情绪","SECONDARY":"次情绪","INTENSITY":"强度","TARGET":"目标","DESIRE":"欲求","RELATIONSHIP MODIFIER":"关系修正","PHYSIOLOGY SNAPSHOT":"生理状态","EXPRESSION":"表达状态","TONE":"语气","WARMTH":"亲和度","DIRECTNESS":"直接度","SARCASM":"讽刺度","BEHAVIOR":"行为倾向","PROVIDER":"供应商","UID":"用户编号"};
-function tr(s){Object.keys(M).sort((a,b)=>b.length-a.length).forEach(k=>{s=s.split(k).join(M[k])});return s}
-function walk(root){
- if(!root)return;
- if(root.nodeType===3){const p=root.parentElement;if(p&&!/^(SCRIPT|STYLE|CODE|PRE|TEXTAREA)$/.test(p.tagName)){const v=tr(root.nodeValue);if(v!==root.nodeValue)root.nodeValue=v}return}
- if(root.nodeType!==1&&root!==document.body)return;
- if(root.nodeType===1&&/^(SCRIPT|STYLE|CODE|PRE|TEXTAREA)$/.test(root.tagName))return;
- if(root.nodeType===1){["placeholder","title","aria-label"].forEach(k=>{if(root.hasAttribute(k)){const v=root.getAttribute(k),n=tr(v);if(n!==v)root.setAttribute(k,n)}})}
- const w=document.createTreeWalker(root,NodeFilter.SHOW_TEXT);let n;while((n=w.nextNode())){const p=n.parentElement;if(p&&!/^(SCRIPT|STYLE|CODE|PRE|TEXTAREA)$/.test(p.tagName)){const v=tr(n.nodeValue);if(v!==n.nodeValue)n.nodeValue=v}}
- if(root.querySelectorAll)root.querySelectorAll("[placeholder],[title],[aria-label]").forEach(e=>["placeholder","title","aria-label"].forEach(k=>{if(e.hasAttribute(k)){const v=e.getAttribute(k),n=tr(v);if(n!==v)e.setAttribute(k,n)}}))
-}
-if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",()=>walk(document.body),{once:true});else walk(document.body);
-new MutationObserver(records=>records.forEach(r=>{if(r.type==="characterData")walk(r.target);else r.addedNodes.forEach(walk)})).observe(document.documentElement,{subtree:true,childList:true,characterData:true});
-})();</script><script id="amo-warm-ui">
-
-/* Amo Warm UI behaviors: adaptive layout, clock, collapsible/hideable cards */
-(function(){
- "use strict";
- var plugin=(document.title||"Amo").replace(/^我想永远陪着你[·-]?/,"").replace(/^DeepSeek Harness Amo /i,"").trim()||"状态插件";
- var top=document.querySelector(".top"),clock=document.querySelector("#clock,.clock");
- if(top){
-   var tag=top.querySelector(".amo-plugin-tag");
-   if(!tag){tag=document.createElement("span");tag.className="amo-plugin-tag";tag.textContent=plugin;tag.title="当前插件";if(clock&&clock.parentNode)clock.parentNode.appendChild(tag);else top.appendChild(tag)}
-   var restore=document.createElement("button");restore.type="button";restore.className="amo-restore";restore.textContent="恢复隐藏";
-   restore.addEventListener("click",function(){document.querySelectorAll(".amo-card-hidden").forEach(function(el){el.classList.remove("amo-card-hidden")});});
-   var cluster=tag.parentElement||top;cluster.appendChild(restore);
- }
- function tick(){
-   if(!clock)return;
-   var d=new Date(),w=["星期日","星期一","星期二","星期三","星期四","星期五","星期六"];
-   var p=function(n){return String(n).padStart(2,"0")};
-   clock.textContent=d.getFullYear()+"年"+p(d.getMonth()+1)+"月"+p(d.getDate())+"日 · "+w[d.getDay()]+" · "+p(d.getHours())+":"+p(d.getMinutes());
- }
- tick();setInterval(tick,30000);
- function enhance(){
-   document.querySelectorAll(".card").forEach(function(card){
-     if(card.dataset.amoEnhanced==="1")return;
-     var head=card.querySelector(":scope > .section-head,:scope > .card-title,:scope > .row.between,:scope > .label");
-     if(!head)return;
-     card.dataset.amoEnhanced="1";
-     var actions=document.createElement("span");actions.className="amo-card-actions";
-     var hide=document.createElement("button");hide.type="button";hide.className="amo-card-action";hide.textContent="隐藏";hide.setAttribute("aria-label","隐藏此模块");
-     hide.addEventListener("click",function(e){e.stopPropagation();card.classList.add("amo-card-hidden")});
-     var collapse=document.createElement("button");collapse.type="button";collapse.className="amo-card-action";collapse.textContent="收起";collapse.setAttribute("aria-expanded","true");
-     collapse.addEventListener("click",function(e){
-       e.stopPropagation();var nodes=Array.prototype.slice.call(card.children).filter(function(n){return n!==head&&n!==actions});
-       var isCollapsed=card.classList.toggle("amo-card-collapsed");
-       nodes.forEach(function(n){if(n.classList.contains("section-head")||n.classList.contains("card-title"))return;n.hidden=isCollapsed});
-       collapse.textContent=isCollapsed?"展开":"收起";collapse.setAttribute("aria-expanded",String(!isCollapsed));
-     });
-     actions.appendChild(collapse);actions.appendChild(hide);head.appendChild(actions);
-   });
- }
- function adapt(){
-   var wide=window.matchMedia("(orientation: landscape) and (min-aspect-ratio: 4/3)").matches;
-   document.documentElement.classList.toggle("amo-landscape",wide);
-   document.documentElement.classList.toggle("amo-portrait",!wide);
-   document.documentElement.dataset.amoLayout=wide?"landscape":"portrait";
- }
- enhance();adapt();
- if(window.ResizeObserver){new ResizeObserver(function(){adapt();enhance()}).observe(document.documentElement)}
- window.addEventListener("resize",adapt,{passive:true});window.addEventListener("orientationchange",adapt,{passive:true});
- new MutationObserver(function(){enhance()}).observe(document.body,{subtree:true,childList:true});
-})();
-
-</script>
 </body>
 </html>

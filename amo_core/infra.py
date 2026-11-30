@@ -592,7 +592,6 @@ class InfraMixin:
             self._migrate_proactive_timing()
             self._migrate_typing_defaults()
             self._migrate_legacy_admin_default()
-            self._migrate_scenic_kb_name()
             self._migrate_schedule_defaults()
             self._migrate_diary_continuity()
             self._apply_forced_on_config()

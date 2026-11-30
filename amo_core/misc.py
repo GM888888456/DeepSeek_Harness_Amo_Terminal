@@ -195,18 +195,6 @@ class MiscMixin:
         except Exception as exc:
             logger.debug("[amo] 清理日记缓存失败: %s" % exc)
 
-    def _migrate_scenic_kb_name(self):
-        try:
-            if self.db.kv_get("scenic_kb_name_migrated_502", False):
-                return
-            current = self.cfg_str("scenic_kb_name", "").strip()
-            if current in ("", "中国景区知识库", "景区知识库"):
-                self.config["scenic_kb_name"] = "旅游知识库-风景区"
-                if hasattr(self.config, "save_config"):
-                    self.config.save_config()
-            self.db.kv_set("scenic_kb_name_migrated_502", True)
-        except Exception as exc:
-            logger.debug("[amo] 迁移景区知识库名称失败: %s" % exc)
 
     def _migrate_typing_defaults(self):
         """2.6.2 起把旧的 55ms/字默认值迁移到更真实的 400ms/字。"""
@@ -272,8 +260,6 @@ class MiscMixin:
             await asyncio.sleep(3)
             umo = self._last_umo or self._first_private_umo()
             await self._sync_persona_name(umo or "")
-            await self._ensure_dialect_kb()
-            await self._ensure_scenic_kb()
             await self.state.ensure_worldview(umo)
             await self.state.ensure_schedule(umo)
         except Exception as exc:

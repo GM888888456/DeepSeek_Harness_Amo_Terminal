@@ -4029,7 +4029,7 @@ class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, Repl
     DEBUG_ROUTES = frozenset({
         "/draw/test", "/draw/decide", "/draw/status",
         "/say", "/heartflow_debug", "/heartflow_reset", "/heartflow_clear",
-        "/heartflow_log", "/kb/regen", "/scenic_kb/regen", "/worldview/regen",
+        "/heartflow_log", "/worldview/regen",
     })
 
 

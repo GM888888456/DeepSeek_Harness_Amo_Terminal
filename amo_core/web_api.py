@@ -408,7 +408,7 @@ class WebApiMixin:
                 continue
             meta = schema.get(key)
             if not isinstance(meta, dict):
-                # 2026-11-28：方言下线，`dialect_style` 不再接受写入（面板入口已删）
+                # 2026-11-30：方言已整体删除，schema 里没有的键一律不写
                 continue
             try:
                 coerced = self._coerce_config_value(meta.get("type", "string"), value)
@@ -692,10 +692,6 @@ class WebApiMixin:
                 return await self.api_memory_delete()
             if name == "schedule":
                 return await self.api_schedule()
-            if name in ("scenic_kb_regen", "regen_scenic_kb"):
-                return await self.api_scenic_kb_regen()
-            if name in ("kb_regen", "regen_kb", "dialect_kb_regen"):
-                return await self.api_kb_regen()
             if name in ("schedule_regen", "regen_schedule"):
                 return await self.api_schedule_regen()
             if name in ("weather", "weather_refresh", "refresh_weather"):
@@ -1019,45 +1015,7 @@ class WebApiMixin:
         label = str(data.get("set") or data.get("name") or name)
         return {"code": 0, "msg": "换好了：" + label + "（整套一起穿）", "data": data}
 
-    async def api_scenic_kb_regen(self):
-        await self._ensure_ready()
-        kb = await self._ensure_scenic_kb()
-        if kb is None:
-            return {
-                "code": 1,
-                "msg": "景区知识库创建失败：请检查 Embedding 供应商，并查看 AstrBot 日志",
-            }
-        return {"code": 0, "msg": "景区知识库已就绪：" + self._scenic_kb_name()}
 
-    async def api_kb_regen(self):
-        await self._ensure_ready()
-        if not self._dialect_active():
-            # 方言已下线：接口保留（老页面/脚本调用不会 404），但不再建库
-            return {"code": 0, "msg": "方言已下线（2026-11-28）：不再创建/检索方言知识库；"
-                                     "dialects 表与词表保留未删"}
-        try:
-            data = await self._body()
-        except Exception:
-            data = {}
-        style = str(data.get("dialect_style") or "").strip()
-        if style in DIALECT_REGIONS:
-            self.config["dialect_style"] = style
-            try:
-                if hasattr(self.config, "save_config"):
-                    self.config.save_config()
-            except Exception:
-                pass
-        style_now = self._dialect_style().strip()
-        logger.debug("[amo] 重建语种: style=%s region=%s rows=%d kb=%s" % (
-            style_now, self._dialect_region(), len(self._dialect_rows()), self._dialect_kb_name()
-        ))
-        kb = await self._ensure_dialect_kb()
-        if kb is None:
-            return {
-                "code": 1,
-                "msg": "知识库创建失败：请检查是否配置了 Embedding 供应商，并查看 AstrBot 日志",
-            }
-        return {"code": 0, "msg": "知识库已就绪：" + self._dialect_kb_name()}
 
     async def api_draw_status(self):
         await self._ensure_ready()
@@ -1375,10 +1333,6 @@ class WebApiMixin:
             ("/schedule/detail", self.api_schedule_detail, ["GET", "POST"]),
             ("/schedule_detail", self.api_schedule_detail, ["GET", "POST"]),
             ("/schedule/regen", self.api_schedule_regen, ["GET", "POST"]),
-            ("/kb/regen", self.api_kb_regen, ["GET", "POST"]),
-            ("/scenic_kb/regen", self.api_scenic_kb_regen, ["GET", "POST"]),
-            ("/scenic_kb_regen", self.api_scenic_kb_regen, ["GET", "POST"]),
-            ("/kb_regen", self.api_kb_regen, ["GET", "POST"]),
             ("/schedule_regen", self.api_schedule_regen, ["GET", "POST"]),
             ("/weather", self.api_weather, ["GET"]),
             ("/photo/self", self.api_photo_self, ["GET", "POST"]),

@@ -432,17 +432,6 @@
     "description": "抑郁持续小时",
     "default": 24
   },
-  "create_scenic_kb": {
-    "type": "bool",
-    "description": "自动创建景区知识库",
-    "hint": "把内置的 3A+ 景区与游玩项目同步到 AstrBot 知识库",
-    "default": true
-  },
-  "scenic_kb_name": {
-    "type": "string",
-    "description": "景区知识库名称",
-    "default": "中国景区知识库"
-  },
   "proactive_user_idle_minutes": {
     "type": "int",
     "description": "对方刚说过话的静默期（分钟）",

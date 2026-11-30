@@ -556,10 +556,6 @@ class LLMService:
                 except Exception:
                     event_text = ""
             try:
-                dialect_enabled = bool(self.p._dialect_active())
-            except Exception:
-                dialect_enabled = False
-            try:
                 avoid_work = bool(self.p._his_state_flags(umo).get("away"))
             except Exception:
                 avoid_work = False
@@ -572,8 +568,6 @@ class LLMService:
                 recent_bot_texts=analysis["recent_bot_texts"],
                 interesting_event=event_text,
                 duplicate_hint=duplicate_hint,
-                dialect_style=self.p.cfg_str("dialect_style", ""),
-                dialect_enabled=dialect_enabled,
                 avoid_work_questions=avoid_work,
             )
 

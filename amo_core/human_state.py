@@ -134,13 +134,15 @@ class HumanState:
         return values
 
     def feel_bump(self, steps, weight=1.0) -> dict:
-        """把增量写进七情六欲（没有对应事件时用）。
+        """把增量写进心情。
 
         ``weight`` 是关系权重：同一件事，恋人/仇人做出来，情绪起伏更大；
         陌生人几乎搅不动她（2026-11-18 用户要求「七情六欲要随关系变」）。
+
+        2026-11-30：同一份增量现在也喂给心相状态机——七情六欲关掉时，
+        她的状态照样会动（状态机不依赖旧引擎）。
         """
-        engine = self.feelings_obj()
-        if engine is None or not steps:
+        if not steps:
             return {}
         try:
             factor = max(0.0, min(2.0, float(weight)))
@@ -148,10 +150,84 @@ class HumanState:
             factor = 1.0
         scaled = {dim: value * factor for dim, value in steps.items()}
         try:
+            self._mental_bump(scaled)
+        except Exception as exc:
+            logger.debug("[amo] 心相事件跳过: %s" % exc)
+        engine = self.feelings_obj()
+        if engine is None:
+            return {}
+        try:
             return engine.bump(scaled)
         except Exception as exc:
             logger.debug("[amo] 心流写入失败: %s" % exc)
             return {}
+
+    #: 七情六欲的增量（0~100 刻度）→ 心相连续量（0~1 刻度）的换算。
+    #: 1/100：一次典型事件（喜 +6×权重1.8）大约推动 0.1，不至于一句话顶满。
+    MENTAL_STEP_SCALE = 1.0 / 55.0
+    #: 单次事件对单个连续量的最大改变（防止极端台词把状态一次拉爆）
+    MENTAL_STEP_CAP = 0.30
+
+    def _mental_bump(self, steps):
+        """把七情六欲的增量翻译成心相的连续量变化。
+
+        映射只做「同一件事在另一套坐标里的投影」，不引入新语义：
+        喜→愉悦、怒/惧→压力、哀→愉悦↓、爱/欲→依恋、饿→饥饿、精力→精力。
+        """
+        ms = self.mental()
+        if ms is None or not steps:
+            return None
+
+        def get(key):
+            try:
+                return float(steps.get(key, 0.0) or 0.0)
+            except (TypeError, ValueError):
+                return 0.0
+
+        ms.tick()
+        axes = ms.data["axes"]
+        k = self.MENTAL_STEP_SCALE
+
+        def push(name, delta):
+            if delta:
+                step = max(-self.MENTAL_STEP_CAP, min(self.MENTAL_STEP_CAP, delta * k))
+                axes[name] = clamp(float(axes.get(name, 0.5)) + step, 0.0, 1.0)
+
+        push("valence",
+             get("joy") + get("surprise") * 0.3
+             - get("sadness") * 0.9 - get("anger") * 0.7 - get("fear") * 0.6)
+        push("stress", get("anger") * 0.8 + get("fear") * 0.7 + get("sadness") * 0.4)
+        push("arousal", get("surprise") * 0.5 + get("anger") * 0.3)
+        push("attachment",
+             get("love") * 0.7 + get("desire_body") * 0.4
+             + get("desire_mind") * 0.35 + get("desire_ear") * 0.3)
+        push("hunger", get("hunger") * 0.6)
+        push("energy", get("energy") * 0.6)
+
+        # 六欲 → 驱动力：只在真的有增量时推，避免把底噪越堆越高
+        for dim, drive, gain in (
+            ("desire_eye", "curiosity", 0.5),
+            ("desire_tongue", "acquisition", 0.5),
+            ("desire_body", "proximity", 0.6),
+            ("desire_mind", "expression", 0.6),
+            ("desire_ear", "security", 0.5),
+        ):
+            delta = get(dim)
+            if delta:
+                drives = ms.data["drives"]
+                step = max(-self.MENTAL_STEP_CAP, min(self.MENTAL_STEP_CAP, delta * gain * k))
+                drives[drive] = clamp(float(drives.get(drive, 0.3)) + step, 0.0, 1.0)
+
+        ms.refresh()
+        # 落库节流：情绪状态没变就 60 秒写一次，别把 sqlite 写成日志
+        import time as _time
+        now = _time.time()
+        changed = ms.data["emotion"].get("state") != getattr(self, "_mental_last_state", None)
+        if changed or (now - float(getattr(self, "_mental_saved_at", 0) or 0)) >= 60:
+            ms.save()
+            self._mental_last_state = ms.data["emotion"].get("state")
+            self._mental_saved_at = now
+        return ms
 
     #: 这个人能搅动她多少：越亲近/越对立越大，陌生人几乎不动。
     RELATION_FEEL_WEIGHT = {
@@ -211,6 +287,85 @@ class HumanState:
         try: return CompactEmotion.word(feel) if CompactEmotion else "平静"
         except Exception: return "平静"
 
+    # ---------- 心相状态机（2026-11-30）----------
+    #
+    # 七情六欲那套「十几个数字」继续留在原地给旧代码读，但她的**当下状态**
+    # 改由 mental_state 维护：离散情绪 + 连续量 + 迟滞迁移，自己衰减自己落库。
+    # 这里只做接线，不改变旧数据，出问题最多是面板少一条，聊天不受影响。
+
+    def mental(self):
+        """取心相状态机实例（懒加载，落库走 amo_db 的 kv）。"""
+        ms = getattr(self, "_mental", None)
+        if ms is not None:
+            return ms
+        try:
+            from .mental_state import MentalState
+        except Exception as exc:
+            logger.debug("[amo] 心相模块不可用: %s" % exc)
+            return None
+        try:
+            ms = MentalState(self.db)
+            ms.load()
+        except Exception as exc:
+            logger.debug("[amo] 心相初始化失败: %s" % exc)
+            return None
+        self._mental = ms
+        return ms
+
+    def mental_tick(self, feel=None):
+        """推进心相：衰减 → 吃旧情绪读数 → 同步生理 → 重判 → 落库。"""
+        ms = self.mental()
+        if ms is None:
+            return None
+        try:
+            ms.tick()
+            if feel:
+                ms.observe_legacy(feel)
+            info = self.physiology_info() or {}
+            ms.set_physiology(
+                energy=info.get("energy"),
+                fatigue=info.get("fatigue"),
+                hunger=info.get("hunger_drive"),
+            )
+            ms.refresh()
+            ms.save()
+        except Exception as exc:
+            logger.debug("[amo] 心相推进失败: %s" % exc)
+        return ms
+
+    def mental_snapshot(self, feel=None):
+        """给面板用的完整心相快照；不可用返回空 dict。"""
+        ms = self.mental_tick(feel)
+        if ms is None:
+            return {}
+        try:
+            return ms.snapshot()
+        except Exception as exc:
+            logger.debug("[amo] 心相快照失败: %s" % exc)
+            return {}
+
+    def mental_text(self, feel=None):
+        """给提示词的一两行结论（还没接进 prompt，先备着）。"""
+        ms = self.mental_tick(feel)
+        if ms is None:
+            return ""
+        try:
+            return ms.summary()
+        except Exception:
+            return ""
+
+    def mental_apply(self, event, weight=1.0):
+        """把一件事记进心相（被凶/被夸/饿了……）。"""
+        ms = self.mental()
+        if ms is None:
+            return None
+        try:
+            ms.tick()
+            ms.apply(event, weight=weight)
+            ms.save()
+        except Exception as exc:
+            logger.debug("[amo] 心相事件写入失败: %s" % exc)
+        return ms
 
     # ---------- 生理期 ----------
     def physiology_info(self) -> dict:

@@ -303,6 +303,12 @@ class SyncMixin:
         ):
             await self.state.ensure_schedule(umo)
         snap = self.state.snapshot()
+        # 心相状态机：面板要看到「她现在是什么状态」，但这段绝不进提示词
+        mental = {}
+        try:
+            mental = self.state.mental_snapshot(snap.get("feel")) or {}
+        except Exception as exc:
+            logger.debug("[amo] 心相快照跳过: %s" % exc)
         activity = 0.0
         threshold = {"value": 0.0, "base": 0.0, "absolute": 0.0}
         counts = self.db.counts()
@@ -330,6 +336,8 @@ class SyncMixin:
             "weather": snap["weather"],
             "weather_text": snap["weather_text"],
             "activity": snap["activity"],
+            "physiology": snap.get("physiology") or {},
+            "mental": mental,
             "schedule": snap["schedule"],
             "schedule_tree": self.state.schedule_tree(),
             "worldview": self.state.worldview,
@@ -344,8 +352,6 @@ class SyncMixin:
                 "weather_key_set": bool(self.cfg_str("hefeng_key", "")),
                 "weather_host": self.cfg_str("weather_host", "https://devapi.qweather.com"),
                 "version": PLUGIN_VERSION,
-                "dialect_style": self._dialect_style(),
-                "dialect_count": len(self._dialect_rows()) if self._dialect_active() else 0,
             },
             "data_plugin": {
                 "name": "Astr_Amo_data",
@@ -354,99 +360,4 @@ class SyncMixin:
             },
         }
 
-    async def _ensure_dialect_kb(self):
-        """把方言同步进 AstrBot 知识库；失败会明确写日志，不再静默。"""
-        if not self._dialect_active():
-            return None
-        if not self.cfg_bool("create_dialect_kb", True):
-            return None
-        try:
-            manager = getattr(self.context, "kb_manager", None)
-            if manager is None:
-                logger.warning("[amo] 当前 AstrBot 没有 kb_manager，无法创建知识库")
-                return None
-            if callable(manager) and not hasattr(manager, "create_kb"):
-                try:
-                    manager = manager()
-                except Exception:
-                    manager = None
-            if manager is None or not hasattr(manager, "create_kb"):
-                logger.warning("[amo] kb_manager 不支持 create_kb，无法创建知识库")
-                return None
-            name = self._dialect_kb_name()
-            kb = await manager.get_kb_by_name(name)
-            if kb is None:
-                providers = []
-                getter = getattr(self.context, "get_all_embedding_providers", None)
-                if callable(getter):
-                    try:
-                        providers = list(getter() or [])
-                    except Exception:
-                        providers = []
-                if not providers:
-                    pm = getattr(self.context, "provider_manager", None)
-                    providers = list(getattr(pm, "embedding_provider_insts", []) or [])
-                if not providers:
-                    logger.warning(
-                        "[amo] 没有可用的 Embedding 供应商，知识库未创建；"
-                        "请先在 AstrBot 模型提供商里配置 embedding"
-                    )
-                    return None
-                provider_id = self._embedding_provider_id(providers[0])
-                if not provider_id:
-                    logger.warning("[amo] Embedding 供应商没有有效 id，知识库未创建")
-                    return None
-                try:
-                    created = manager.create_kb(
-                        name,
-                        "陪伴角色方言与口语表达，用于聊天时的自然替换",
-                        emoji="🗣️",
-                        embedding_provider_id=provider_id,
-                    )
-                    kb = await created if inspect.isawaitable(created) else created
-                except Exception as exc:
-                    logger.warning("[amo] 创建知识库 %s 失败: %s" % (name, exc), exc_info=True)
-                    return None
 
-            rows = []
-            try:
-                rows = self._dialect_rows()
-            except Exception:
-                rows = []
-            lines = [
-                "%s（%s）：普通话“%s”，例：%s" % (
-                    row.get("term", ""), row.get("region", ""),
-                    row.get("meaning", ""), row.get("example", ""),
-                )
-                for row in rows
-                if row.get("term") and row.get("meaning")
-            ]
-            if lines:
-                try:
-                    docs = await kb.list_documents(search="amo_dialect")
-                    for doc in docs or []:
-                        doc_id = getattr(doc, "doc_id", "") or getattr(doc, "id", "")
-                        if doc_id:
-                            await kb.delete_document(doc_id)
-                except Exception as exc:
-                    logger.warning("[amo] 清理旧方言文档失败: %s" % exc)
-                try:
-                    await kb.upload_document(
-                        "amo_dialect.txt",
-                        "\n".join(lines).encode("utf-8"),
-                        "txt",
-                        pre_chunked_text=lines,
-                    )
-                except Exception as exc:
-                    logger.warning("[amo] 方言知识库上传失败: %s" % exc, exc_info=True)
-            logger.debug("[amo] 知识库 %s 已同步，写入 %d 条方言" % (name, len(lines)))
-            return kb
-        except Exception as exc:
-            logger.warning("[amo] 方言知识库创建失败: %s" % exc, exc_info=True)
-            return None
-
-
-__all__ = [
-    "PLUGIN_VERSION",
-    "SyncMixin",
-]
