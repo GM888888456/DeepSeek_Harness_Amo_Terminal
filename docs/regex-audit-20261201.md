@@ -82,3 +82,13 @@
 - 不改主动私聊、群聊主动插话、主动任务、cooldown、睡眠/忙碌状态。
 - 不动 WebUI、`llm_guard.py` 的错误拦截、主模型配置。
 - 不为“减少正则”造 `RegexManager/UniversalClassifier` 这种大模块。
+
+## 7. 实施状态（2026-12-01）
+
+- 阶段二已完成：删 `context.py` 死的 `addressed`；拆 `amo_real_wake` / `amo_agent_decides`；`_face_pat` 只在 sticker/gif 时启用；`learn.py` 生病词表迁 `facts.extract_health_signal`。
+- 阶段三已完成：`relative_day / work_status / user_city` 只由 `facts.py` 负责；`context.py` 只消费结构化结果。
+- 阶段四已完成：`media_type.py` 统一判断 TEXT/IMAGE/STICKER/GIF/VOICE/MIXED；纯表情只跳过被动回复，不再 `stop_event` 掉整条事件链。
+- 阶段五已完成：`output_sanitizer` 只做 reasoning 字段 + 显式标签 + 极窄前缀；`llm_guard` 保留动作模板/API 错误，并新增结构化括号旁白检测。
+- 阶段六：`tests/test_regex_audit_regressions.py` 覆盖正常人格、Action Library、括号旁白、健康信号；全量 `pytest -q tests` 182 passed。
+- 提交：`c126b87`、`ed6c7b9` 已推送 main。
+- 仍未动：`voice_guard.py` 67 条风格规则、`text_clean.py` 旧 META 规则、`human_state.py` 情绪词表；下一轮只加误伤用例，不扩规则。
