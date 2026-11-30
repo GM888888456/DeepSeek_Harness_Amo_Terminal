@@ -203,8 +203,47 @@ def classify_error_detail(text_or_obj: Any) -> Tuple[str, Optional[int]]:
 
     return "UnknownLLMError", status
 
+#: 错误负载的长度上限：正常聊天里提到“报错”不会这么像一条 provider 返回
+_ERROR_PAYLOAD_MAX = 400
+
+#: 直接错误短语 → 只有当它出现在开头/整条、并且像一条错误负载时才算
+_FRAMEWORK_ERROR_PHRASES = (
+    "all chat models failed",
+    "all available chat models are unavailable",
+)
+
+
+def _starts_with_error_phrase(text_lower: str) -> bool:
+    """短语在开头，并且后面是分隔符/状态码/结尾——不是「provider error is mentioned」。"""
+    for phrase in DIRECT_ERROR_PHRASES:
+        if not text_lower.startswith(phrase):
+            continue
+        if text_lower == phrase:
+            return True
+        rest = text_lower[len(phrase):]
+        if re.match(r"^\s*(?:[:：\-—(（]|\d{3}\b|$)", rest):
+            return True
+    return False
+
+
+def _status_code_payload(text: str) -> bool:
+    """状态码必须像一条错误返回：短、且前面没有「the/一个/他说」这类叙述。"""
+    match = _STATUS_CODE_PATTERN.search(text)
+    if not match or len(text) > _ERROR_PAYLOAD_MAX:
+        return False
+    prefix = text[: match.start()].strip().lower()
+    if not prefix:
+        return True
+    return prefix in ("http", "error", "err", "api", "response", "upstream", "provider", "gateway")
+
+
 def _match_error_text(text: str) -> bool:
-    """检测纯字符串是否为明确的 LLM / Provider 错误文本或内部模板泄露"""
+    """检测纯字符串是否为明确的 LLM / Provider 错误文本或内部模板泄露。
+
+    优先级：结构化 JSON → 错误负载形态 → 框架级明确错误 → 最后才是短语。
+    正常聊天里提到 ``request failed`` / ``provider error`` / ``HTTP 500``
+    不算错误响应（2026-11-30 误杀回归）。
+    """
     if is_action_library_leak(text):
         return True
     if not text or not isinstance(text, str):
@@ -214,18 +253,38 @@ def _match_error_text(text: str) -> bool:
         return False
     t_lower = t.lower()
 
-    if _STATUS_CODE_PATTERN.search(t):
-        return True
-
-    if _STATUS_WITH_PHRASE_PATTERN.search(t):
-        return True
-
-    if _EXCEPTION_NAME_PATTERN.search(t):
-        return True
-
-    for phrase in DIRECT_ERROR_PHRASES:
-        if phrase in t_lower:
+    # 1) 结构化错误负载（{"error": ...} / {"status": 500, "message": ...}）
+    if t[:1] in ("{", "["):
+        try:
+            import json as _json
+            payload = _json.loads(t)
+        except Exception:
+            payload = None
+        if payload is not None and is_llm_error_response(payload):
             return True
+
+    # 2) 状态码/状态短语：必须是错误返回的形态，不能只是正文里提到
+    if _status_code_payload(t):
+        return True
+    phrase_match = _STATUS_WITH_PHRASE_PATTERN.search(t)
+    if phrase_match and (phrase_match.start() <= 2 or len(t) <= 80):
+        return True
+
+    # 3) 框架级明确错误（这些话不会出现在正常聊天里）
+    if any(phrase in t_lower for phrase in _FRAMEWORK_ERROR_PHRASES):
+        return True
+
+    # 4) 异常类名：只在开头或 traceback 里认，正文提到 APIConnectionError 不算
+    if _EXCEPTION_NAME_PATTERN.search(t) and (
+        t_lower.startswith("traceback")
+        or _EXCEPTION_NAME_PATTERN.match(t)
+        or len(t) <= 160
+    ):
+        return True
+
+    # 5) 直接短语：必须像一条负载（开头 + 分隔符），不是句子中的引用
+    if _starts_with_error_phrase(t_lower):
+        return True
 
     return False
 
@@ -259,13 +318,12 @@ def is_llm_error_response(resp: Any, max_depth: int = 3, _visited: Optional[Set[
         return True
 
     if isinstance(resp, dict):
-        err_val = resp.get("error") or resp.get("err")
-        if err_val:
-            if isinstance(err_val, (str, dict, list, Exception)):
-                if is_llm_error_response(err_val, max_depth - 1, _visited):
-                    return True
-            else:
-                return True
+        # 结构化 error 字段是最高优先级：有 error/err 就是错误响应，
+        # 不再要求 message 里也带错误关键词（否则 {"error":{"message":"rate limit exceeded"}} 会漏）。
+        if str(resp.get("role") or "").lower() == "err":
+            return True
+        if resp.get("error") or resp.get("err"):
+            return True
 
         code_val = resp.get("status") or resp.get("status_code") or resp.get("code")
         if code_val in HTTP_STATUS_CODES:
