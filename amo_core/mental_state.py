@@ -13,17 +13,27 @@
 * **连续量**：只保留真正影响说话方式的几层——驱动力、关系、生理、关注点；
 * **趋势**：每个连续量带 ↑/→/↓，用快慢两条指数均线比较得出；
 * **输出**：给模型的是一两句**结论**，不是内部状态对象；
-* **自维护**：状态自己随时间衰减、自己落库，模型不需要（也不允许）直接改。
+* **自维护**：状态按 elapsed time 惰性衰减（没有后台线程），只在状态变化
+  达到保存条件时落库；模型不需要（也不允许）直接改。
+
+唯一真源
+--------
+``axes`` 是唯一真实状态；``relation`` 只是从 axes 派生的快照，永远单向
+``axes → relation``。所有轴修改都必须走 :meth:`_set_axis`。
 
 对外接口
 --------
     ms = MentalState(store)      # store 需要 kv_get(key, default) / kv_set(key, value)
     ms.load()
-    ms.tick()                    # 按时间衰减 + 更新趋势
-    ms.observe_legacy(feel)      # 用现有七情六欲读数校准连续量（兼容层，只读）
+    ms.tick()                    # 按 elapsed 惰性衰减 + 重判（不落库）
+    ms.migrate_legacy(feel)      # 只在新库第一次建立时，从七情六欲迁移一次
+    ms.observe_legacy(feel)      # 兼容/调试入口，正常 tick 链上不再调用
     ms.apply("被夸", weight=1.8)  # 事件冲击
-    ms.set_focus("等他下班", ttl=3600)
-    ms.summary()                 # 给模型的 1~2 行（≤ 90 字）
+    ms.bump_axis("stress", 0.05) # 单轴增减（唯一写入口的公开包装）
+    ms.set_focus("等他下班", kind="short")
+    ms.evaluate_state()          # 唯一状态迁移入口（旧名 refresh 仍可用）
+    ms.maybe_save()              # 保存策略：重大变化立即，普通变化 60s 节流
+    ms.summary()                 # 给模型的 1~2 行（≤ 110 字）
     ms.snapshot()                # 给面板的完整状态
 """
 
@@ -43,7 +53,8 @@ except Exception:  # pragma: no cover
 
 
 KV_KEY = "mental_state"
-VERSION = 1
+SCHEMA_VERSION = 2
+VERSION = SCHEMA_VERSION  # 兼容旧字段名
 
 # --------------------------------------------------------------------------
 # 离散情绪状态
@@ -87,8 +98,36 @@ EWMA_SLOW = 0.12
 #: 快线权重
 EWMA_FAST = 0.45
 
-#: 关系阶段推进表
+#: 关系阶段推进表（慢状态：情绪是快状态，别让一次冲突直接把她打回陌生）
 RELATION_STAGES = ("陌生", "熟悉", "亲近", "依恋")
+#: 关系阶段只看「依恋 + 信任 + 安全感」，三样共同决定
+RELATION_WEIGHTS = {"attachment": 0.40, "trust": 0.35, "security": 0.25}
+#: 升级门槛（高）/ 降级门槛（低）：中间 0.40~0.65 是迟滞带，不会来回跳
+RELATION_UP_SCORE = 0.65
+RELATION_DOWN_SCORE = 0.40
+#: 升级还要求信任/安全感过线：依恋很高但毫无安全感，不该升到「依恋」
+RELATION_TRUST_FLOOR = 0.45
+RELATION_SECURITY_FLOOR = 0.45
+#: 降级的另一条路：信任和安全感长期都低
+RELATION_LOW_FLOOR = 0.30
+#: 持续满足条件多久才动（秒）：升级 30 分钟，降级 2 小时
+RELATION_UP_HOLD = 1800.0
+RELATION_DOWN_HOLD = 7200.0
+#: 当前阶段最少待多久（秒）：关系比情绪慢得多
+RELATION_MIN_DWELL = 6 * 3600.0
+
+#: 保存节流（秒）：普通变化 60 秒最多写一次库
+SAVE_THROTTLE = 60.0
+
+#: 关注点 TTL 档位（秒）：短期事件早点退场，重要事件多留一会儿
+FOCUS_TTL = {
+    "short": 15 * 60,
+    "normal": 60 * 60,
+    "important": 3 * 3600,
+    "relation": 24 * 3600,
+}
+#: 关注点 TTL 上限（秒）：再重要的事也不许永久占着「在意」
+FOCUS_MAX_TTL = 24 * 3600
 
 # --------------------------------------------------------------------------
 # 事件冲击表
@@ -97,17 +136,17 @@ RELATION_STAGES = ("陌生", "熟悉", "亲近", "依恋")
 #: 只写「说得清、可复现」的事件；含糊的场景让上层用 weight 缩放即可。
 IMPACTS = {
     # 关系/亲近
-    "被夸": {"valence": 0.10, "joy": 0.10, "attachment": 0.05, "drive.proximity": 0.06},
-    "被关心": {"valence": 0.09, "attachment": 0.09, "stress": -0.06, "drive.proximity": 0.10},
-    "被想念": {"valence": 0.10, "attachment": 0.12, "drive.proximity": 0.12},
+    "被夸": {"valence": 0.10, "joy": 0.10, "attachment": 0.05, "trust": 0.03, "drive.proximity": 0.06},
+    "被关心": {"valence": 0.09, "attachment": 0.09, "stress": -0.06, "security": 0.05, "drive.proximity": 0.10},
+    "被想念": {"valence": 0.10, "attachment": 0.12, "security": 0.04, "drive.proximity": 0.12},
     "撒娇": {"valence": 0.06, "attachment": 0.07, "drive.proximity": 0.10, "drive.expression": 0.08},
-    "陪聊": {"valence": 0.05, "attachment": 0.06, "drive.proximity": 0.08},
+    "陪聊": {"valence": 0.05, "attachment": 0.06, "security": 0.03, "drive.proximity": 0.08},
     # 冲突/受伤
-    "被凶": {"valence": -0.16, "stress": 0.18, "tension": 0.15, "drive.avoidance": 0.12},
-    "被忽视": {"valence": -0.10, "stress": 0.10, "tension": 0.12, "attachment": -0.05},
-    "被冷落": {"valence": -0.13, "stress": 0.12, "tension": 0.16, "attachment": -0.08},
-    "争执": {"valence": -0.15, "stress": 0.20, "arousal": 0.12, "tension": 0.18},
-    "道歉": {"valence": 0.08, "stress": -0.12, "tension": -0.15},
+    "被凶": {"valence": -0.16, "stress": 0.18, "tension": 0.15, "security": -0.10, "trust": -0.05, "drive.avoidance": 0.12},
+    "被忽视": {"valence": -0.10, "stress": 0.10, "tension": 0.12, "attachment": -0.05, "security": -0.08, "drive.avoidance": 0.06},
+    "被冷落": {"valence": -0.13, "stress": 0.12, "tension": 0.16, "attachment": -0.08, "security": -0.10, "drive.avoidance": 0.08},
+    "争执": {"valence": -0.15, "stress": 0.20, "arousal": 0.12, "tension": 0.18, "security": -0.06, "trust": -0.04},
+    "道歉": {"valence": 0.08, "stress": -0.12, "tension": -0.15, "security": 0.06, "trust": 0.05},
     # 生理/日常
     "吃到好吃的": {"valence": 0.10, "hunger": -0.30, "drive.acquisition": 0.05},
     "饿了": {"hunger": 0.18, "stress": 0.06, "valence": -0.04},
@@ -115,8 +154,8 @@ IMPACTS = {
     "休息好": {"fatigue": -0.22, "energy": 0.20, "stress": -0.10},
     # 认知
     "新鲜事": {"valence": 0.05, "arousal": 0.10, "drive.curiosity": 0.15},
-    "被理解": {"valence": 0.11, "stress": -0.10, "attachment": 0.10, "drive.expression": 0.12},
-    "被误会": {"valence": -0.09, "stress": 0.12, "drive.expression": 0.10},
+    "被理解": {"valence": 0.11, "stress": -0.10, "attachment": 0.10, "trust": 0.06, "drive.expression": 0.12},
+    "被误会": {"valence": -0.09, "stress": 0.12, "trust": -0.06, "drive.expression": 0.10},
 }
 
 #: 连续量的初始值
@@ -184,6 +223,10 @@ class MentalState:
         self._now = now or time.time
         self.data = self._blank(self._now())
         self._loaded = False
+        self._fresh = True
+        self._dirty = False
+        self._major = False
+        self._last_save = 0.0
 
     # ------------------------------------------------------------------
     # 基础结构
@@ -194,13 +237,16 @@ class MentalState:
         # 算成负数，情绪永远切不出去（自测踩过）。
         now = int(now if now is not None else time.time())
         return {
-            "version": VERSION,
+            "version": SCHEMA_VERSION,
+            "schema_version": SCHEMA_VERSION,
             "emotion": {"state": CALM, "intensity": 0.32, "since": now, "trend": 0},
             "axes": dict(_AXES_INIT),
             "ewma": dict(_AXES_INIT),
             "drives": {name: DRIVE_BASE for name in DRIVES},
             "relation": {
                 "stage": "亲近",
+                "stage_since": now,
+                "pending": {},
                 "trust": _AXES_INIT["trust"],
                 "attachment": _AXES_INIT["attachment"],
                 "security": _AXES_INIT["security"],
@@ -214,8 +260,12 @@ class MentalState:
                 "sleepiness": _AXES_INIT["sleepiness"],
                 "pain": 0.0,
             },
-            "focus": {"text": "", "until": 0},
-            "meta": {"updated_at": now, "updated_by": "init"},
+            "focus": {"text": "", "until": 0, "kind": ""},
+            "meta": {
+                "updated_at": now,
+                "updated_by": "init",
+                "migrated_from_legacy": "",
+            },
         }
 
     # ------------------------------------------------------------------
@@ -230,20 +280,62 @@ class MentalState:
                 raw = self.store.kv_get(KV_KEY, None)
             except Exception as exc:  # pragma: no cover
                 logger.debug("[amo_ms] 读取心相失败: %s" % exc)
+        if isinstance(raw, str):
+            try:
+                raw = json.loads(raw)
+            except Exception:
+                raw = None
         if isinstance(raw, dict) and raw.get("emotion"):
             self.data = self._merge(self._blank(self._now()), raw)
+            self._fresh = False
+            # v1 数据没有 schema_version：升级时只标一次，不反复迁移
+            try:
+                stored_version = int(raw.get("schema_version") or raw.get("version") or 1)
+            except (TypeError, ValueError):
+                stored_version = 1
+            if stored_version < SCHEMA_VERSION:
+                meta = self.data.setdefault("meta", {})
+                if not meta.get("migrated_from_legacy"):
+                    meta["migrated_from_legacy"] = "stored"
+                self._dirty = True
+        self._sanitize()
+        meta = self.data.get("meta") or {}
+        try:
+            self._last_save = float(meta.get("saved_at") or 0)
+        except (TypeError, ValueError):
+            self._last_save = 0.0
         self._loaded = True
         return self
 
     def save(self):
-        self.data.setdefault("meta", {})["updated_at"] = int(self._now())
-        if self.store is None:
-            return self
-        try:
-            self.store.kv_set(KV_KEY, self.data)
-        except Exception as exc:  # pragma: no cover
-            logger.debug("[amo_ms] 保存心相失败: %s" % exc)
+        now = float(self._now())
+        meta = self.data.setdefault("meta", {})
+        meta["updated_at"] = int(now)
+        meta["saved_at"] = now
+        self.data["version"] = SCHEMA_VERSION
+        self.data["schema_version"] = SCHEMA_VERSION
+        if self.store is not None:
+            try:
+                self.store.kv_set(KV_KEY, self.data)
+            except Exception as exc:  # pragma: no cover
+                logger.debug("[amo_ms] 保存心相失败: %s" % exc)
+        self._dirty = False
+        self._major = False
+        self._last_save = now
         return self
+
+    def maybe_save(self, now=None, force=False):
+        """保存策略：重大变化立即落库；普通变化 60 秒最多一次。
+
+        状态页轮询会调用 tick()，绝不能变成「每次轮询写一次 sqlite」。
+        """
+        now = float(now if now is not None else self._now())
+        if not (force or self._dirty or self._major):
+            return False
+        if not (force or self._major or (now - self._last_save) >= SAVE_THROTTLE):
+            return False
+        self.save()
+        return True
 
     @staticmethod
     def _merge(base, patch):
@@ -256,6 +348,82 @@ class MentalState:
             else:
                 base[key] = value
         return base
+
+    def _sanitize(self):
+        """老数据/损坏数据兜底：缺字段补默认，越界值拉回 0~1。"""
+        data = self.data
+        if not isinstance(data.get("axes"), dict):
+            data["axes"] = dict(_AXES_INIT)
+        for name, default in _AXES_INIT.items():
+            data["axes"][name] = _clamp(data["axes"].get(name, default))
+
+        if not isinstance(data.get("physiology"), dict):
+            data["physiology"] = {}
+        for name in ("energy", "fatigue", "hunger", "sleepiness"):
+            data["physiology"][name] = _clamp(
+                data["physiology"].get(name, data["axes"].get(name, _AXES_INIT[name]))
+            )
+        data["physiology"]["pain"] = _clamp(data["physiology"].get("pain", 0.0))
+
+        if not isinstance(data.get("drives"), dict):
+            data["drives"] = {}
+        for name in DRIVES:
+            data["drives"][name] = _clamp(data["drives"].get(name, DRIVE_BASE))
+
+        emotion = data.get("emotion")
+        if not isinstance(emotion, dict):
+            emotion = {}
+            data["emotion"] = emotion
+        if emotion.get("state") not in EMOTION_STATES:
+            emotion["state"] = CALM
+        emotion["intensity"] = _clamp(emotion.get("intensity", 0.32))
+        try:
+            emotion["since"] = int(emotion.get("since") or self._now())
+        except (TypeError, ValueError):
+            emotion["since"] = int(self._now())
+        emotion["trend"] = int(emotion.get("trend") or 0)
+
+        rel = data.get("relation")
+        if not isinstance(rel, dict):
+            rel = {}
+            data["relation"] = rel
+        if rel.get("stage") not in RELATION_STAGES:
+            rel["stage"] = "亲近"
+        try:
+            rel["stage_since"] = int(rel.get("stage_since") or self._now())
+        except (TypeError, ValueError):
+            rel["stage_since"] = int(self._now())
+        if not isinstance(rel.get("pending"), dict):
+            rel["pending"] = {}
+        # relation 只是快照：永远从 axes 派生，禁止反向同步
+        for name in ("trust", "attachment", "security", "tension"):
+            rel[name] = _clamp(data["axes"].get(name, _AXES_INIT[name]))
+        rel["trend"] = int(rel.get("trend") or 0)
+
+        if not isinstance(data.get("ewma"), dict):
+            data["ewma"] = dict(data["axes"])
+        for name, value in data["axes"].items():
+            data["ewma"][name] = _clamp(data["ewma"].get(name, value))
+
+        focus = data.get("focus")
+        if not isinstance(focus, dict):
+            data["focus"] = {"text": "", "until": 0, "kind": ""}
+        else:
+            focus["text"] = str(focus.get("text") or "")[:24]
+            try:
+                focus["until"] = int(focus.get("until") or 0)
+            except (TypeError, ValueError):
+                focus["until"] = 0
+            focus.setdefault("kind", "")
+
+        data.setdefault("meta", {})
+        data["version"] = SCHEMA_VERSION
+        data["schema_version"] = SCHEMA_VERSION
+
+    @property
+    def fresh(self):
+        """True = 库里还没有可用的心相数据（本次新建）。"""
+        return self._fresh
 
     # ------------------------------------------------------------------
     # 读数
@@ -273,20 +441,82 @@ class MentalState:
             node = node[part]
         return node
 
-    def _set_axis(self, name, value):
-        self.data["axes"][name] = _clamp(value)
+    # ------------------------------------------------------------------
+    # 写入口：所有轴/驱动力修改都只能走这里
+    # ------------------------------------------------------------------
+    def _set_axis(self, name, value, epsilon=1e-4):
+        if name not in self.data["axes"]:
+            return False
+        old = self.data["axes"].get(name, 0.5)
+        new = _clamp(value)
+        try:
+            changed = abs(new - float(old)) >= epsilon
+        except (TypeError, ValueError):
+            changed = True
+        if not changed:
+            return False
+        self.data["axes"][name] = new
         if name in self.data["physiology"]:
-            self.data["physiology"][name] = _clamp(value)
-        if name in ("trust", "attachment", "security", "tension"):
-            self.data["relation"][name] = _clamp(value)
+            self.data["physiology"][name] = new
+        self._dirty = True
+        return True
+
+    def _set_drive(self, name, value, epsilon=1e-4):
+        if name not in self.data["drives"]:
+            return False
+        old = self.data["drives"].get(name, DRIVE_BASE)
+        new = _clamp(value)
+        try:
+            changed = abs(new - float(old)) >= epsilon
+        except (TypeError, ValueError):
+            changed = True
+        if not changed:
+            return False
+        self.data["drives"][name] = new
+        self._dirty = True
+        return True
+
+    def bump_axis(self, name, delta):
+        """单轴增减：给兼容层/事件层用的公开包装（内部走 _set_axis）。"""
+        try:
+            delta = float(delta)
+        except (TypeError, ValueError):
+            return False
+        if not delta:
+            return False
+        return self._set_axis(name, self.data["axes"].get(name, 0.5) + delta)
+
+    def bump_drive(self, name, delta):
+        try:
+            delta = float(delta)
+        except (TypeError, ValueError):
+            return False
+        if not delta:
+            return False
+        return self._set_drive(name, self.data["drives"].get(name, DRIVE_BASE) + delta)
+
+    def _sync_relation_snapshot(self):
+        """axes → relation 单向镜像；relation 永远不是真源。"""
+        rel = self.data.setdefault("relation", {})
+        for name in ("trust", "attachment", "security", "tension"):
+            rel[name] = _clamp(self.data["axes"].get(name, _AXES_INIT[name]))
+        return rel
 
     # ------------------------------------------------------------------
-    # 时间推进：衰减 + 趋势
+    # 时间推进：惰性衰减 + 趋势
     # ------------------------------------------------------------------
     def tick(self, now=None):
+        """按 elapsed time 衰减。不启动任何后台线程，也不在这里落库。"""
         now = float(now if now is not None else self._now())
         meta = self.data.setdefault("meta", {})
-        last = float(meta.get("ticked_at") or meta.get("updated_at") or now)
+        try:
+            last = float(meta.get("ticked_at") or meta.get("updated_at") or now)
+        except (TypeError, ValueError):
+            last = now
+        if last > now + 1:
+            # 时间被回拨：别让停留时间/半衰期算成负数
+            last = now
+            meta["ticked_at"] = now
         elapsed = max(0.0, now - last)
         if elapsed > 0:
             axes = self.data["axes"]
@@ -297,75 +527,158 @@ class MentalState:
             }
             for name, target in rest.items():
                 if name in axes:
-                    axes[name] = _clamp(_half_life_toward(axes[name], target, elapsed, 1800.0))
+                    self._set_axis(name, _half_life_toward(axes[name], target, elapsed, 1800.0))
             # 愉悦慢慢回中位（好心情不会一直持续，坏心情也会过去）
-            axes["valence"] = _clamp(_half_life_toward(axes["valence"], 0.55, elapsed, 3600.0))
+            self._set_axis("valence", _half_life_toward(axes["valence"], 0.55, elapsed, 3600.0))
             # 依恋也会淡（半衰期长得多）：不然两小时后她还挂在「依恋」上
-            axes["attachment"] = _clamp(_half_life_toward(axes["attachment"], 0.55, elapsed, 7200.0))
-            self.data["relation"]["attachment"] = axes["attachment"]
+            self._set_axis("attachment", _half_life_toward(axes["attachment"], 0.55, elapsed, 7200.0))
 
             # 驱动力回落
             for name in DRIVES:
-                self.data["drives"][name] = _clamp(
+                self._set_drive(
+                    name,
                     _half_life_toward(self.data["drives"].get(name, DRIVE_BASE),
-                                      DRIVE_BASE, elapsed, DRIVE_HALF_LIFE)
+                                      DRIVE_BASE, elapsed, DRIVE_HALF_LIFE),
                 )
 
             # 情绪强度回落
             emotion = self.data["emotion"]
-            emotion["intensity"] = _clamp(
-                _half_life_toward(emotion.get("intensity", 0.35),
-                                  INTENSITY_FLOOR, elapsed, INTENSITY_HALF_LIFE)
+            old_intensity = float(emotion.get("intensity", 0.35))
+            new_intensity = _clamp(
+                _half_life_toward(old_intensity, INTENSITY_FLOOR, elapsed, INTENSITY_HALF_LIFE)
             )
+            if abs(new_intensity - old_intensity) >= 0.01:
+                emotion["intensity"] = new_intensity
+                self._dirty = True
 
             # 生理同步到 axes（能量/饥饿等由适配器写 physiology）
             for name in ("energy", "fatigue", "hunger", "sleepiness"):
                 if name in self.data["physiology"]:
-                    axes[name] = _clamp(self.data["physiology"][name])
+                    self._set_axis(name, self.data["physiology"][name])
 
-        # 关注点过期
-        focus = self.data.get("focus") or {}
-        if focus.get("until") and now >= float(focus["until"]):
-            self.data["focus"] = {"text": "", "until": 0}
-
-        self._update_trend()
-        # 衰减完要重新判定：不然两小时后她还挂在「依恋」上，只是强度归零
-        self.refresh(now=now, decayed=True)
+        self._expire_focus(now)
+        self.evaluate_state(now=now, decayed=True)
         meta["ticked_at"] = now
         meta["updated_at"] = int(now)
         return self
 
+    def _expire_focus(self, now=None):
+        """关注点必须真正过期，不能几个小时后还占着「在意」。"""
+        now = float(now if now is not None else self._now())
+        focus = self.data.get("focus") or {}
+        if focus.get("until") and now >= float(focus["until"]):
+            self.data["focus"] = {"text": "", "until": 0, "kind": ""}
+            self._dirty = True
+            return True
+        return False
+
+    def _focus_text(self, now=None):
+        now = float(now if now is not None else self._now())
+        focus = self.data.get("focus") or {}
+        text = str(focus.get("text") or "")
+        if not text:
+            return ""
+        if focus.get("until") and now >= float(focus["until"]):
+            self._expire_focus(now)
+            return ""
+        return text
+
     def _update_trend(self):
         axes = self.data["axes"]
-        ewma = self.data.setdefault("ewma", dict(axes))
-        for name, value in axes.items():
-            fast = ewma.get(name, value)
-            fast = fast + (value - fast) * EWMA_FAST
-            ewma[name] = fast
+        meta = self.data.setdefault("meta", {})
+        # 同一次消息里 refresh/evaluate 可能被调用好几次：axes 没变就别重复推 EWMA，
+        # 否则快线会被同一条状态反复“喂”到立刻收敛，趋势箭头永远指向 →。
+        src = json.dumps(axes, sort_keys=True)
+        if src != meta.get("trend_src"):
+            ewma = self.data.setdefault("ewma", dict(axes))
+            for name, value in axes.items():
+                fast = ewma.get(name, value)
+                ewma[name] = fast + (value - fast) * EWMA_FAST
+            meta["trend_src"] = src
         # 情绪趋势：用愉悦 + 激活的合成比较
         emotion = self.data["emotion"]
         composite = axes["valence"] * 0.7 + axes["arousal"] * 0.3
-        slow = ewma.get("valence", axis_default(axes, "valence")) * 0.7 + ewma.get("arousal", axis_default(axes, "arousal")) * 0.3
+        slow = (
+            self.data.get("ewma", {}).get("valence", axes["valence"]) * 0.7
+            + self.data.get("ewma", {}).get("arousal", axes["arousal"]) * 0.3
+        )
         delta = composite - slow
         emotion["trend"] = 1 if delta > TREND_DEADBAND else (-1 if delta < -TREND_DEADBAND else 0)
         rel = self.data["relation"]
-        rel_delta = axes["attachment"] - ewma.get("attachment", axes["attachment"])
+        rel_delta = axes["attachment"] - self.data.get("ewma", {}).get(
+            "attachment", axes["attachment"]
+        )
         rel["trend"] = 1 if rel_delta > TREND_DEADBAND else (-1 if rel_delta < -TREND_DEADBAND else 0)
-        self._update_relation_stage()
 
-    def _update_relation_stage(self):
-        rel = self.data["relation"]
-        score = rel["attachment"] * 0.5 + rel["trust"] * 0.3 + rel["security"] * 0.2 - rel["tension"] * 0.3
+    # ------------------------------------------------------------------
+    # 关系阶段（慢状态，多维度 + 迟滞）
+    # ------------------------------------------------------------------
+    def relation_score(self):
+        """关系阶段分数：依恋 40% + 信任 35% + 安全感 25%。"""
+        axes = self.data["axes"]
+        return sum(axes.get(name, _AXES_INIT[name]) * weight
+                   for name, weight in RELATION_WEIGHTS.items())
+
+    def _update_relation_stage(self, now):
+        rel = self._sync_relation_snapshot()
+        axes = self.data["axes"]
+        score = self.relation_score()
+        rel["score"] = round(score, 3)
         current = rel.get("stage") or "亲近"
+        if current not in RELATION_STAGES:
+            current = "亲近"
+            rel["stage"] = current
+            rel["stage_since"] = int(now)
+        index = RELATION_STAGES.index(current)
         try:
-            index = RELATION_STAGES.index(current)
-        except ValueError:
-            index = 1
-        if score >= 0.72 and index < 3:
-            index += 1
-        elif score <= 0.40 and index > 0 and current != RELATION_STAGES[index]:
-            index -= 1
-        rel["stage"] = RELATION_STAGES[max(0, min(len(RELATION_STAGES) - 1, index))]
+            stage_since = float(rel.get("stage_since") or now)
+        except (TypeError, ValueError):
+            stage_since = now
+        if stage_since > now + 1:  # 时间回拨
+            stage_since = now
+            rel["stage_since"] = int(now)
+
+        target = index
+        if (
+            index < len(RELATION_STAGES) - 1
+            and score >= RELATION_UP_SCORE
+            and axes.get("trust", 0.0) >= RELATION_TRUST_FLOOR
+            and axes.get("security", 0.0) >= RELATION_SECURITY_FLOOR
+        ):
+            target = index + 1
+        elif index > 0 and (
+            score <= RELATION_DOWN_SCORE
+            or (
+                axes.get("trust", 1.0) <= RELATION_LOW_FLOOR
+                and axes.get("security", 1.0) <= RELATION_LOW_FLOOR
+            )
+        ):
+            target = index - 1
+
+        if target == index:
+            rel["pending"] = {}
+            return False
+
+        pending = rel.get("pending") or {}
+        try:
+            pending_since = float(pending.get("since") or 0)
+        except (TypeError, ValueError):
+            pending_since = 0.0
+        if pending.get("to") != target or pending_since > now + 1:
+            rel["pending"] = {"to": target, "since": int(now)}
+            return False
+
+        hold = RELATION_UP_HOLD if target > index else RELATION_DOWN_HOLD
+        if (now - pending_since) < hold:
+            return False
+        if (now - stage_since) < RELATION_MIN_DWELL:
+            return False
+
+        rel["stage"] = RELATION_STAGES[target]
+        rel["stage_since"] = int(now)
+        rel["stage_reason"] = "up" if target > index else "down"
+        rel["pending"] = {}
+        return True
 
     # ------------------------------------------------------------------
     # 事件冲击
@@ -380,24 +693,25 @@ class MentalState:
         for path, delta in table.items():
             change = delta * factor
             if path.startswith("drive."):
-                name = path.split(".", 1)[1]
-                if name in self.data["drives"]:
-                    self.data["drives"][name] = _clamp(self.data["drives"][name] + change)
+                self.bump_drive(path.split(".", 1)[1], change)
                 continue
             if path == "joy":
-                self._set_axis("valence", self.data["axes"]["valence"] + change)
+                self.bump_axis("valence", change)
                 continue
-            if path in self.data["axes"]:
-                self._set_axis(path, self.data["axes"][path] + change)
+            self.bump_axis(path, change)
         self.data["meta"]["updated_at"] = int(now)
         self.data["meta"]["last_event"] = str(event)
-        self.refresh(now=now)
+        self.evaluate_state(now=now)
+        self.maybe_save(now=now)
         return self
 
-    def observe_legacy(self, feel):
-        """用现有七情六欲读数校准连续量（兼容层：只读旧数据，不改旧数据）。"""
+    # ------------------------------------------------------------------
+    # 旧七情六欲：只做兼容 / 迁移，不在正常运行期重复灌入
+    # ------------------------------------------------------------------
+    def _legacy_axes(self, feel):
+        """把旧七情六欲读数投影成心相连续量（只做一次坐标换算）。"""
         if not isinstance(feel, dict) or not feel:
-            return self
+            return {}
 
         def num(key, default=50.0):
             try:
@@ -417,23 +731,54 @@ class MentalState:
         fear = rel("fear")
         love = rel("love", 0.1)
         surprise = rel("surprise")
-        valence = _clamp(0.5 + (joy * 0.8 + love * 0.3 + surprise * 0.1)
-                         - (sadness * 0.7 + anger * 0.6 + fear * 0.5))
+        valence = _clamp(
+            0.5 + (joy * 0.8 + love * 0.3 + surprise * 0.1)
+            - (sadness * 0.7 + anger * 0.6 + fear * 0.5)
+        )
         arousal = _clamp(0.30 + anger * 0.30 + fear * 0.25 + surprise * 0.30 + joy * 0.15)
         stress = _clamp(0.18 + anger * 0.45 + fear * 0.40 + sadness * 0.30)
         attachment = _clamp(0.40 + love * 0.55)
+        return {
+            "valence": valence,
+            "arousal": arousal,
+            "stress": stress,
+            "attachment": attachment,
+            # 生理是事实，旧读数 0~100
+            "energy": _clamp(num("energy", 60.0) / 100.0),
+            "hunger": _clamp(num("hunger", 50.0) / 100.0),
+        }
+
+    def observe_legacy(self, feel, now=None):
+        """兼容/调试：用旧读数校准连续量。
+
+        正常运行期**不再**从 mental_tick 调用它；迁移只走 migrate_legacy 一次。
+        """
+        values = self._legacy_axes(feel)
+        if not values:
+            return self
         axes = self.data["axes"]
-        # 观测融合：不直接覆盖，避免旧系统的噪声把她一把拽走
-        axes["valence"] = _clamp(axes["valence"] * 0.6 + valence * 0.4)
-        axes["arousal"] = _clamp(axes["arousal"] * 0.6 + arousal * 0.4)
-        axes["stress"] = _clamp(axes["stress"] * 0.6 + stress * 0.4)
-        axes["attachment"] = _clamp(axes["attachment"] * 0.7 + attachment * 0.3)
-        axes["energy"] = _clamp(num("energy", 60.0) / 100.0)
-        axes["hunger"] = _clamp(num("hunger", 50.0) / 100.0)
-        self.data["physiology"]["energy"] = axes["energy"]
-        self.data["physiology"]["hunger"] = axes["hunger"]
-        self.refresh()
+        for name in ("valence", "arousal", "stress"):
+            self._set_axis(name, axes[name] * 0.6 + values[name] * 0.4)
+        self._set_axis("attachment", axes["attachment"] * 0.7 + values["attachment"] * 0.3)
+        self._set_axis("energy", values["energy"])
+        self._set_axis("hunger", values["hunger"])
+        self.evaluate_state(now=now)
         return self
+
+    def migrate_legacy(self, feel, now=None):
+        """新库第一次建立时，从旧七情六欲迁移一次；之后永不重复。"""
+        meta = self.data.setdefault("meta", {})
+        if meta.get("migrated_from_legacy"):
+            return False
+        now = float(now if now is not None else self._now())
+        values = self._legacy_axes(feel)
+        for name, value in values.items():
+            self._set_axis(name, value)
+        meta["migrated_from_legacy"] = "legacy" if values else "none"
+        meta["migrated_at"] = int(now)
+        self.evaluate_state(now=now)
+        self.maybe_save(now=now, force=True)
+        return bool(values)
 
     def set_physiology(self, **values):
         """生理适配器写入（能量/疲劳/饥饿/睡意/疼痛，0~1 或 0~100）。"""
@@ -446,23 +791,35 @@ class MentalState:
                 continue
             if number > 1.0:
                 number /= 100.0
-            self.data["physiology"][name] = _clamp(number)
-            if name in self.data["axes"]:
-                self.data["axes"][name] = _clamp(number)
+            self._set_axis(name, number)
         return self
 
-    def set_focus(self, text, ttl=3600, now=None):
-        """她现在在意什么（等他下班/在改代码/刚吵完架）。ttl 秒后自动过期。"""
+    def set_focus(self, text, ttl=None, kind="normal", now=None):
+        """她现在在意什么（等他下班/在改代码/刚吵完架）。到点自动过期。
+
+        ``kind`` 取 short(15 分钟)/normal(1 小时)/important(3 小时)/relation(24 小时)；
+        显式给 ``ttl`` 时以 ttl 为准，但一律不超过 FOCUS_MAX_TTL。
+        """
         text = str(text or "").strip()
-        if not text:
-            self.data["focus"] = {"text": "", "until": 0}
-            return self
         now = float(now if now is not None else self._now())
-        self.data["focus"] = {"text": text[:24], "until": int(now + max(60, int(ttl)))}
+        if not text:
+            if (self.data.get("focus") or {}).get("text"):
+                self.data["focus"] = {"text": "", "until": 0, "kind": ""}
+                self._dirty = True
+            return self
+        if ttl is None:
+            ttl = FOCUS_TTL.get(str(kind or "normal"), FOCUS_TTL["normal"])
+        try:
+            ttl = int(ttl)
+        except (TypeError, ValueError):
+            ttl = FOCUS_TTL["normal"]
+        ttl = max(60, min(FOCUS_MAX_TTL, ttl))
+        self.data["focus"] = {"text": text[:24], "until": int(now + ttl), "kind": str(kind or "")}
+        self._dirty = True
         return self
 
     # ------------------------------------------------------------------
-    # 状态判定（迟滞）
+    # 状态判定（唯一迁移入口，迟滞）
     # ------------------------------------------------------------------
     def _scores(self):
         a = self.data["axes"]
@@ -494,11 +851,12 @@ class MentalState:
         dev = sum(devs) / max(1, len(devs))
         return _clamp(0.16 + dev * 2.4)
 
-    def refresh(self, now=None, decayed=False):
-        """根据连续量决定「还是不是这个情绪」——带门槛和最小停留时间。
+    def evaluate_state(self, now=None, decayed=False):
+        """唯一状态迁移入口：当前状态 → 候选 → 门槛 → 停留 → 是否迁移。
 
         ``decayed=True`` 表示这次是时间推进触发的重判（不是新事件），
         只有「明显该换了」才动，避免光靠衰减把状态甩来甩去。
+        强刺激（分数差 ≥ STRONG_BREAK）仍然可以穿透停留期。
         """
         now = float(now if now is not None else self._now())
         scores = self._scores()
@@ -508,13 +866,21 @@ class MentalState:
         ranked = sorted(scores.items(), key=lambda kv: kv[1], reverse=True)
         best_state, best_score = ranked[0]
         second_score = ranked[1][1] if len(ranked) > 1 else 0.0
-        since = float(emotion.get("since") or 0)
+        try:
+            since = float(emotion.get("since") or 0)
+        except (TypeError, ValueError):
+            since = 0.0
+        if since > now + 1:  # 时间回拨
+            since = now
+            emotion["since"] = int(now)
         dwell = now - since if since else 1e9
         margin = SWITCH_MARGIN if not decayed else SWITCH_MARGIN * 1.6
         # 强刺激可以穿透最小停留时间（一句狠话确实能当场翻脸）；
         # 反过来，强度已经落到底、又该回平静时，也允许立刻退场。
         strong = (best_score - current_score) >= STRONG_BREAK
-        release = (current != CALM and best_state == CALM and self._intensity() <= RELEASE_INTENSITY)
+        release = (
+            current != CALM and best_state == CALM and self._intensity() <= RELEASE_INTENSITY
+        )
         can_switch = best_state != current and (
             (best_score >= current_score + margin and dwell >= MIN_DWELL) or strong or release
         )
@@ -522,16 +888,28 @@ class MentalState:
             emotion["state"] = best_state
             emotion["since"] = int(now)
             emotion["switch_reason"] = "decay" if decayed else "event"
+            self._dirty = True
+            self._major = True
         target_intensity = self._intensity()
         # 平滑一下，别让强度跟着单次事件跳
         blend = 0.55 if decayed else 0.45
-        emotion["intensity"] = _clamp(
-            emotion.get("intensity", 0.3) * blend + target_intensity * (1.0 - blend)
-        )
+        old_intensity = float(emotion.get("intensity", 0.3))
+        new_intensity = _clamp(old_intensity * blend + target_intensity * (1.0 - blend))
+        if abs(new_intensity - old_intensity) >= 0.02:
+            self._dirty = True
+        emotion["intensity"] = new_intensity
         emotion["score"] = round(scores.get(emotion["state"], best_score), 3)
         emotion["margin"] = round(best_score - second_score, 3)
+        self._sync_relation_snapshot()
+        if self._update_relation_stage(now):
+            self._dirty = True
+            self._major = True
         self._update_trend()
         return self
+
+    #: 旧名字：外部/测试还在用 refresh()
+    def refresh(self, now=None, decayed=False):
+        return self.evaluate_state(now=now, decayed=decayed)
 
     # ------------------------------------------------------------------
     # 对外结论
@@ -571,7 +949,7 @@ class MentalState:
                 parts.append(words)
 
         if with_focus:
-            focus = (self.data.get("focus") or {}).get("text")
+            focus = self._focus_text()
             if focus:
                 parts.append("在意：%s" % focus)
 
@@ -595,6 +973,7 @@ class MentalState:
         data = json.loads(json.dumps(self.data, ensure_ascii=False))
         data["summary"] = self.summary()
         data["scores"] = {name: round(score, 3) for name, score in self._scores().items()}
+        data["schema_version"] = SCHEMA_VERSION
         return data
 
     def signature(self):

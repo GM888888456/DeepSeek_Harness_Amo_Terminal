@@ -185,13 +185,12 @@ class HumanState:
                 return 0.0
 
         ms.tick()
-        axes = ms.data["axes"]
         k = self.MENTAL_STEP_SCALE
 
         def push(name, delta):
             if delta:
                 step = max(-self.MENTAL_STEP_CAP, min(self.MENTAL_STEP_CAP, delta * k))
-                axes[name] = clamp(float(axes.get(name, 0.5)) + step, 0.0, 1.0)
+                ms.bump_axis(name, step)
 
         push("valence",
              get("joy") + get("surprise") * 0.3
@@ -214,19 +213,12 @@ class HumanState:
         ):
             delta = get(dim)
             if delta:
-                drives = ms.data["drives"]
                 step = max(-self.MENTAL_STEP_CAP, min(self.MENTAL_STEP_CAP, delta * gain * k))
-                drives[drive] = clamp(float(drives.get(drive, 0.3)) + step, 0.0, 1.0)
+                ms.bump_drive(drive, step)
 
-        ms.refresh()
-        # 落库节流：情绪状态没变就 60 秒写一次，别把 sqlite 写成日志
-        import time as _time
-        now = _time.time()
-        changed = ms.data["emotion"].get("state") != getattr(self, "_mental_last_state", None)
-        if changed or (now - float(getattr(self, "_mental_saved_at", 0) or 0)) >= 60:
-            ms.save()
-            self._mental_last_state = ms.data["emotion"].get("state")
-            self._mental_saved_at = now
+        # 保存策略在 MentalState 内部：重大变化立即、普通变化 60s 节流
+        ms.evaluate_state()
+        ms.maybe_save()
         return ms
 
     #: 这个人能搅动她多少：越亲近/越对立越大，陌生人几乎不动。
@@ -306,6 +298,12 @@ class HumanState:
         try:
             ms = MentalState(self.db)
             ms.load()
+            if getattr(ms, "fresh", False):
+                # 旧库升级：只在新库第一次建立时迁移一次，之后不再重复
+                try:
+                    ms.migrate_legacy(self.feel_snapshot())
+                except Exception as exc:
+                    logger.debug("[amo] 心相旧数据迁移跳过: %s" % exc)
         except Exception as exc:
             logger.debug("[amo] 心相初始化失败: %s" % exc)
             return None
@@ -313,22 +311,26 @@ class HumanState:
         return ms
 
     def mental_tick(self, feel=None):
-        """推进心相：衰减 → 吃旧情绪读数 → 同步生理 → 重判 → 落库。"""
+        """推进心相：惰性衰减 → 同步生理 → 重判 → 按需落库。
+
+        正常运行期不再把 feel 灌进连续量：事件走 feel_bump → _mental_bump，
+        旧读数只在建库迁移时用一次，否则同一个事件会被算两遍。
+        """
         ms = self.mental()
         if ms is None:
             return None
         try:
             ms.tick()
-            if feel:
-                ms.observe_legacy(feel)
+            if feel and not (ms.data.get("meta") or {}).get("migrated_from_legacy"):
+                ms.migrate_legacy(feel)
             info = self.physiology_info() or {}
             ms.set_physiology(
                 energy=info.get("energy"),
                 fatigue=info.get("fatigue"),
                 hunger=info.get("hunger_drive"),
             )
-            ms.refresh()
-            ms.save()
+            ms.evaluate_state()
+            ms.maybe_save()
         except Exception as exc:
             logger.debug("[amo] 心相推进失败: %s" % exc)
         return ms
@@ -345,7 +347,7 @@ class HumanState:
             return {}
 
     def mental_text(self, feel=None):
-        """给提示词的一两行结论（还没接进 prompt，先备着）。"""
+        """给提示词的一两行结论（context.py 的【心情】行）。"""
         ms = self.mental_tick(feel)
         if ms is None:
             return ""
@@ -362,7 +364,6 @@ class HumanState:
         try:
             ms.tick()
             ms.apply(event, weight=weight)
-            ms.save()
         except Exception as exc:
             logger.debug("[amo] 心相事件写入失败: %s" % exc)
         return ms
