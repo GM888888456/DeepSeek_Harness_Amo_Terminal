@@ -875,7 +875,7 @@ class ContextMixin:
                         continue
                     who = str(row.get("name") or row.get("sender") or row.get("nick") or "").strip()
                     if str(row.get("role") or "") in ("assistant", "bot"):
-                        who = "你"
+                        who = self_name
                     elif not who:
                         who = "群友"
                     flow.append("- %s：%s" % (who, content[:40]))
@@ -1028,16 +1028,17 @@ class ContextMixin:
         if time_text:
             parts.append(time_text)
         # 私聊最近几句（含她自己说过的话）：防止「刚说完就不认」
-        if render_recent_block is not None:
+        if render_recent_block is not None and not is_group:
+            # 群聊的历史已经由上面的【刚才谁在跟谁说话】给过一份，别再重复注入
             try:
-                rows_now = self._recent(umo, 3 if is_group else 4)
+                rows_now = self._recent(umo, 4)
                 body_now = (event.message_str or "").strip()
                 rows_now = [
                     row for row in rows_now
                     if not (str(row.get("role")) == "user"
                             and str(row.get("content") or "").strip() == body_now)
                 ]
-                keep = 2 if is_group else 3
+                keep = 3
                 recent_text = render_recent_block(rows_now[-keep:], "你", keep)
             except Exception:
                 recent_text = ""
