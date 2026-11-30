@@ -92,3 +92,17 @@
 - 阶段六：`tests/test_regex_audit_regressions.py` 覆盖正常人格、Action Library、括号旁白、健康信号；全量 `pytest -q tests` 182 passed。
 - 提交：`c126b87`、`ed6c7b9` 已推送 main。
 - 仍未动：`voice_guard.py` 67 条风格规则、`text_clean.py` 旧 META 规则、`human_state.py` 情绪词表；下一轮只加误伤用例，不扩规则。
+
+## 8. 旧规则误伤收窄（2026-12-01）
+
+- `text_clean._META_SELF_TALK_RE`：不再因为「我要回家 / 我得回去了 / 我要回去上班」里的
+  `回` 就判内心独白；只有 `回/接/答 + 一句/消息/这条/这句/话头` 才算。
+- `text_clean._META_SELF_TALK_RE` 的「这轮/这次」分支要求后面接
+  `判断/决定/回/接/说/不/看看/怎么/该不该/要不要`，不再吞「这次我要去杭州」。
+- `text_clean._META_PLAN_ONLY_RE` 只认 `回/答 + 一句/话`，不再吞
+  「他问我路怎么走，我只能说不知道」。
+- `text_clean._META_PAREN_NARRATION_RE` 去掉「他/她说」这一支；括号里是引语
+  （`（他说“晚安”）`）不再按动作括号/旁白吞掉；真正的「不插话/我该/这轮」仍然拦。
+- `voice_guard` 删除/收窄：`我记住了`、`我不拦你`、`不添乱就行`、`接这条就行`
+  不再被整条换掉；`这轮只回这一条` 仍按内部设定拦截。
+- 回归语料从 7 条扩到 19 条，加 3 条内部语句必须拦截；`pytest -q tests` **183 passed**。

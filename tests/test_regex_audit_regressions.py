@@ -18,6 +18,18 @@ NORMAL = (
     "我有点半信半疑。",
     "吃瓜也挺有意思的。",
     "我想回复你，但是刚才有点忙。",
+    "我得回去了。",
+    "我要回家。",
+    "我要回去上班了。",
+    "这次我要去杭州。",
+    "他问我路怎么走，我只能说不知道。",
+    "我记住了。",
+    "我不拦你。",
+    "不添乱就行。",
+    "接这条就行。",
+    "你睡吧，我陪着你。",
+    "你这句话，我可记着了。",
+    "（他说“晚安”）",
 )
 
 
@@ -66,3 +78,14 @@ def test_parenthetical_internal_note_is_action_library_leak():
     text = "（追说\"鱼八股\"，我在睡觉，看一眼就行。）"
     assert is_action_library_leak(text)
     assert not is_action_library_leak("（他说“晚安”）")
+
+
+def test_internal_meta_phrases_still_blocked():
+    for text in (
+        "我该接他这句",
+        "他说的故障我只能回一句我这边正常",
+        "（他在跟别人打招呼呢，我就不插话了）",
+    ):
+        clean, hits = strip_meta_monologue(text)
+        assert clean == "", (text, clean, hits)
+        assert hits
