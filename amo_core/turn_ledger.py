@@ -20,6 +20,12 @@ import re
 import time
 
 #: 区块名 → 中文标签（日志里好认）
+#: 分层口径（与 context_budget.LAYER_ORDER 对齐）：每轮的实际花费按这六层看
+LAYER_SECTIONS = (
+    ("core", "常驻"), ("state", "状态"), ("memory", "记忆"),
+    ("task", "任务"), ("dialogue", "对话"), ("tools", "工具"),
+)
+
 SECTIONS = {
     "persona": "人格核心",
     "archive": "档案原文",
@@ -45,6 +51,18 @@ _PREFIX_MAP = (
 
 #: JSONL 保留多少行（够复盘一个礼拜）
 MAX_LINES = 3000
+
+
+def layer_of(part):
+    """按 ContextBudget 的口径分层；导入失败返回 None（退回旧的 classify）。"""
+    try:
+        try:
+            from .context_budget import ContextBudget
+        except ImportError:
+            from context_budget import ContextBudget  # type: ignore
+        return ContextBudget.layer_of(part)
+    except Exception:
+        return None
 
 
 def classify(part: str, index: int = 0) -> str:
@@ -81,20 +99,53 @@ class TurnLedger:
     _MARKERS = (("档案原文", "archive"), ("世界观", "world"), ("此刻状态", "state"),
                 ("记忆", "memory"), ("关系", "relation"))
 
-    def add_text(self, text) -> dict:
-        """把拼好的整段 body 按【标记】拆开分别计数。"""
+    def add_text(self, text, layer=False) -> dict:
+        """把拼好的整段 body 按【标记】拆开分别计数。
+
+        ``layer=True`` 时用 ContextBudget 的分层口径（core/state/memory/task/dialogue），
+        这样线上那一份账本直接看得出「钱花在哪一层」。
+        """
         for chunk in re.split(r"(?=【)", str(text or "")):
             if not chunk.strip():
                 continue
             section = "other"
             if chunk.startswith("【") and "】" in chunk:
                 name = chunk[1:chunk.find("】")]
-                for key, target in self._MARKERS:
-                    if key in name:
-                        section = target
-                        break
+                if layer:
+                    section = layer_of(chunk) or "other"
+                else:
+                    for key, target in self._MARKERS:
+                        if key in name:
+                            section = target
+                            break
             self.add(section, chunk)
         return self.sections
+
+    def add_layers(self, parts) -> dict:
+        """按分层口径给 system_parts 记账。"""
+        for part in list(parts or []):
+            self.add(layer_of(part) or "other", part)
+        return self.sections
+
+    #: 句级去重：同一条规则被两处各写一遍 = 重复规则（目标恒为 0）
+    def duplicates(self, parts, min_chars=12):
+        seen = set()
+        dups = []
+        for part in list(parts or []):
+            for raw in re.split(r"[。；\n]", str(part or "")):
+                sentence = re.sub(r"\s+", "", raw)
+                if len(sentence) < min_chars:
+                    continue
+                if sentence in seen:
+                    dups.append((sentence[:24], len(sentence)))
+                else:
+                    seen.add(sentence)
+        return dups
+
+    def duplicate_extra(self, parts) -> dict:
+        """给 log()/JSONL 用的重复规则统计。"""
+        dups = self.duplicates(parts)
+        return {"dup_rules": len(dups), "dup_chars": sum(size for _text, size in dups)}
 
     def total(self) -> int:
         return sum(self.sections.values())
@@ -117,6 +168,8 @@ class TurnLedger:
         payload = self.as_dict(umo, extra)
         line = " ".join("%s=%d" % (SECTIONS.get(k, k), v)
                         for k, v in sorted(payload["chars"].items()))
+        if extra and extra.get("dup_chars"):
+            line += " 重复规则=%d字/%d条" % (extra.get("dup_chars"), extra.get("dup_rules", 0))
         if logger is not None:
             try:
                 logger.info("[amo] 本轮注入 %d 字（%s）" % (payload["chars_total"], line))

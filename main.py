@@ -2780,7 +2780,7 @@ class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, Repl
                 except Exception:
                     from amo_core.turn_ledger import TurnLedger  # type: ignore
                 _ledger = TurnLedger(self._turn_ledger_path())
-                _ledger.add_text(body)
+                _ledger.add_text(body, layer=True)
                 _ledger.log(logger, umo=getattr(event, "unified_msg_origin", "") or "")
             except Exception as _lg_exc:
                 logger.debug("[amo] 注入账本失败: %s" % _lg_exc)
