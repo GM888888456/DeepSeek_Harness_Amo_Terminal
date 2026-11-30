@@ -3263,6 +3263,23 @@ class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, Repl
             result = event.get_result()
             if not result or not result.chain:
                 return
+            # 2026-12-01：provider / agent runner 报错也走这条出口。
+            # agent runner 在 role == "err" 分支直接 return，on_llm_response
+            # 钩子不触发，第二层守卫看不到它；再放到 is_llm_result 后面就漏了：
+            #   LLM 响应错误: All chat models failed: APITimeoutError: Request timed out.
+            try:
+                _ctype = getattr(result, "result_content_type", None)
+                if getattr(_ctype, "name", "") == "AGENT_RUNNER_ERROR":
+                    _err_raw = "".join(
+                        comp.text for comp in result.chain if isinstance(comp, Comp.Plain)
+                    )
+                    logger.warning("[amo] 最终发送前保险拦截：runner 报错，这条不发 → %s"
+                                   % truncate(_err_raw, 60))
+                    result.chain = []
+                    event.stop_event()
+                    return
+            except Exception as _re_exc:
+                logger.debug("[amo] runner 报错拦截失败: %s" % _re_exc)
             try:
                 if not result.is_llm_result():
                     return

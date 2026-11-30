@@ -135,6 +135,44 @@ _META_SELF_TALK_RE = re.compile(
     r"|^(?:先)?(?:想一下|我想想|让我想想|分析一下|判断一下)"
 )
 
+#: 括号旁白（2026-12-01 群里实发）：
+#:   （他在跟别人打招呼呢，我就不插话了） (๑•̀ㅂ•́)و✧
+#: 整条只有括号里的旁白/内心决定、括号外一个中文字都没有 —— 那不是话，是她的笔记。
+#: 两条判据：①整行除了括号没别的中文（纯颜文字/符号）；
+#: ②括号在行首、里面在讲「他跟别人…、我不插话」这类旁白，剥掉后没剩中文就整行丢。
+_META_PAREN_GRP_RE = re.compile(r"[（(][^（）()]*[）)]")
+_CJK_CHAR_RE = re.compile(r"[\u4e00-\u9fff]")
+_META_PAREN_DECIDE_RE = re.compile(
+    r"^[（(][^（）()]{0,60}?"
+    r"(?:不插话|不插嘴|不掺和|不打扰|不接话|不说话|先不说|先不回|先不理|"
+    r"他跟别人|她跟别人|他在跟|她在跟|他正跟|她正跟|别人在聊|他们在聊|"
+    r"这话不是跟我说的|不是在跟我说)"
+    r"[^（）()]{0,60}?[）)]"
+)
+
+
+_META_PAREN_NARRATION_RE = re.compile(
+    r"(?:他|她|他们|对方|别人|群友)[^。！？\n]{0,12}?(?:说|问|讲|聊|打招呼|回|在忙)"
+    r"|(?:不插话|不插嘴|不掺和|不接话|先不说话|不回了|我该|我不该|这轮|上一条)"
+)
+#: 括号里这么短，基本是动作/表情标注（（笑）（点头）），不是一句话。
+_MAX_PAREN_ACTION = 6
+
+
+def _paren_narration(s):
+    """整行只有括号时判断里面是什么：放行 / 旁白 / 动作括号。"""
+    if not _META_PAREN_GRP_RE.search(s):
+        return ""
+    if _CJK_CHAR_RE.search(_META_PAREN_GRP_RE.sub("", s)):
+        return ""            # 括号外还有中文，是正经接话，不碰
+    if _META_PAREN_NARRATION_RE.search(s):
+        return "narration"
+    inner = _CJK_CHAR_RE.findall(" ".join(
+        re.findall(r"[（(]([^（）()]*)[）)]", s)))
+    if len(inner) <= _MAX_PAREN_ACTION:
+        return "action"
+    return ""
+
 _META_REHEARSAL_RE = re.compile(
     r"^[^\s，。！？]{1,6}(?:问|说|讲)[：:]?\s*[“\"「『][^”\"」』]{0,80}[”\"」』]\s*"
     r"(?:——|—{2,3}|--)\s*(?:直接|干脆|就)?\s*"
@@ -200,6 +238,23 @@ def strip_meta_monologue(text):
         if _META_SELF_TALK_RE.search(s):
             hits.append("内心独白")
             continue
+        # 2026-12-01：括号旁白。群里她把「这轮说不说话」的决定写进括号发了出去：
+        #   （他在跟别人打招呼呢，我就不插话了） (๑•̀ㅂ•́)و✧
+        # 整行只有括号旁白 → 丢；括号在行首、后面还有真话 → 只剥括号。
+        # 整行只有括号旁白 → 丢；整句括号但有实意 → 放行。
+        _pn = _paren_narration(s)
+        if _pn == "narration":
+            hits.append("括号旁白")
+            continue
+        if _pn == "action":
+            hits.append("括号动作")
+            continue
+        _m_decide = _META_PAREN_DECIDE_RE.match(s)
+        if _m_decide:
+            hits.append("括号旁白")
+            s = s[_m_decide.end():].strip(" \t　，,。.、~～")
+            if not _CJK_CHAR_RE.search(s):
+                continue
         # 2026-11-26：演算句「我只能回一句「…」」→ 只留台词
         _plan = _META_PLAN_QUOTE_RE.search(s)
         if _plan:
