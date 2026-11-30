@@ -1725,8 +1725,9 @@ class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, Repl
                     _seen[_key] = _now
             except Exception as _dup_exc:
                 logger.debug("[amo] 去重检查失败: %s" % _dup_exc)
-            # 2026-12-01：纯表情/纯 Emoji 不进 LLM，也不读图。
-            # 类型判断交给 Media 层；带文字的消息照常走。
+            # 2026-12-01：纯表情/纯 Emoji 只跳过被动回复，不提前 return 掉整个
+            # on_message；后面该记的认人/驱动/情绪/表情收藏照常跑。
+            _reaction_only = False
             try:
                 try:
                     from .amo_core.media_type import detect_media as _detect_media
@@ -1738,9 +1739,16 @@ class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, Repl
                 except Exception:
                     pass
                 if _media_in.reaction_only:
-                    logger.debug("[amo] 纯表情/Emoji，不回也不读：%s（%s）"
+                    _reaction_only = True
+                    logger.debug("[amo] 纯表情/Emoji，跳过被动回复：%s（%s）"
                                  % ((raw_text or "")[:30], _media_in.sticker_signal or "表情"))
-                    return
+                    try:
+                        event.amo_reaction_only = True
+                        # 不让框架默认 LLM 接这条；但事件本身不 stop，后续状态/收藏照常。
+                        event.should_call_llm(True)
+                        event.is_at_or_wake_command = False
+                    except Exception:
+                        pass
             except Exception as _st_exc:
                 logger.debug("[amo] 媒体类型判断失败: %s" % _st_exc)
             # GROUP_PREFILTER 2026-11-26：省 token——群聊里没信息量的短消息不进主模型。
@@ -1774,7 +1782,8 @@ class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, Repl
             # AGENT_DECIDES 2026-11-24（用户口径：删除心流，完全交给 Agent）：
             # 不再由心流判定要不要回——每条群消息都进主模型，由她自己写 SPEAK 1/0。
             # 这里只负责把「该唤醒了」这个事实告诉框架，不做任何打分。
-            if self.cfg_bool("facts_only_decide", True) and not event.is_private_chat():
+            if (self.cfg_bool("facts_only_decide", True) and not event.is_private_chat()
+                    and not _reaction_only):
                 # MERGE_BURST 2026-11-25：同一人连发的多条先合并成一轮再送主模型。
                 try:
                     _merged = await self._merge_burst(event, raw_text)
@@ -1953,6 +1962,9 @@ class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, Repl
                     await self._maybe_user_takes_her_to_doctor(event, raw_text)
             except Exception as exc:
                 logger.debug("[amo] 就医处理失败: %s" % exc)
+            if _reaction_only:
+                # 被动回复到此为止；认人/驱动/情绪/收藏/世界状态已经在上面跑过。
+                return
             await self._handle_message(event)
         except Exception:
             logger.exception("[amo] 消息处理异常")

@@ -46,3 +46,23 @@ def test_health_signal_is_transient_only():
     assert extract_health_signal("今天头疼得厉害")
     assert not extract_health_signal("我今天加班")
     assert not extract_health_signal("晚安")
+
+
+# ---------------------------------------------------------------- action leak
+
+def test_action_library_templates_are_blocked_but_normal_words_pass():
+    from amo_core.llm_guard import is_action_library_leak
+
+    for text in ("半信半疑（真的假的）", "吃瓜追问（还有吗）", "【接话动作】", "【对话反应指南】"):
+        assert is_action_library_leak(text), text
+
+    for text in ("我有点半信半疑。", "吃瓜也挺有意思的。", "我想回复你，但是刚才有点忙。"):
+        assert not is_action_library_leak(text), text
+
+
+def test_parenthetical_internal_note_is_action_library_leak():
+    from amo_core.llm_guard import is_action_library_leak
+
+    text = "（追说\"鱼八股\"，我在睡觉，看一眼就行。）"
+    assert is_action_library_leak(text)
+    assert not is_action_library_leak("（他说“晚安”）")
