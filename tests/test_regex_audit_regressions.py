@@ -1,0 +1,48 @@
+# -*- coding: utf-8 -*-
+"""阶段二回归：正常人格表达不得被旧 Meta/风格清理误伤。"""
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from amo_core.facts import extract_health_signal  # noqa: E402
+from amo_core.output_sanitizer import sanitize_reply  # noqa: E402
+from amo_core.voice_guard import scrub_reply_detailed  # noqa: E402
+from text_clean import strip_meta_monologue  # noqa: E402
+
+NORMAL = (
+    "我刚才还在想你是不是又熬夜了。",
+    "我看到你还没睡，就过来看看。",
+    "我看到你还在群里聊天。",
+    "我都睡觉了，你还在群里聊这个，我就看一眼嘛。",
+    "我有点半信半疑。",
+    "吃瓜也挺有意思的。",
+    "我想回复你，但是刚才有点忙。",
+)
+
+
+def test_normal_persona_phrases_pass_output_sanitizer():
+    for text in NORMAL:
+        clean, info = sanitize_reply(text)
+        assert clean == text, (text, clean, info)
+
+
+def test_normal_persona_phrases_pass_meta_monologue():
+    for text in NORMAL:
+        clean, hits = strip_meta_monologue(text)
+        assert clean == text, (text, clean, hits)
+
+
+def test_normal_persona_phrases_pass_voice_guard():
+    for text in NORMAL:
+        clean, bad, dropped = scrub_reply_detailed(text)
+        assert clean == text, (text, clean, bad, dropped)
+        assert not bad
+        assert not dropped
+
+
+def test_health_signal_is_transient_only():
+    assert extract_health_signal("我有点感冒")
+    assert extract_health_signal("今天头疼得厉害")
+    assert not extract_health_signal("我今天加班")
+    assert not extract_health_signal("晚安")

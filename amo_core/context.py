@@ -670,28 +670,8 @@ class ContextMixin:
             is_group = not event.is_private_chat()
         except Exception:
             is_group = False
-        addressed = False
-        if is_group:
-            # 心流触发时会把 is_at_or_wake_command 也置 True（那是它自己的“该说话了”标记），
-            # 不能当成“在点名跟我说话”，否则插话会被写成正面回答。
-            hf_hint = str(getattr(event, "heartflow_mode_hint", "") or "")
-            triggered_by_hf = bool(getattr(event, "heartflow_triggered", False))
-            try:
-                if getattr(event, "is_at_or_wake_command", False) and not (
-                    triggered_by_hf and hf_hint == "interject"
-                ):
-                    addressed = True
-            except Exception:
-                addressed = False
-            if not addressed:
-                try:
-                    for component in event.message_obj.message:
-                        if isinstance(component, Comp.At) and str(getattr(component, "qq", "")) == str(event.get_self_id()):
-                            addressed = True
-                            break
-                except Exception:
-                    pass
-            # 心流已删除：不再用它兜底猜「是不是在跟她说话」
+        # 2026-12-01：删掉死的 addressed 计算（全文件从未使用；而且它把
+        # is_at_or_wake_command 当成“在点名”，语义是错的）。
         # 钱的事只在私聊、只跟恋人说：群里跟别人要钱既不体面也不该发生。
         private_chat = not is_group
         can_ask_money = private_chat and str(relation or "") == "相恋"

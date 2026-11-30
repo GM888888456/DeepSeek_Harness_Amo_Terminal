@@ -33,6 +33,11 @@ CITY_NAMES = (
 
 _CITY_RE = re.compile(r"(?:我|我现在|我人在|我在)\s*(%s)" % "|".join(map(re.escape, CITY_NAMES)))
 
+#: 他本人说不舒服：只用来记一个短期时间戳，不是永久健康事实。
+_HEALTH_RE = re.compile(
+    r"(感冒|发烧|咳嗽|头疼|头痛|肚子疼|牙疼|不舒服|难受|疼得|病了|吃药|打针|输液)"
+)
+
 
 def _shift_day(today, days):
     try:
@@ -100,6 +105,11 @@ def extract_user_city(text):
     """明确「我在X」才返回城市名；否则空串。"""
     m = _CITY_RE.search(str(text or ""))
     return m.group(1) if m else ""
+
+
+def extract_health_signal(text):
+    """他这句话里有没有明确说不舒服；只给 TTL 时间戳用，不写成永久事实。"""
+    return bool(_HEALTH_RE.search(str(text or "")))
 
 
 __all__ = ["WorkStatus", "CITY_NAMES", "extract_relative_day", "extract_work_status", "extract_user_city"]

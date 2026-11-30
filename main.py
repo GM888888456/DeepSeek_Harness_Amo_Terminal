@@ -1790,6 +1790,17 @@ class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, Repl
                     except Exception:
                         pass
                 try:
+                    # 2026-12-01：is_at_or_wake_command 在本插件里被用来让每条群消息
+                    # 进主模型，不是“真的在叫她”。拆成两个标记，别让 _is_talking_to_me
+                    # 把整个群聊都当成在跟她说话。
+                    try:
+                        event.amo_real_wake = bool(getattr(event, "is_at_or_wake_command", False))
+                    except Exception:
+                        pass
+                    try:
+                        event.amo_agent_decides = True
+                    except Exception:
+                        pass
                     event.is_at_or_wake_command = True
                     # 2026-11-25 修正：框架语义是**反的**。ProcessStage 只在
                     # `is_at_or_wake_command and not event.call_llm` 时才走默认 LLM 链
@@ -3721,8 +3732,12 @@ class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, Repl
             # 2026-11-23（用户口径）：表情包只是情绪，不许读图。图片触发的回复里
             # 只要提到图片内容（这只/这张/图/表情/又是这只猫…），把那句删掉。
             try:
+                # 2026-12-01：只有 sticker/GIF 的回复才拦画面描述；
+                # 普通照片/截图/混合消息保留 Vision 描述（用户问图里写什么时不能删）。
+                _media_kind = str(getattr(event, "amo_media_type", "") or "")
                 _raw_in = str(getattr(event, "message_str", "") or "")
-                if any(k in _raw_in for k in ("[图片]", "<image_caption>", "[表情]", "[动画表情]", "[GIF]")):
+                if _media_kind in ("sticker", "gif") and any(
+                        k in _raw_in for k in ("[图片]", "<image_caption>", "[表情]", "[动画表情]", "[GIF]")):
                     # 2026-11-24：只拦“描述画面”的句子。以前连「猫/狗/坏笑/啥意思」
                     # 都算，于是她想怼「天天发这个死猫」也会被整句删掉，只剩一个问号。
                     _face_pat = re.compile(

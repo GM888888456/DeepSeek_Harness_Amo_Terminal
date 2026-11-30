@@ -304,14 +304,29 @@ class SocialMixin:
         return aliases
 
     def _is_talking_to_me(self, event):
-        """这句是不是冲她来的：私聊、被 @ / 叫名字、或心流判定对象是 bot。"""
+        """这句是不是冲她来的：私聊、真实 @ / 叫名字、或框架真实唤醒。
+
+        2026-12-01：on_message 为了让每条群消息进主模型，会主动把
+        is_at_or_wake_command 置 True；那只是“进 LLM”，不是“在叫她”。
+        这里只认 amo_real_wake / At / 名字，避免群聊恒为 True。
+        """
         try:
             if event.is_private_chat():
                 return True
         except Exception:
             return True
         try:
-            if getattr(event, "is_at_or_wake_command", False):
+            if getattr(event, "amo_real_wake", False):
+                return True
+        except Exception:
+            pass
+        try:
+            if self._taunt_mentions_her(event, str(getattr(event, "message_str", "") or "")):
+                return True
+        except Exception:
+            pass
+        try:
+            if str(getattr(event, "heartflow_target", "") or "") == "bot":
                 return True
         except Exception:
             pass

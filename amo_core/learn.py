@@ -126,8 +126,11 @@ class LearnMixin:
         # 2026-11-27（用户：「自问自答」）：她自己说难受 → 追问模板却问他「好点了吗」。
         # 只有他本人说过不舒服，才允许问这种话，所以把他的时间点记下来。
         try:
-            if re.search(r"(感冒|发烧|咳嗽|头疼|头痛|肚子疼|牙疼|不舒服|难受|疼得|病了|吃药|打针|输液)",
-                         str(text or "")):
+            try:
+                from .facts import extract_health_signal
+            except Exception:
+                from amo_core.facts import extract_health_signal  # type: ignore
+            if extract_health_signal(text):
                 self.db.kv_set("he_unwell_ts_" + str(uid), now_ts())
         except Exception:
             pass
