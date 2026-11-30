@@ -281,80 +281,6 @@ class WebApiMixin:
             item["using"] = bool(using_id) and item["id"] == using_id
         return {"code": 0, "data": {"items": items}}
 
-    async def api_usage(self):
-        await self._ensure_ready()
-        if not self.cfg_bool("usage_stats_enabled", True):
-            return {"code": 0, "data": {"enabled": False}}
-        db_path = self._usage_db_path()
-        prices = self._usage_prices()
-        day_start = self._usage_start_of_today()
-
-        def build():
-            result = {"enabled": True, "currency": "元", "prices": prices}
-            try:
-                result["clock"] = usage_clock(_now())
-            except Exception as exc:
-                logger.debug("[amo] 峰谷分段失败: %s" % exc)
-            for label, start in (("today", day_start), ("week", day_start - 6 * 86400), ("total", None)):
-                usage = summarize_token_usage(db_path, start)
-                usage["cost"] = usage_cost(usage, prices)
-                # 插件内部调用（判分/日记）不进 provider_stats，这里补自记账
-                internal = self.db.usage_since(start)
-                usage["internal"] = internal
-                usage["all_calls"] = int(usage.get("calls") or 0) + int(internal["calls"])
-                usage["all_input"] = (int(usage.get("input_miss") or 0) + int(usage.get("input_cached") or 0)
-                                      + int(internal["input_other"]) + int(internal["input_cached"]))
-                usage["all_output"] = int(usage.get("output") or 0) + int(internal["output"])
-                # 面板要能一眼看到「一共跑了多少」，不能只给主回复那一半
-                usage["all_total"] = int(usage["all_input"]) + int(usage["all_output"])
-                usage["internal_total"] = (int(internal["input_other"]) + int(internal["input_cached"])
-                                            + int(internal["output"]))
-                usage["all_cost"] = float(usage.get("cost") or 0) + float(internal["cost"])
-                result[label] = usage
-            return result
-
-        data = await asyncio.to_thread(build)
-        if self.cfg_bool("deepseek_balance_enabled", True):
-            data["balance"] = await self._balance_cached()
-        else:
-            data["balance"] = {"ok": False, "error": "余额查询已关闭"}
-        # 多模型用量：已配置供应商 + 逐个余额探测 + 按模型匹配今日 token
-        providers = self._provider_inventory()
-        judge_id = self._judge_provider_id()
-        using_id = self._using_provider_id()
-        today_by_model = {}
-        for entry in (data.get("today", {}) or {}).get("by_model", []) or []:
-            today_by_model[str(entry.get("model") or "")] = entry
-        # 判分/摘要这些内部调用也吃同一份额度，模型卡片不能只算主回复
-        internal_by_model = ((data.get("today") or {}).get("internal") or {}).get("by_model") or {}
-        for item in providers:
-            item["judge"] = bool(judge_id) and item["id"] == judge_id
-            item["using"] = bool(using_id) and item["id"] == using_id
-            stats = today_by_model.get(item["model"]) or today_by_model.get(item["id"]) or {}
-            tokens = int(stats.get("input_miss") or 0) + int(stats.get("input_cached") or 0) + int(stats.get("output") or 0)
-            extra = internal_by_model.get(str(item.get("model") or "")) or {}
-            extra_tokens = (int(extra.get("input_other") or 0) + int(extra.get("input_cached") or 0)
-                            + int(extra.get("output") or 0))
-            item["today_tokens"] = tokens + extra_tokens
-            item["today_internal_tokens"] = extra_tokens
-            item["today_calls"] = int(stats.get("calls") or 0) + int(extra.get("calls") or 0)
-            item["today_cost"] = float(stats.get("cost") or 0) if isinstance(stats.get("cost"), (int, float)) else 0.0
-        if self.cfg_bool("usage_balance_enabled", True) and self.cfg_bool("deepseek_balance_enabled", True):
-            balances = await self._provider_balances_cached(providers)
-            by_id = {str(item.get("id") or ""): item for item in balances}
-            for item in providers:
-                item["balance"] = by_id.get(item["id"]) or {"ok": False, "error": "未配置密钥或地址"}
-        else:
-            for item in providers:
-                item["balance"] = {"ok": False, "error": "余额查询已关闭"}
-        data["providers"] = providers
-        return {"code": 0, "data": data}
-
-    async def api_balance(self):
-        await self._ensure_ready()
-        data = await self._balance_cached()
-        return {"code": 0, "data": data}
-
     async def api_voice_save(self):
         """兼容旧面板：语音设置写入 Terminal voice_* 配置，不再写回独立插件。"""
         await self._ensure_ready()
@@ -1307,10 +1233,8 @@ class WebApiMixin:
             ("/draw/status", self.api_draw_status, ["GET", "POST"]),
             ("/draw/test", self.api_draw_test, ["GET", "POST"]),
             ("/draw/decide", self.api_draw_decide, ["GET", "POST"]),
-            ("/usage", self.api_usage, ["GET"]),
             ("/providers", self.api_providers, ["GET"]),
             ("/providers_list", self.api_providers, ["GET"]),
-            ("/balance", self.api_balance, ["GET"]),
             ("/config/save", self.api_config_save, ["GET", "POST"]),
             ("/config_save", self.api_config_save, ["GET", "POST"]),
             ("/profile/save", self.api_profile_save, ["GET", "POST"]),

@@ -462,24 +462,6 @@
     "hint": "0.5~0.95，越大越宽松。默认 0.62。",
     "default": 0.62
   },
-  "usage_stats_enabled": {
-    "type": "bool",
-    "description": "面板显示对话用量（token / 缓存命中 / 花费）",
-    "hint": "数据来自 AstrBot 的 provider_stats，只读，不额外调用模型。",
-    "default": true
-  },
-  "deepseek_balance_enabled": {
-    "type": "bool",
-    "description": "面板显示 DeepSeek 余额",
-    "hint": "开启后用量页会调用一次 DeepSeek 余额接口（/user/balance）。",
-    "default": true
-  },
-  "deepseek_api_key": {
-    "type": "string",
-    "description": "DeepSeek API Key（查余额用）",
-    "hint": "留空则读环境变量 DEEPSEEK_API_KEY / COMPANION_V2_BALANCE_API_KEY。只用于查余额，不会写日志。",
-    "default": ""
-  },
   "uid_merge_enabled": {
     "type": "bool",
     "description": "跨平台账号合并（飞书/QQ 认成同一个人）",
@@ -562,12 +544,6 @@
     "description": "【私聊】合并最长等待秒数",
     "hint": "对方一直不停发的时候，最多憋这么久就先答一次。默认 14。",
     "default": 14
-  },
-  "usage_balance_enabled": {
-    "type": "bool",
-    "description": "用量页显示各模型余额",
-    "hint": "检测 AstrBot 已配置的模型供应商（密钥自动读取），尽力查询余额：DeepSeek / SiliconFlow / OpenAI 兼容中转；查不到的只显示 token 用量。",
-    "default": true
   },
   "time_recall_enabled": {
     "type": "bool",

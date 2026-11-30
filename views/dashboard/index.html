@@ -614,68 +614,6 @@
       </section>
     </div>
 
-    <div id="tab-usage" class="tab-panel" hidden>
-      <section class="card">
-        <div class="row between">
-          <div>
-            <div class="label">对话用量</div>
-            <div class="sub" id="usageRange">合计 = 主回复 + 插件内部（判分/摘要/日程）。AstrBot 后台只统计主回复，真实跑量看下面的「今日合计」</div>
-          </div>
-          <button class="tab" id="usageRefresh" type="button">刷新</button>
-        </div>
-        <div class="status-grid">
-          <div class="status-item">
-            <div class="label">今日输入</div>
-            <div class="value" id="usageIn">—</div>
-            <div class="sub" id="usageInSub">未命中 / 命中缓存</div>
-          </div>
-          <div class="status-item">
-            <div class="label">今日输出</div>
-            <div class="value" id="usageOut">—</div>
-            <div class="sub" id="usageCalls">— 次调用</div>
-          </div>
-          <div class="status-item">
-            <div class="label">缓存命中率</div>
-            <div class="value" id="usageCache">—</div>
-            <div class="track status-track"><span class="fill" id="usageCacheBar"></span></div>
-            <div class="sub" id="usageWeek">近 7 天 —</div>
-          </div>
-          <div class="status-item">
-            <div class="label">今日花费</div>
-            <div class="value" id="usageCost">—</div>
-            <div class="sub" id="usageCostSub">按空闲/高峰单价估算</div>
-          </div>
-        </div>
-        <div class="peak-clock">
-          <div class="row between">
-            <div class="label">计价时段 <span class="sub" id="clockNote">高峰：工作日 9-12、14-18</span></div>
-            <div class="pill" id="clockNow">—</div>
-          </div>
-          <div class="clock-track" id="clockBar"></div>
-          <div class="clock-scale"><span>00</span><span>06</span><span>12</span><span>18</span><span>24</span></div>
-        </div>
-        <!-- 2026-11-25：这块余额常显示「未配置 API Key」，而下面「模型用量/余额」已按供应商显示真实余额，
-             所以藏起来（保留节点，避免 JS 取空报错）。 -->
-        <div class="row between" style="margin-top:14px;display:none">
-          <div>
-            <div class="label">DeepSeek 余额</div>
-            <div class="sub" id="balanceSub">—</div>
-          </div>
-          <div class="value" id="balanceValue">—</div>
-        </div>
-        <div class="sub" id="usageInternal" style="margin-top:10px"></div>
-        <div class="sub" id="usageTotal" style="margin-top:4px"></div>
-        <div class="sub" id="usageModels" style="margin-top:10px"></div>
-        <div class="row between" style="margin-top:14px">
-          <div>
-            <div class="label">模型用量 / 余额</div>
-            <div class="sub" id="providerSub">自动检测 AstrBot 已配置的模型</div>
-          </div>
-        </div>
-        <div id="providerList" class="memory-list"></div>
-      </section>
-    </div>
-
     <div id="tab-settings" class="tab-panel" hidden>
       <section class="card">
         <div class="row">
@@ -1890,150 +1828,6 @@
       radarResizeTimer = setTimeout(() => { drawRadarNow(); }, 120);
     });
 
-    let usageLoaded = false;
-
-    function usageNum(value) {
-      const number = Number(value || 0);
-      if (number >= 1000000) return (number / 1000000).toFixed(2) + "M";
-      if (number >= 1000) return (number / 1000).toFixed(1) + "k";
-      return String(number);
-    }
-
-    function renderProviderUsage(providers) {
-      const box = document.getElementById("providerList");
-      const sub = document.getElementById("providerSub");
-      if (!box) return;
-      box.textContent = "";
-      if (!Array.isArray(providers) || !providers.length) {
-        sub.textContent = "没有检测到已配置的模型供应商";
-        return;
-      }
-      sub.textContent = "共 " + providers.length + " 个供应商 · 密钥来自 AstrBot 模型配置（不回显）";
-      providers.forEach((provider) => {
-        const row = document.createElement("div");
-        row.className = "provider-row";
-        const left = document.createElement("div");
-        left.style.minWidth = "0";
-        const name = document.createElement("div");
-        const tags = [];
-        if (provider.using) tags.push("主对话");
-        if (provider.judge) tags.push("心流判定");
-        if (!provider.enable) tags.push("已停用");
-        name.textContent = (provider.id || "?") + (provider.model ? " · " + provider.model : "") + (tags.length ? "（" + tags.join(" / ") + "）" : "");
-        const detail = document.createElement("div");
-        detail.className = "hint";
-        const balance = provider.balance || {};
-        let money = "余额 —";
-        if (balance.ok) {
-          money = "余额 " + (balance.currency === "USD" ? "$" : "¥") + Number(balance.amount || 0).toFixed(2);
-          if (balance.used !== undefined) money += "（本月已用 $" + Number(balance.used).toFixed(2) + "）";
-        } else {
-          money = "余额 " + (balance.error || "不支持");
-        }
-        detail.textContent = "今日 " + usageNum(provider.today_tokens || 0) + " tokens · " + (provider.today_calls || 0) + " 次 · " + money;
-        left.appendChild(name);
-        left.appendChild(detail);
-        row.appendChild(left);
-        box.appendChild(row);
-      });
-    }
-
-    function renderPeakClock(clock) {
-      const bar = document.getElementById("clockBar");
-      const nowEl = document.getElementById("clockNow");
-      const noteEl = document.getElementById("clockNote");
-      if (!bar || !clock || !Array.isArray(clock.segments)) return;
-      bar.textContent = "";
-      clock.segments.forEach((seg) => {
-        const el = document.createElement("span");
-        el.className = "clock-seg " + (seg.peak ? "peak" : "idle");
-        el.style.width = (((seg.to || 0) - (seg.from || 0)) / 1440 * 100) + "%";
-        bar.appendChild(el);
-      });
-      const marker = document.createElement("i");
-      marker.className = "clock-now";
-      marker.style.left = (Math.max(0, Math.min(1440, Number(clock.now_minute || 0))) / 1440 * 100) + "%";
-      bar.appendChild(marker);
-      if (nowEl) {
-        nowEl.textContent = clock.now_peak ? "现在：高峰价" : "现在：空闲价（5 折）";
-        nowEl.className = "pill " + (clock.now_peak ? "warn" : "ok");
-      }
-      if (noteEl && clock.note) noteEl.textContent = clock.note;
-    }
-
-    async function loadUsage(force) {
-      const setText = (id, text) => {
-        const el = document.getElementById(id);
-        if (el) el.textContent = text;
-      };
-      if (usageLoaded && !force) return;
-      setText("usageIn", "读取中…");
-      try {
-        const data = objectFrom(await call("usage")) || {};
-        if (data.enabled === false) {
-          setText("usageIn", "已关闭");
-          setText("usageInSub", "在设置里打开 usage_stats_enabled");
-          return;
-        }
-        usageLoaded = true;
-        try { renderPeakClock(data.clock); } catch (error) {}
-        const today = data.today || {};
-        if (today.error) {
-          setText("usageInSub", String(today.error));
-        }
-        const week = data.week || {};
-        const total = data.total || {};
-        const money = (value) => "¥" + Number(value || 0).toFixed(3);
-        setText("usageIn", usageNum(today.input_miss) + " / " + usageNum(today.input_cached));
-        setText("usageInSub", "未命中 / 命中缓存");
-        setText("usageOut", usageNum(today.output));
-        setText("usageCalls", (today.calls || 0) + " 次调用");
-        const rate = Number(today.cache_rate || 0);
-        setText("usageCache", (rate * 100).toFixed(1) + "%");
-        const bar = document.getElementById("usageCacheBar");
-        if (bar) bar.style.width = Math.max(2, Math.min(100, rate * 100)) + "%";
-        setText("usageWeek", "近 7 天 " + usageNum(week.all_total || ((week.all_input || 0) + (week.all_output || 0))) + " tokens · 缓存 " + ((Number(week.cache_rate || 0)) * 100).toFixed(1) + "%");
-        setText("usageCost", money(today.cost));
-        setText("usageCostSub", "近 7 天 " + money(week.all_cost || week.cost) + " · 累计 " + money(total.all_cost || total.cost) + "（含插件内部）");
-        const balance = data.balance || {};
-        if (balance.ok) {
-          setText("balanceValue", (balance.currency === "USD" ? "$" : "¥") + Number(balance.amount || 0).toFixed(2));
-          setText("balanceSub", (balance.available === false ? "余额不足 · " : "") +
-            "充值 " + Number(balance.topped_up || 0).toFixed(2) + " · 赠金 " + Number(balance.granted || 0).toFixed(2));
-        } else {
-          setText("balanceValue", "—");
-          setText("balanceSub", balance.error || "查询失败");
-        }
-        const internal = today.internal || {};
-        const kindLabel = {
-          judge: "判分", diary: "日记", schedule: "日程",
-          summary: "摘要", extract: "抽取", proactive: "主动", other: "其它",
-        };
-        const kinds = Object.entries(internal.by_kind || {})
-          .sort((a, b) => (b[1].calls || 0) - (a[1].calls || 0))
-          .map(([key, value]) => (kindLabel[key] || key) + " " + (value.calls || 0) + " 次/"
-            + usageNum((value.input_other || 0) + (value.input_cached || 0) + (value.output || 0)));
-        const internalTokens = (internal.input_other || 0) + (internal.input_cached || 0) + (internal.output || 0);
-        setText("usageInternal", "插件内部自己跑的（" + (internal.calls || 0) + " 次 · "
-          + usageNum(internalTokens) + " tokens · " + money(internal.cost) + "）："
-          + (kinds.length ? kinds.join(" · ") : "今天还没有"));
-        const allIn = Number(today.all_input || 0);
-        const allOut = Number(today.all_output || 0);
-        setText("usageTotal", "今日合计（主回复 + 插件内部）：" + (today.all_calls || 0) + " 次 · 输入 "
-          + usageNum(allIn) + " · 输出 " + usageNum(allOut) + " · 共 "
-          + usageNum(today.all_total || (allIn + allOut)) + " tokens · " + money(today.all_cost || 0));
-        const models = Array.isArray(today.by_model) ? today.by_model : [];
-        setText("usageModels", models.length
-          ? "今日按模型：" + models.map((item) => (item.model || "?") + " " +
-              usageNum((item.input_miss || 0) + (item.input_cached || 0) + (item.output || 0))).join(" · ")
-          : "");
-        renderProviderUsage(data.providers || []);
-      } catch (error) {
-        setText("usageIn", "读取失败");
-        setText("usageInSub", error && error.message ? error.message : "接口未就绪");
-      }
-    }
-
     function objectFrom(res) {
       if (res && res.data && typeof res.data === "object" && !Array.isArray(res.data)) return res.data;
       return res && typeof res === "object" ? res : {};
@@ -2059,7 +1853,6 @@
       if (name === "world") loadWorld();
       if (name === "schedule") loadSchedule();
       if (name === "profiles") loadProfiles();
-      if (name === "usage") loadUsage();
       if (name === "switches") loadSwitches();
       if (name === "input") loadInputs();
       if (name === "settings") {
@@ -2074,8 +1867,6 @@
       }
     }
     tabButtons.forEach((button) => button.addEventListener("click", () => showTab(button.dataset.tab, button.dataset.group, button)));
-    const usageRefreshButton = document.getElementById("usageRefresh");
-    if (usageRefreshButton) usageRefreshButton.addEventListener("click", () => loadUsage(true));
 
     // ---- 照片页（全屏）；心流/时间做一级页内视图；关系图做一级标签页 ----
     const sheet = document.getElementById("controlSheet");

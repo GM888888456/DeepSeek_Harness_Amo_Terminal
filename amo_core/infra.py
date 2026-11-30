@@ -62,98 +62,6 @@ def lark_quote_kwargs(is_private, message_id, sender_id, chat_id, quote):
     if message_id:
         return {"reply_message_id": message_id}
     return {}
-def fetch_provider_balance(api_key, base_url, kind, timeout=8.0):
-    """尽力查询供应商余额；查不到就返回 {ok: False, error}，不抛异常。
-
-    支持：DeepSeek（/user/balance）、SiliconFlow（/v1/user/info）、
-    OpenAI 兼容中转（/v1/dashboard/billing/subscription + usage，one-api/new-api 常见）。
-    """
-    import urllib.request
-
-    api_key = str(api_key or "").strip()
-    base = str(base_url or "").rstrip("/")
-    if not api_key or not base:
-        return {"ok": False, "error": "缺密钥或地址"}
-
-    def _request(url, headers=None):
-        auth = dict(headers or {})
-        auth.setdefault("Authorization", "Bearer " + api_key)
-        auth.setdefault("Accept", "application/json")
-        request = urllib.request.Request(url, headers=auth)
-        with urllib.request.urlopen(request, timeout=timeout) as response:
-            return json.loads(response.read().decode("utf-8"))
-
-    try:
-        if kind == "deepseek":
-            payload = _request(base + "/user/balance", {"Accept": "application/json"})
-            infos = payload.get("balance_infos") or []
-            chosen = None
-            for item in infos:
-                if str(item.get("currency") or "").upper() == "CNY":
-                    chosen = item
-                    break
-            if chosen is None and infos:
-                chosen = infos[0]
-            if not isinstance(chosen, dict):
-                return {"ok": False, "error": "返回里没有余额信息"}
-
-            def money(value):
-                try:
-                    return round(float(value), 2)
-                except (TypeError, ValueError):
-                    return None
-
-            return {
-                "ok": True,
-                "available": bool(payload.get("is_available")),
-                "currency": str(chosen.get("currency") or "CNY"),
-                "amount": money(chosen.get("total_balance")),
-                "granted": money(chosen.get("granted_balance")),
-                "topped_up": money(chosen.get("topped_up_balance")),
-            }
-        if kind == "siliconflow":
-            payload = _request(base + "/v1/user/info", {"Accept": "application/json"})
-            data = payload.get("data") or {}
-            amount = None
-            for field in ("balance", "totalBalance"):
-                try:
-                    amount = round(float(data.get(field)), 2)
-                    break
-                except (TypeError, ValueError):
-                    continue
-            if amount is None:
-                return {"ok": False, "error": "返回里没有余额字段"}
-            return {"ok": True, "currency": "CNY", "amount": amount}
-        # openai 兼容中转（one-api/new-api 常见）
-        subscription = _request(base + "/v1/dashboard/billing/subscription")
-        hard_limit = None
-        try:
-            hard_limit = float(subscription.get("hard_limit_usd"))
-        except (TypeError, ValueError):
-            hard_limit = None
-        if hard_limit is None:
-            return {"ok": False, "error": "返回里没有 hard_limit_usd"}
-        today = _now()
-        month_start = today.replace(day=1).strftime("%Y-%m-%d")
-        end_date = (today + timedelta(days=1)).strftime("%Y-%m-%d")
-        used_cents = 0.0
-        try:
-            usage = _request(
-                base + "/v1/dashboard/billing/usage?start_date=" + month_start + "&end_date=" + end_date
-            )
-            used_cents = float(usage.get("total_usage") or 0)
-        except Exception:
-            used_cents = 0.0
-        remaining = round(hard_limit - used_cents / 100.0, 2)
-        return {
-            "ok": True,
-            "currency": "USD",
-            "amount": max(0.0, remaining),
-            "used": round(used_cents / 100.0, 2),
-            "limit": round(hard_limit, 2),
-        }
-    except Exception as exc:
-        return {"ok": False, "error": str(exc)[:120]}
 WRITE_ROUTES = frozenset({
     "/config/save", "/config_save",
     "/voice/save",
@@ -721,52 +629,9 @@ class InfraMixin:
             })
         return items
 
-    async def _provider_balances_cached(self, providers):
-        """逐个探测供应商余额；60 秒缓存，失败不阻塞面板。"""
-        now = time.time()
-        signature = "|".join(sorted(
-            item["id"] + ":" + item["api_base"] + ":" + str(item["has_key"]) for item in providers
-        ))
-        cache = getattr(self, "_provider_balance_cache", None)
-        if (
-            isinstance(cache, dict)
-            and now - to_float(cache.get("at"), 0) < 60
-            and cache.get("signature") == signature
-        ):
-            return cache.get("data") or []
-        enabled = [item for item in providers if item["enable"] and item["has_key"] and item["api_base"]]
-
-        def probe(item):
-            kind = self._balance_probe_kind(item["api_base"])
-            key = self._provider_api_key(item)
-            result = {"id": item["id"], "model": item["model"], "kind": kind}
-            if not key:
-                result.update({"ok": False, "error": "未配置密钥"})
-                return result
-            data = fetch_provider_balance(key, item["api_base"], kind)
-            data["id"] = item["id"]
-            data["model"] = item["model"]
-            data["kind"] = kind
-            return data
-
-        results = []
-        if enabled:
-            def run_all():
-                return [probe(item) for item in enabled]
-
-            try:
-                results = await asyncio.to_thread(run_all)
-            except Exception as exc:
-                logger.debug("[amo] 供应商余额探测失败: %s" % exc)
-                results = []
-        self._provider_balance_cache = {"at": now, "signature": signature, "data": results}
-        return results
-
-
 __all__ = [
     "PANEL_HIDDEN_KEYS",
     "lark_quote_kwargs",
-    "fetch_provider_balance",
     "WRITE_ROUTES",
     "InfraMixin",
 ]

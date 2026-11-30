@@ -4104,40 +4104,6 @@ class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, Repl
 
 
 
-
-
-
-
-
-
-
-
-
-
-    # ---- 用量 / 余额 ----
-
-
-
-
-    # ---- 供应商识别 / 多模型用量 ----
-
-
-
-
-    @staticmethod
-    def _balance_probe_kind(api_base):
-        base = str(api_base or "").lower()
-        if "deepseek" in base:
-            return "deepseek"
-        if "siliconflow" in base:
-            return "siliconflow"
-        return "openai_bill"
-
-
-
-
-
-
     VOICE_PLUGIN_NAMES = ("DeepSeek_Harness_Amo_Relationship", "DeepSeek_Harness_Amo_Image", "astrbot_plugin_speechsound", "amo_speechsound")
     # Terminal 内置语音的设置：voice_* 键与图片配置隔离，统一由终端设置页维护。
     VOICE_SETTING_KEYS = (
