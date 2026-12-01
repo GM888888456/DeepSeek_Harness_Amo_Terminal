@@ -304,6 +304,14 @@ class MemoryAPI:
             logger.debug("[amo_data] 删除记忆失败: %s" % exc)
             return False
 
+    async def mark_superseded(self, bot_id: str, memory_id: int, by_id: int = 0) -> bool:
+        """把一条旧记忆标成过期（不删；历史还在，但不再参与召回）。"""
+        try:
+            return self._store.mark_superseded(int(memory_id), int(by_id or 0))
+        except Exception as exc:
+            logger.debug("[amo_data] 标记记忆过期失败: %s" % exc)
+            return False
+
     async def list_relations(self, bot_id: str, uid: str = "") -> list:
         try:
             return self._store.list_relations(self._bot(bot_id), uid)

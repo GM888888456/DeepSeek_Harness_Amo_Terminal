@@ -1011,7 +1011,8 @@ class MemoryMixin(_StoreBase):
     def list_memories(self, bot_id: str, uid: str = "", limit: int = 100) -> List[Dict[str, Any]]:
         where, params = _bot_filter(bot_id)
         sql = (
-            "SELECT id, uid, content, kind, importance, created_at, hit_count, scope, group_id "
+            "SELECT id, uid, content, kind, importance, created_at, hit_count, scope, group_id, "
+            "COALESCE(status,'active') AS status "
             "FROM memories WHERE 1=1" + where
         )
         if uid:

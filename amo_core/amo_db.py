@@ -197,6 +197,15 @@ class AmoDB:
                 """
             )
             self.conn.commit()
+            # 2026-12-01：事实状态层（current_state + 状态历史）
+            try:
+                try:
+                    from .memory_state import ensure_state_schema
+                except ImportError:
+                    from memory_state import ensure_state_schema  # type: ignore
+                ensure_state_schema(self.conn)
+            except Exception as exc:
+                logger.debug("[amo] 状态表初始化失败: %s" % exc)
             self._seed_dialects()
             self._migrate_legacy()
             try:

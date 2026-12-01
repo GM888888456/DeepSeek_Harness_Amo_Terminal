@@ -1385,6 +1385,12 @@ class MiscMixin:
                     continue
                 if facts:
                     logger.debug("[amo] 自动学习：%s 学到 %d 条事实" % (user.get("name") or uid, len(facts)))
+                # 状态层：有 dirty 标记才再抽一次（消息里的强信号已经即时抽过）
+                try:
+                    if self.db.kv_get("state_dirty:" + uid, 0):
+                        await self._state_refresh(uid, home_umo, lines=lines, reason="auto_learn")
+                except Exception as exc:
+                    logger.debug("[amo] 自动状态更新失败: %s" % exc)
                 self.db.kv_set(key, now_ts())
             except Exception as exc:
                 logger.debug("[amo] 自动学习失败: %s" % exc)

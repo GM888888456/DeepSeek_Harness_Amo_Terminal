@@ -37,6 +37,7 @@ try:
     from .amo_core.infra import *  # noqa: F401,F403
     from .amo_core.vitals import *  # noqa: F401,F403
     from .amo_core.memory_ops import *  # noqa: F401,F403
+    from .amo_core.memory_state import *  # noqa: F401,F403
     from .amo_core.media import *  # noqa: F401,F403
     from .amo_core.shared import *  # noqa: F401,F403
     from .amo_core.relations import *  # noqa: F401,F403
@@ -74,6 +75,7 @@ except ImportError:  # 非包方式加载时的回退
     from amo_core.infra import *  # noqa: F401,F403
     from amo_core.vitals import *  # noqa: F401,F403
     from amo_core.memory_ops import *  # noqa: F401,F403
+    from amo_core.memory_state import *  # noqa: F401,F403
     from amo_core.media import *  # noqa: F401,F403
     from amo_core.shared import *  # noqa: F401,F403
     from amo_core.relations import *  # noqa: F401,F403
@@ -418,7 +420,7 @@ def looks_like_defensive_reply(text):
 
 
 
-class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, ReplyMixin, SyncMixin, LearnMixin, EconomyMixin, WeatherMixin, OutfitMixin, PresenceMixin, RelationsMixin, MediaMixin, MemoryOpsMixin, VitalsMixin, InfraMixin, ConfigMixin, PersonaMixin, DataBridgeMixin, UsageMixin, ProactiveMixin, SocialMixin, CircleMixin, MiscMixin, Star):
+class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, ReplyMixin, SyncMixin, LearnMixin, EconomyMixin, WeatherMixin, OutfitMixin, PresenceMixin, RelationsMixin, MediaMixin, MemoryOpsMixin, MemoryStateMixin, VitalsMixin, InfraMixin, ConfigMixin, PersonaMixin, DataBridgeMixin, UsageMixin, ProactiveMixin, SocialMixin, CircleMixin, MiscMixin, Star):
     def __init__(self, context: Context, config: dict = None):
         super().__init__(context)
         self.config = config or {}
@@ -793,6 +795,11 @@ class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, Repl
                     logger.debug("[amo] 衣柜重建失败: %s" % exc)
                 if not self._data_synced and self._data_connected():
                     await self._sync_with_data_plugin()
+                # 当前状态自举：最近私聊过、还没有状态的人补一次
+                try:
+                    self._spawn(self._state_bootstrap())
+                except Exception as exc:
+                    logger.debug("[amo] 状态自举调度失败: %s" % exc)
             except Exception as exc:
                 logger.debug("[amo] 加载完成补同步失败: %s" % exc)
             # 多模联动自检：辅助模型（智谱/硅基）到底在不在，日志里直接看得到

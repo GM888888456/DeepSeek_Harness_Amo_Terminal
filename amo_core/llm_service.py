@@ -513,6 +513,12 @@ class LLMService:
         if memory_text:
             system = system + "\n【关于他的记忆】\n" + memory_text
         try:
+            _state_text = self.p._state_render(uid, "主动找他")
+            if _state_text:
+                system = system + "\n" + _state_text
+        except Exception:
+            pass
+        try:
             his_lines = self.p._his_state_lines(umo)
         except Exception:
             his_lines = []
@@ -593,6 +599,29 @@ class LLMService:
             return retry
         logger.debug("[amo] 主动消息和最近的发言重复，跳过本次：%s" % str(text or retry or "")[:60])
         return ""
+
+    async def extract_state_changes(self, umo, current_state, lines):
+        """从最近聊天里抽「当前状态变化」；不是长期事实，也不是记忆追加。
+
+        只输出明确的状态变更；模型拿不准就返回空，调用方保留旧状态。
+        走 kind="extract"：配置了 aux_provider_extract 就用便宜模型。
+        """
+        try:
+            from .memory_state import STATE_EXTRACT_SYSTEM as system, build_state_prompt
+        except ImportError:
+            from memory_state import STATE_EXTRACT_SYSTEM as system, build_state_prompt  # type: ignore
+        prompt = build_state_prompt(current_state, lines)
+        raw = await self.chat_raw(umo, system, prompt, kind="extract")
+        data = json_extract(raw)
+        if isinstance(data, dict):
+            if data.get("no_change"):
+                return []
+            updates = data.get("updates")
+            if isinstance(updates, list):
+                return [item for item in updates if isinstance(item, dict)][:20]
+        if isinstance(data, list):
+            return [item for item in data if isinstance(item, dict)][:20]
+        return []
 
     async def extract_facts(self, umo, name, lines):
         system = "你是记忆提取器。只输出 JSON 数组。"

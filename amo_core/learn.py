@@ -154,6 +154,30 @@ class LearnMixin:
                 self._group_times[group_id] = times[-200:]
             self._last_group = group_id
         self._last_umo = umo
+        # 2026-12-01：状态变化检测（便宜规则门；强信号本轮先更新完再回复）
+        _state_strong = False
+        try:
+            if private or str(profile.get("relation") or "") in ("相恋", "恋人", "主人") \
+                    or self._is_admin(event):
+                _state_strong = bool(self._state_note(uid, text, event))
+        except Exception as exc:
+            logger.debug("[amo] 状态检测失败: %s" % exc)
+        if _state_strong:
+            try:
+                await asyncio.wait_for(
+                    self._state_refresh(uid, umo, reason="message", force=True,
+                                        extra_text=text),
+                    timeout=10.0,
+                )
+            except asyncio.TimeoutError:
+                logger.debug("[amo] 状态更新较慢，转后台继续: %s" % uid)
+                try:
+                    self._spawn(self._state_refresh(uid, umo, reason="retry", force=True,
+                                                    extra_text=text))
+                except Exception:
+                    pass
+            except Exception as exc:
+                logger.debug("[amo] 本轮状态更新失败（不影响聊天）: %s" % exc)
 
     def _learn_alias(self, event, text, uid, profile):
         """从“以后叫我XX / 叫他XX”里学习称呼，并在后续沿用。"""

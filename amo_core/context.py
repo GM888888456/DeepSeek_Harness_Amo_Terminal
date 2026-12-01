@@ -998,6 +998,13 @@ class ContextMixin:
         relation_network=self._relation_network_text(uid) if _relation_q else ""
         if relation_network:
             parts.append("【关系网】\n" + relation_network)
+        _state_text = ""
+        try:
+            _state_text = self._state_render(uid, event.message_str or "")
+        except Exception as exc:
+            logger.debug("[amo] 当前状态注入失败: %s" % exc)
+        if _state_text:
+            parts.append(_state_text)
         if memory_text:
             parts.append("【关于对方的记忆】\n" + memory_text)
         if cross_text:
@@ -1202,6 +1209,11 @@ class ContextMixin:
             seen.add(key)
             unique.append(item)
         memories = unique[:max(1, self.cfg_int("memory_recall_limit", 6))]
+        # 2026-12-01：当前状态与旧记忆冲突时，旧记忆不进提示词
+        try:
+            memories = self._state_filter_memories(uid, memories, text)
+        except Exception as exc:
+            logger.debug("[amo] 旧状态记忆过滤失败: %s" % exc)
         if not memories:
             return [], ""
         lines = []
