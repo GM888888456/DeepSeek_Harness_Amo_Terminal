@@ -872,11 +872,20 @@ class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, Repl
                 await speech.terminate()
         except Exception as exc:
             logger.debug("[amo_voice] 退出保存失败: %s" % exc)
-        for task in list(self._tasks):
+        # 2026-12-02（S008）：只 cancel 不 await，旧实例的协程可能跟新实例并行跑一会儿
+        # （重载后出现「幽灵任务」）。这里 cancel 后等它们真的退出，再清空集合。
+        pending = [task for task in list(self._tasks) if not task.done()]
+        for task in pending:
             try:
                 task.cancel()
             except Exception:
                 pass
+        if pending:
+            try:
+                await asyncio.wait(pending, timeout=5)
+            except Exception as exc:
+                logger.debug("[amo] 退出时等待后台任务失败: %s" % exc)
+        self._tasks.clear()
         if self.state is not None:
             try:
                 self.state.save()
