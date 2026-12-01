@@ -157,6 +157,27 @@ _META_PAREN_DECIDE_RE = re.compile(
 _META_PAREN_NARRATION_RE = re.compile(
     r"(?:不插话|不插嘴|不掺和|不接话|先不说话|不回了|不回应|我该|我不该|这轮|上一条)"
 )
+#: 2026-12-01 14:29 群里实发：（清风在回追的话，不是问我）
+#: 整条只有括号，括号里在算「谁在跟谁说话、有没有叫到我」——那是她的笔记，不是话。
+#: 两半拼起来才算：①有人在跟别人说/问 ②不是问我的；括号里带「你」一律放行。
+_META_PAREN_TALK_RE = re.compile(
+    r"(?:在|正|刚|又)(?:回|跟|和|对|同|与|问|喊|叫|找)"
+    r"|(?:他|她|别人|对方|群友|他们|这人|那人)[^（）()]{0,8}(?:说|问|回|聊|喊|叫)"
+)
+_META_PAREN_NOTME_RE = re.compile(
+    r"(?:不是|没|又不是|并不是|压根没|根本没|从来没)(?:在|是)?"
+    r"(?:问|说给|对|冲|叫|跟|理|管)(?:我|咱)"
+    r"|(?:跟|与)我(?:没|无)(?:有)?(?:什么)?(?:关系|关)"
+    r"|不关我(?:的)?事"
+)
+#: 括号里在写她自己的状态/动作（2026-12-01 12:43 实发：继续吃饭，没太当回事）
+_META_PAREN_SELFSTATE_RE = re.compile(
+    r"^(?:继续|接着|一边|边|仍然|依旧|顺手|随手|默默)[^（）()，,。]{0,10}?"
+    r"(?:吃|喝|睡|躺|坐|站|走|刷|看|忙|干活|发呆|玩|收拾|打字|笑)"
+    r"|(?:没太当回事|没当回事|不当回事|不以为意|没在意|懒得理|懒得管"
+    r"|装作没(?:听见|看到|看见))"
+)
+
 #: 括号里这么短，基本是动作/表情标注（（笑）（点头）），不是一句话。
 _MAX_PAREN_ACTION = 6
 
@@ -169,11 +190,18 @@ def _paren_narration(s):
         return ""            # 括号外还有中文，是正经接话，不碰
     if _META_PAREN_NARRATION_RE.search(s):
         return "narration"
+    inner_raw = " ".join(re.findall(r"[（(]([^（）()]*)[）)]", s))
+    # 2026-12-01 补：两种更细的括号旁白，只在括号里没有「你」时判，
+    # 免得吞掉「（你俩聊，我先吃）」这种真接话。
+    if "你" not in inner_raw:
+        if _META_PAREN_TALK_RE.search(inner_raw) and _META_PAREN_NOTME_RE.search(inner_raw):
+            return "narration"
+        if _META_PAREN_SELFSTATE_RE.search(inner_raw):
+            return "narration"
     # 括号里是引语（（他说“晚安”））不是动作；不要按 ≤6 字动作括号吞掉
     if re.search(r"[“”\"「」『』]", s):
         return ""
-    inner = _CJK_CHAR_RE.findall(" ".join(
-        re.findall(r"[（(]([^（）()]*)[）)]", s)))
+    inner = _CJK_CHAR_RE.findall(inner_raw)
     if len(inner) <= _MAX_PAREN_ACTION:
         return "action"
     return ""

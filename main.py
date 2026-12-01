@@ -1822,6 +1822,49 @@ class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, Repl
                     event.set_extra("amo_speak_ask", True)
                 except Exception as _ad_exc:
                     logger.debug("[amo] 交主模型自决标记失败: %s" % _ad_exc)
+            # 2026-12-01：别的机器人说的话不接（用户口径：低级 bot 满嘴八股，会把她带坏）。
+            # 例外：它 @ 她 / 点名她，或者它这条是冲他说的 —— 这两种才给她「嫌一句」的机会。
+            try:
+                if self.cfg_bool("ignore_other_bots", True) and not event.is_private_chat():
+                    try:
+                        from .amo_core.bots import is_bot as _is_bot, bot_name as _bot_name
+                    except ImportError:
+                        from amo_core.bots import is_bot as _is_bot, bot_name as _bot_name  # type: ignore
+                    _bot_uid = ""
+                    try:
+                        _bot_uid = str(self._canonical_uid(event) or "")
+                    except Exception:
+                        _bot_uid = ""
+                    _bot_who = ""
+                    try:
+                        _bot_who = str(event.get_sender_name() or "")
+                    except Exception:
+                        _bot_who = ""
+                    if _is_bot(_bot_uid, _bot_who):
+                        _bot_txt = raw_text or ""
+                        _bot_self, _bot_lover = [], []
+                        try:
+                            _bot_self, _bot_lover = self._taunt_names()
+                        except Exception:
+                            pass
+                        _to_me = bool(getattr(event, "amo_real_wake", False)) or any(
+                            n and str(n) in _bot_txt for n in _bot_self)
+                        _to_him = any(n and str(n) in _bot_txt for n in _bot_lover)
+                        try:
+                            event.amo_bot_sender = True
+                            event.amo_bot_name = _bot_name(_bot_uid, _bot_who)
+                        except Exception:
+                            pass
+                        if not (_to_me or _to_him):
+                            try:
+                                event.should_call_llm(True)
+                                event.is_at_or_wake_command = False
+                            except Exception:
+                                pass
+                            logger.debug("[amo] 别的机器人说话，不接：%s：%s"
+                                         % (event.amo_bot_name, _bot_txt[:40]))
+            except Exception as _bot_exc:
+                logger.debug("[amo] 别的机器人判定失败: %s" % _bot_exc)
             # 2026-11-21：她压根不会骂人。被骂、被开黄腔、有人贬低阿墨时，
             # 在这里判一个敌意等级，给她「这轮可以凶」的授权（level>=2 强制回一条）。
             try:
@@ -3711,7 +3754,7 @@ class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, Repl
             try:
                 _meta_text, _meta_hits = strip_meta_monologue(text)
                 if _meta_hits:
-                    logger.debug("[amo] 剥掉思维外泄（%s）：%s -> %s"
+                    logger.info("[amo] 剥掉思维外泄（%s）：%s -> %s"
                                 % ("、".join(sorted(set(_meta_hits))),
                                    truncate(text, 50), truncate(_meta_text, 50)))
                     text = _meta_text

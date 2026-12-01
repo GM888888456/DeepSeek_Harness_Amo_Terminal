@@ -70,6 +70,52 @@ DISTANT = "疏离"
 
 EMOTION_STATES = (CALM, CHEERFUL, EXCITED, DOWN, IRRITATED, TENSE, CLINGY, DISTANT)
 
+#: 休息点的轴值（安静时她大概停在这里）。
+_REST_AXES = {"valence": 0.55, "arousal": 0.32, "stress": 0.22, "tension": 0.20,
+              "attachment": 0.55, "security": 0.60, "energy": 0.50}
+
+
+def _raw_scores(a):
+    valence, arousal, stress = a["valence"], a["arousal"], a["stress"]
+    attachment, energy = a["attachment"], a["energy"]
+    tension, security = a["tension"], a["security"]
+    positive = max(0.0, valence - 0.5) * 2.0
+    negative = max(0.0, 0.5 - valence) * 2.0
+    return {
+        CALM: 0.55 * (1.0 - abs(valence - 0.5) * 2.0) + 0.45 * (1.0 - stress),
+        CHEERFUL: 0.70 * positive + 0.30 * energy,
+        EXCITED: 0.55 * arousal + 0.45 * positive,
+        DOWN: 0.65 * negative + 0.35 * (1.0 - energy),
+        IRRITATED: 0.55 * stress + 0.25 * arousal + 0.20 * tension,
+        TENSE: 0.60 * stress + 0.20 * (1.0 - energy) + 0.20 * arousal,
+        CLINGY: 0.65 * attachment + 0.20 * (1.0 - security) + 0.15 * (1.0 - energy),
+        DISTANT: 0.55 * (1.0 - attachment) + 0.25 * tension + 0.20 * (1.0 - arousal),
+    }
+
+
+_REST_RAW = _raw_scores(_REST_AXES)
+
+
+def _normalized_scores(a):
+    """把原始分换算成「离自己的休息点有多远」，0~1。
+
+    2026-12-01 修的坑：以前直接比原始分，而「平静」在休息点就有 0.90，
+    别的状态最高才 1.00，迁入门槛又要求高出 0.12 —— 她从建库起就一直是平静。
+    现在每个被情绪推起来的状态都减掉自己的基准分再归一；平静的分是
+    「1 减去最强的那个情绪」，所以安静时归平静，情绪一起来就让位。
+    """
+    raw = _raw_scores(a)
+    out = {}
+    for name, value in raw.items():
+        if name == CALM:
+            continue
+        rest = _REST_RAW.get(name, 0.0)
+        span = 1.0 - rest
+        out[name] = _clamp((value - rest) / span) if span > 1e-6 else _clamp(value)
+    out[CALM] = _clamp(1.0 - max(list(out.values()) or [0.0]))
+    return out
+
+
 #: 强度 → 中文（给提示词用的结论，不给数字）
 INTENSITY_WORDS = ((0.72, "很"), (0.55, "挺"), (0.38, "有点"), (0.0, ""))
 
@@ -829,6 +875,10 @@ class MentalState:
     # 状态判定（唯一迁移入口，迟滞）
     # ------------------------------------------------------------------
     def _scores(self):
+        """各状态得分 0~1：0 = 休息点，1 = 该状态顶满（换算见 _normalized_scores）。"""
+        return _normalized_scores(self.data["axes"])
+
+    def _scores_raw(self):
         a = self.data["axes"]
         valence, arousal, stress = a["valence"], a["arousal"], a["stress"]
         attachment, energy = a["attachment"], a["energy"]

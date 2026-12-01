@@ -54,3 +54,24 @@ def test_normal_reply_is_untouched():
     text, hits = strip_meta_monologue(src)
     assert text == src
     assert hits == []
+
+
+def test_paren_address_judgement_is_dropped():
+    # 2026-12-01 14:29 群里实发：（清风在回追的话，不是问我）
+    text, hits = strip_meta_monologue("（清风在回追的话，不是问我）")
+    assert text == ""
+    assert "括号旁白" in hits
+
+
+def test_paren_self_state_is_dropped():
+    # 2026-12-01 12:43 群里实发：（继续吃饭，没太当回事）
+    text, hits = strip_meta_monologue("（继续吃饭，没太当回事）")
+    assert text == ""
+    assert "括号旁白" in hits
+
+
+def test_paren_with_second_person_is_kept():
+    src = "（你们俩先聊着，我去弄点吃的）"
+    text, hits = strip_meta_monologue(src)
+    assert text == src
+    assert hits == []

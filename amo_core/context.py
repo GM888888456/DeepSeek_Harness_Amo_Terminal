@@ -839,6 +839,14 @@ class ContextMixin:
                         who = self_name
                     elif not who:
                         who = "群友"
+                    try:
+                        try:
+                            from .bots import tag as _bot_tag
+                        except ImportError:
+                            from bots import tag as _bot_tag  # type: ignore
+                        who = _bot_tag(who, row.get("uid") or "")
+                    except Exception:
+                        pass
                     flow.append("- %s：%s" % (who, content[:40]))
                 if flow:
                     parts.append(
@@ -859,6 +867,14 @@ class ContextMixin:
             roster_text = self._group_roster_text(umo, uid)
             if roster_text:
                 parts.append("【群里的人】（按 UID 认人，同名不同号不是一个人）\n" + roster_text)
+            try:
+                try:
+                    from .bots import rule_line as _bot_rule
+                except ImportError:
+                    from bots import rule_line as _bot_rule  # type: ignore
+                parts.append(_bot_rule())
+            except Exception as exc:
+                logger.debug("[amo] 别的机器人规则注入失败: %s" % exc)
             try:
                 speakers = self._group_speaker_count(umo)
             except Exception:
