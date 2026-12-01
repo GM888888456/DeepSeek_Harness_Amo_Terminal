@@ -2278,9 +2278,7 @@ class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, Repl
     def _is_sleeping_hour() -> bool:
         """23 点后到早上 7 点算睡着：这段时间精力回涨，而不是一路掉到 0。"""
         try:
-            import time as _time
-
-            hour = int(_time.localtime().tm_hour)
+            hour = int(_clock_now().hour)      # 插件时区，不做服务器本地时间
         except Exception:
             return False
         return hour >= 23 or hour < 7
@@ -3517,9 +3515,8 @@ class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, Repl
                     from amo_core.typing_rhythm import first_wait as _first_wait, segment_gap as _seg_gap
                 except Exception:
                     _first_wait = _seg_gap = None
-            import datetime as _dt
             import time as _time
-            hour = _dt.datetime.now().hour
+            hour = _clock_now().hour           # 同上：容器是 UTC，不能看本地时间
             inbound = str(getattr(event, "message_str", "") or "")
             elapsed = 0.0
             try:

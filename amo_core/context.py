@@ -565,7 +565,7 @@ class ContextMixin:
             user_city = str(state.get("user_city") or "").strip()
             role_city = str(state.get("role_city") or "").strip()
             try:
-                now_dt = datetime.now().astimezone()
+                now_dt = _clock_now()      # 容器是 UTC：注入的「当前时间」必须按插件时区
                 lines.append("当前时间：%s，%s。" % (now_dt.strftime("%H:%M"), "上午" if now_dt.hour < 12 else ("下午" if now_dt.hour < 18 else "晚上")))
             except Exception:
                 pass

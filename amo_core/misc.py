@@ -550,8 +550,8 @@ class MiscMixin:
 
     def _is_sleeping_hour(self):
         try:
-            return 23 <= __import__("datetime").datetime.now().hour or \
-                __import__("datetime").datetime.now().hour < 7
+            hour = _clock_now().hour           # 插件时区（容器是 UTC）
+            return 23 <= hour or hour < 7
         except Exception:
             return False
 

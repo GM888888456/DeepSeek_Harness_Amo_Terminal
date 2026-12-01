@@ -29,6 +29,12 @@ from typing import Any
 
 from astrbot.api import logger
 
+try:  # 时区和终端一致：容器是 UTC，不能直接用 datetime.now()
+    from ..timeutil import _clock_now as _clock
+except Exception:  # pragma: no cover - 单独按文件加载时
+    def _clock():
+        return datetime.now()
+
 try:
     from . import config_watch as _config_watch
 except ImportError:
@@ -125,7 +131,7 @@ def _now() -> float:
 
 
 def _today() -> str:
-    return datetime.now().strftime("%Y-%m-%d")
+    return _clock().strftime("%Y-%m-%d")
 
 
 class SpeechSoundPlugin(Star):
@@ -647,7 +653,7 @@ class SpeechSoundPlugin(Star):
 
     def _context_for(self, event: AstrMessageEvent, text: str) -> SpeakContext:
         snap = self._companion_snapshot(event)
-        now = datetime.now()
+        now = _clock()
         key = self._session_key(event)
         per = self._state.get("last_ts_by_umo") or {}
         last_ts = float(per.get(key) or 0)

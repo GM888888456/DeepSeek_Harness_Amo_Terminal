@@ -558,7 +558,7 @@ class LearnMixin:
         except Exception:
             pass
         text = "[自我形象记忆·%s] 给他发了一张%s" % (
-            time.strftime("%m-%d %H:%M", time.localtime()), label or "照片")
+            _clock_now().strftime("%m-%d %H:%M"), label or "照片")
         if place:
             text += "，在" + place
         if activity:

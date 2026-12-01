@@ -28,6 +28,12 @@ from collections import deque
 
 from astrbot.api import logger
 
+try:  # 和终端共用同一套时区（容器是 UTC，localtime 会差 8 小时）
+    from ..timeutil import _clock_now
+except Exception:  # pragma: no cover - 单独按文件加载时
+    def _clock_now():
+        return datetime.now()
+
 try:
     from . import config_watch as _config_watch
 except ImportError:
@@ -1639,8 +1645,8 @@ class AmoImageEngine:
             day = time.strftime("%Y-%m-%d")
         now_minutes = self._minutes_of(snapshot.get("time") or "")
         if now_minutes < 0:
-            now = time.localtime()
-            now_minutes = now.tm_hour * 60 + now.tm_min
+            now = _clock_now()
+            now_minutes = now.hour * 60 + now.minute
         changes = self._outfit_changes(day, now_minutes) + self._look_bonus(day)
         index = (zlib.crc32(day.encode("utf-8")) + changes) % len(outfits)
         outfit = outfits[index]
