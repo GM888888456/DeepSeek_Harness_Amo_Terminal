@@ -144,6 +144,19 @@ def test_interview_then_employed_overrides_and_filters_old_memory():
     assert ("bot", 12) not in retired
 
 
+def test_first_employed_state_records_inferred_history():
+    plugin = FakePlugin(replies=[
+        [_update("employed", "已入职", confidence=0.95, evidence="我已经进公司了")],
+    ], memories=[{"id": 1, "content": "他正在面试", "kind": "event",
+                 "status": "active"}])
+    run(plugin._state_refresh("u1", "private:1", lines=["[他] 我已经进公司了"],
+                              reason="test", force=True))
+    history = plugin._state_store().history("u1")
+    assert history and history[0]["old_value"] == "seeking"
+    assert history[0]["new_value"] == "employed"
+    assert history[0]["reason"] == "inferred_from_old_memories"
+
+
 def test_retire_skips_episodic_digest_but_marks_state_memory():
     plugin = FakePlugin(memories=[
         {"id": 1, "content": "他正在面试", "kind": "event", "status": "active"},

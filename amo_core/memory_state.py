@@ -379,6 +379,20 @@ class StateStore:
             ).fetchall()
         return [dict(row) for row in rows]
 
+    def record_history(self, uid, topic, slot, old_value, new_value, reason="",
+                       evidence="", now=None):
+        """补一条推断出来的迁移（例如旧记忆是面试、当前状态直接是已入职）。"""
+        with self.lock:
+            self.conn.execute(
+                "INSERT INTO memory_state_history(uid, topic, slot, old_value, new_value, "
+                "old_status, new_status, reason, evidence, at) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                (str(uid), str(topic), str(slot), str(old_value or ""),
+                 str(new_value or ""), str(old_value or ""), str(new_value or ""),
+                 str(reason or ""), str(evidence or ""), float(now or time.time())),
+            )
+            self.conn.commit()
+        return True
+
 
 # ---------------------------------------------------------------- 渲染
 
@@ -724,9 +738,11 @@ class MemoryStateMixin:
         old = change.get("old") or {}
         old_value = str(old.get("value") or change.get("previous_value") or "")
         new_value = str(new.get("value") or "")
+        inferred = False
         if not old_value and new_value in ("employed", "unemployed", "student"):
             # 第一次就知道「已入职/已离职」：旧记忆里那些「面试/找工作」也该退休
             old_value = "seeking"
+            inferred = True
         old_words = _RETIRE_WORDS.get(old_value, ())
         if not old_words:
             return 0
@@ -758,6 +774,15 @@ class MemoryStateMixin:
             if ok:
                 retired += 1
         if retired:
+            if inferred:
+                try:
+                    self._state_store().record_history(
+                        uid, "employment", "status", old_value, new_value,
+                        reason="inferred_from_old_memories",
+                        evidence="旧记忆里有面试/找工作",
+                    )
+                except Exception:
+                    pass
             logger.info("[amo] 旧状态记忆已退休：%s %s→%s，%d 条"
                         % (uid, old_value or "?", new_value or "?", retired))
         return retired
