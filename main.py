@@ -2411,6 +2411,8 @@ class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, Repl
             number = float(value or 0)
         except Exception:
             number = 0.0
+        if number != number or number in (float("inf"), float("-inf")):
+            number = 0.0          # nan/inf 不许变成台词里的「nan 的红包」
         text = ("%.2f" % number).rstrip("0").rstrip(".")
         return text or "0"
 
