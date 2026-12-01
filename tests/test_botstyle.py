@@ -212,10 +212,17 @@ def test_human_record_is_not_locked():
     run(botstyle.observe(store, llm, "2406413593", "追", rows, now=now + 7 * 3600))
     assert len(llm.calls) == 1
 
-    # 累计 30 条新消息：允许重新评估
-    new_rows = rows + [{"id": 1000 + index, "uid": "2406413593", "role": "user",
-                        "content": "新消息 %d" % index} for index in range(30)]
-    run(botstyle.observe(store, llm, "2406413593", "追", new_rows,
+    # 30 条新消息还不够（真人是 50 条才重看）
+    rows30 = rows + [{"id": 1000 + index, "uid": "2406413593", "role": "user",
+                      "content": "新消息 %d" % index} for index in range(30)]
+    run(botstyle.observe(store, llm, "2406413593", "追", rows30,
+                         now=now + 7 * 3600))
+    assert len(llm.calls) == 1
+
+    # 累计 50 条新消息：允许重新评估
+    rows50 = rows + [{"id": 1000 + index, "uid": "2406413593", "role": "user",
+                      "content": "新消息 %d" % index} for index in range(50)]
+    run(botstyle.observe(store, llm, "2406413593", "追", rows50,
                          now=now + 13 * 3600))
     assert len(llm.calls) == 2
 
@@ -270,6 +277,18 @@ def test_removing_known_bot_allows_recheck():
     store.kv_set(bots.KNOWN_KEY, {})
     run(botstyle.observe(store, llm, "663889579", "小澜", rows, now=now + 7 * 3600))
     assert len(llm.calls) == 2
+
+
+def test_collecting_with_20_samples_still_first_judgement():
+    store = Store()
+    llm = FakeLLM(reply("human", 0.95))
+    now = 1_800_000_000
+    run(botstyle.observe(store, llm, "663889579", "小澜",
+                         rows_for("xiaolan", limit=5), now=now))
+    assert not llm.calls
+    run(botstyle.observe(store, llm, "663889579", "小澜",
+                         rows_for("xiaolan", limit=20), now=now + 1801))
+    assert len(llm.calls) == 1          # 20 条就够第一次判断
 
 
 def test_recently_checked_is_cheap_and_short_for_collecting():

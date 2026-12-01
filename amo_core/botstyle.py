@@ -49,6 +49,9 @@ except ImportError:  # 直接按文件加载时
 #: 少于这么多条纯文本：不进行正式分类
 MIN_SAMPLES = 20
 
+#: 第二次及以后的判断，至少要这么多条纯文本
+NORMAL_SAMPLES = 30
+
 #: 最多取最近这么多条纯文本
 MAX_SAMPLES = 40
 
@@ -63,6 +66,9 @@ SUSPECT_RECHECK_SECONDS = 24 * 3600
 
 #: 已判断过的账号，再累计这么多条新消息才允许重新评估
 RECHECK_NEW_MESSAGES = 30
+
+#: 已记录为真人倾向的账号，攒到 50 条新消息再看（省模型调用，仍可被推翻）
+HUMAN_RECHECK_NEW_MESSAGES = 50
 
 #: 同一个账号最多 6 小时取样一次（分类失败也不会被反复重试）
 MIN_CHECK_INTERVAL = 6 * 3600
@@ -295,9 +301,13 @@ def should_check(record, sample_count, new_count, now):
         return True, "first"
     status = str(record.get("status") or "")
     if status == "collecting":
-        return True, "enough"
+        return True, "enough"          # 20~29 条也允许第一次判断
+    if sample_count < NORMAL_SAMPLES:
+        return False, "too_few_recheck"
     if status == "suspected":
         return True, "recheck_suspect"
+    if status == "human" and new_count >= HUMAN_RECHECK_NEW_MESSAGES:
+        return True, "recheck_human"
     if new_count >= RECHECK_NEW_MESSAGES:
         return True, "recheck_new"
     return False, "wait_new"
@@ -488,8 +498,10 @@ async def observe(store, llm, uid, name, rows, umo="", now=None):
 
 
 __all__ = [
-    "MIN_SAMPLES", "MAX_SAMPLES", "CONFIRM_CONFIDENCE", "SUSPECT_CONFIDENCE",
-    "SUSPECT_RECHECK_SECONDS", "RECHECK_NEW_MESSAGES", "MIN_CHECK_INTERVAL",
+    "MIN_SAMPLES", "NORMAL_SAMPLES", "MAX_SAMPLES",
+    "CONFIRM_CONFIDENCE", "SUSPECT_CONFIDENCE",
+    "SUSPECT_RECHECK_SECONDS", "RECHECK_NEW_MESSAGES",
+    "HUMAN_RECHECK_NEW_MESSAGES", "MIN_CHECK_INTERVAL",
     "COLLECT_CHECK_INTERVAL",
     "CLASSIFICATION_KEY", "clean_text", "collect_texts", "sample_block",
     "low_information", "recently_checked", "should_check", "verdict", "observe",
