@@ -269,10 +269,13 @@ def score_speech(ctx: SpeakContext, text: str) -> tuple[float, list[str]]:
     return max(0.0, min(1.0, score)), tags
 
 
-def decide(ctx: SpeakContext, *, manual: bool = False, ignore_score: bool = False) -> Decision:
+def decide(ctx: SpeakContext, *, manual: bool = False, ignore_score: bool = False,
+           ignore_cooldown: bool = False) -> Decision:
     """判断这条要不要发语音。
 
     ``manual=True`` 表示 Amo 主动调用（工具调用）：只拦硬伤，不拦阈值。
+    ``ignore_score`` 只放行分数，**不再**顺带放行冷却（2026-12-02 P005）；
+    真要无视冷却（面板调试 / 强制语音）必须显式 ignore_cooldown=True。
     """
     raw = ctx.text or ""
     clean = sanitize_for_speech(raw)
@@ -312,7 +315,7 @@ def decide(ctx: SpeakContext, *, manual: bool = False, ignore_score: bool = Fals
         # 群聊里会出现 20 秒一条、连着发的情况（2026-11-20 用户报「一直在发语音」）。
         # 冷却对主动调用同样生效；真要强制发（面板 /speak 调试）走 ignore_score。
         cd = ctx.effective_cooldown
-        if cd > 0 and ctx.seconds_since_last < cd and not ignore_score:
+        if cd > 0 and ctx.seconds_since_last < cd and not ignore_cooldown:
             return Decision(
                 False,
                 "冷却中：距上一条语音不到 %d 秒（%s）" % (cd, "私聊" if ctx.private else "群聊"),
@@ -324,7 +327,7 @@ def decide(ctx: SpeakContext, *, manual: bool = False, ignore_score: bool = Fals
         return Decision(True, "Amo 主动开口", max(score, 0.7), scene, clean, tags + ["主动"])
 
     cd = ctx.effective_cooldown
-    if cd > 0 and ctx.seconds_since_last < cd:
+    if cd > 0 and ctx.seconds_since_last < cd and not ignore_cooldown:
         return Decision(
             False,
             f"冷却中：距上一条语音不到 {cd} 秒（" + ("私聊" if ctx.private else "群聊") + "）",

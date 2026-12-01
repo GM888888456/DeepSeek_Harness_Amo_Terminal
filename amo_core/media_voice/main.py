@@ -70,6 +70,7 @@ try:
     )
 except Exception:  # pragma: no cover - 直接以脚本方式加载时
     from sp_decision import (  # type: ignore
+        trim_to_limit,   # 2026-12-02（P003）：备路径少这一个符号，fallback 会 NameError
         SCENE_LABELS,
         Decision,
         SpeakContext,
@@ -1111,7 +1112,8 @@ class SpeechSoundPlugin(Star):
                 if len(trimmed) >= 2:
                     logger.info("[amo_voice] 太长，先念前 %d 字（原 %d 字）" % (len(trimmed), len(text)))
                     text = trimmed
-            decision = decide(self._context_for(event, text), manual=True, ignore_score=True)
+            decision = decide(self._context_for(event, text), manual=True, ignore_score=True,
+                              ignore_cooldown=True)
             if not decision.allowed:
                 logger.info("[amo_voice] 已按 Amo 要求合成，但被硬规则挡下：%s" % decision.reason)
                 return
