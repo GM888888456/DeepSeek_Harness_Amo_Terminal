@@ -775,13 +775,20 @@ class MiscMixin:
             # 在错的那一天推进世界（W001）。
             today = _clock_now().date().isoformat()
             state, changed = _we.ensure_today(today)
-            if not changed:
+            # W002：世界事件「想记住」和「记住了」是两件事。以前写记忆失败就算了，
+            # 那天的事情永远不进记忆；现在用 kv 记「已写」，没写成功下一轮重试。
+            try:
+                written = str(self.db.kv_get("world_memory_day", "") or "")
+            except Exception:
+                written = ""
+            if not changed and written == today:
                 return
             line = _we.today_block(state)
-            logger.info("[amo] 世界推进 %s：%s" % (today, line[:60]))
-            weak = _we.weak_factions(state)
-            if weak:
-                logger.info("[amo] 关系吃紧：%s" % "、".join(weak))
+            if changed:
+                logger.info("[amo] 世界推进 %s：%s" % (today, line[:60]))
+                weak = _we.weak_factions(state)
+                if weak:
+                    logger.info("[amo] 关系吃紧：%s" % "、".join(weak))
 
             async def _remember():
                 try:
@@ -791,10 +798,15 @@ class MiscMixin:
                 if not uid:
                     return
                 try:
-                    await self._write_memory_checked(
+                    ok = await self._write_memory_checked(
                         uid, "今天外面的动静：%s" % line, kind="event", tier=0)
                 except Exception:
-                    pass
+                    ok = False
+                if ok:
+                    try:
+                        self.db.kv_set("world_memory_day", today)
+                    except Exception:
+                        pass
 
             try:
                 self._spawn(_remember())
