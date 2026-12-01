@@ -45,10 +45,10 @@ class VitalsMixin:
         if getattr(self, "feelings", None) is None:
             return
         try:
-            import time as _time
-
-            now = _time.localtime()
-            hour, today = int(now.tm_hour), _time.strftime("%Y-%m-%d", now)
+            # 用插件自己的时钟：以前取服务器本地时间，服务器跑 UTC 时
+            # 「午后 / 傍晚」两个窗口会落在北京时间的深夜（H008）。
+            now = _clock_now()
+            hour, today = int(now.hour), now.strftime("%Y-%m-%d")
             energy = float(self.feelings.values().get("energy") or 0)
         except Exception:
             return
@@ -65,18 +65,25 @@ class VitalsMixin:
                     continue
             except Exception:
                 continue
-            try:
-                self.db.kv_set(key, today)
-            except Exception:
-                pass
             if energy >= floor:
+                self._mark_energy(key, today)     # 不用补，也算今天办过了
                 continue
             try:
                 self.feelings.set_physiology(energy=target)
-                logger.debug("[amo] 歇了一会儿，精力回到 %d" % int(target))
             except Exception as exc:
+                # 补失败不记今天：下一轮心跳再来（以前先记再补，失败就永远不补了）
                 logger.debug("[amo] 白天回精力失败: %s" % exc)
+                continue
+            self._mark_energy(key, today)
+            logger.debug("[amo] 歇了一会儿，精力回到 %d" % int(target))
             return
+
+    def _mark_energy(self, key: str, today: str) -> None:
+        """「今天这个窗口办过了」——只在真的补完/不需要补之后写。"""
+        try:
+            self.db.kv_set(key, today)
+        except Exception:
+            pass
 
     def _wake_energy_tick(self) -> None:
         """早上睡醒精力回满，一天一次。
@@ -87,10 +94,8 @@ class VitalsMixin:
         if getattr(self, "feelings", None) is None:
             return
         try:
-            import time as _time
-
-            now = _time.localtime()
-            hour, today = int(now.tm_hour), _time.strftime("%Y-%m-%d", now)
+            now = _clock_now()          # 同 H008：跟插件时区走，不看服务器
+            hour, today = int(now.hour), now.strftime("%Y-%m-%d")
         except Exception:
             return
         if hour < 7 or hour >= 23:
