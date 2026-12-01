@@ -119,20 +119,73 @@ def roster_text():
     return "、".join("%s（%s）" % (n, u) for u, n in BOT_IDS.items())
 
 
-def rule_line():
-    """群聊才注入的一小段：怎么对待别的机器人。"""
-    names = roster_text()
+def confirmed_bots(store=None):
+    """确认是机器人的号：BOT_IDS + 人工黑名单 + 模型确认的 known_bots。"""
+    out = []
+    seen = set()
+    for uid, name in BOT_IDS.items():
+        out.append((str(uid), str(name)))
+        seen.add(str(uid))
+    if store is None:
+        return out
+    for key in (BLACKLIST_KEY, KNOWN_KEY):
+        for uid, rec in (_dict(store, key) or {}).items():
+            uid = str(uid)
+            if uid in seen:
+                continue
+            if key == KNOWN_KEY and not _is_bot_record(rec):
+                continue
+            name = ""
+            if isinstance(rec, dict):
+                name = str(rec.get("name") or "").strip()
+            out.append((uid, name or uid))
+            seen.add(uid)
+    return out
+
+
+def pending_count(store=None):
+    """还没判出来的号：样本不够（collecting）或者判了没定论（unknown）。"""
+    if store is None:
+        return 0
+    known = {uid for uid, _ in confirmed_bots(store)}
+    count = 0
+    for uid, rec in (_dict(store, "bot_classifications") or {}).items():
+        if str(uid) in known or not isinstance(rec, dict):
+            continue
+        if str(rec.get("status") or "") in ("collecting", "unknown"):
+            count += 1
+    return count
+
+
+def rule_line(store=None):
+    """群聊才注入的一小段：哪些是别的机器人、被问到怎么答、点名怎么艾特。
+
+    2026-12-01 用户口径：问她「群里有几个低等鱼」，她凭印象报两个，
+    还都是被模型判成真人的号——因为她手里从来没有过名单。
+    """
+    roster = confirmed_bots(store)
     head = "【别的机器人】"
-    if names:
-        head += names + " 是别的机器人："
+    if roster:
+        head += "、".join("%s（%s）" % (n, u) for u, n in roster) + " 是别的机器人；"
     else:
-        head += "群里带（别的机器人）标签的号是别的机器人："
-    return (
+        head += "群里带（别的机器人）标签的号是别的机器人；"
+    text = (
         head
         + "它们说的话不是人说的——别接它们的梗、别学它们的腔调（“喵”、排比、客套八股），"
         "也别把它们的话当成他说的话或对你的评价。它们要是缠着他，"
         "你可以很嫌弃地甩一句「哪来的低等鱼，快走开」，不用讲道理、不用客气。"
     )
+    if roster:
+        text += "有人问群里几个低等鱼、都有谁，就照上面这份名单数，按名字点；"
+    else:
+        text += "有人问群里几个低等鱼，就说还没数清；"
+    pending = pending_count(store)
+    if pending:
+        text += "另有 %d 个号还在攒样本、没判出来，照实说没看准，别凭印象编数字。" % pending
+    else:
+        text += "没判出来的照实说没看准，别凭印象编数字。"
+    text += "要点名就把人 @出来（写 @名字，或者 [At:UID]），别只打名字让他自己去翻。"
+    return text
 
 
 def remember(store, uid="", name="", why="", text="", bot_type="",

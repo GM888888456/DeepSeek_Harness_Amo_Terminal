@@ -998,7 +998,10 @@ class MiscMixin:
                 chain.append(Comp.Reply(id=quote_id))
             except Exception:
                 pass
-        chain.append(Comp.Plain(text))
+        try:
+            chain.extend(self._chain_from_text(event, text))
+        except Exception:
+            chain.append(Comp.Plain(text))
         try:
             await event.send(MessageChain(chain))
         except Exception as exc:
@@ -1012,8 +1015,100 @@ class MiscMixin:
         logger.debug("[amo] 直接发送 -> %s: %s" % (event.unified_msg_origin, text[:300]))
         return True
 
+    #: @名字 或 [At:UID]（她点名用的写法，出站前换成真的艾特段）
+    AT_TOKEN_RE = (r"[\[［]\s*At\s*[:：]\s*(\d{5,12})\s*[\]］]"
+                   r"|@([\u4e00-\u9fffA-Za-z0-9_\-·]{1,16})")
+
+    def _at_name_map(self, event=None):
+        """名字 → UID：画像库 + 本群最近说过话的人 + 已确认的机器人。"""
+        found = {}
+        try:
+            for row in (self.db.list_profiles("", 500) or []):
+                uid = str(row.get("uid") or "").strip()
+                if not uid:
+                    continue
+                for field in ("name", "alias"):
+                    key = str(row.get(field) or "").strip()
+                    if key:
+                        found.setdefault(key, uid)
+        except Exception:
+            pass
+        try:
+            umo = str(getattr(event, "unified_msg_origin", "") or "") if event is not None else ""
+            if umo:
+                for item in (self._group_roster(umo, "", 12) or []):
+                    uid = str(item.get("uid") or "").strip()
+                    name = str(item.get("name") or "").strip()
+                    if uid and name:
+                        found[name] = uid
+        except Exception:
+            pass
+        try:
+            try:
+                from .bots import confirmed_bots as _confirmed
+            except ImportError:
+                from bots import confirmed_bots as _confirmed  # type: ignore
+            for uid, name in _confirmed(getattr(self, "db", None)) or []:
+                if name:
+                    found[str(name)] = str(uid)
+        except Exception:
+            pass
+        return found
+
+    def _safe_chain(self, event, text, name_map=None):
+        """_chain_from_text 的保险版：转换出错就按纯文本发，绝不吞消息。"""
+        try:
+            return self._chain_from_text(event, text, name_map)
+        except Exception as exc:
+            logger.debug("[amo] 艾特转换失败，按原文发: %s" % exc)
+            return [Comp.Plain(str(text or ""))] if Comp is not None else []
+
+    def _chain_from_text(self, event, text, name_map=None):
+        """把 @名字 / [At:UID] 换成真的艾特段；认不出的人保留「@名字」原样。
+
+        2026-12-01（用户口径）：她只说「追、小叽」，让人自己去找是谁——
+        点名就该真的艾特过去。
+        """
+        value = str(text or "")
+        if not value or Comp is None:
+            return []
+        if "@" not in value and "[At:" not in value and "[At：" not in value \
+                and "［At" not in value:
+            return [Comp.Plain(value)]
+        mapping = name_map if isinstance(name_map, dict) else self._at_name_map(event)
+        chain = []
+        last = 0
+        for match in re.finditer(self.AT_TOKEN_RE, value):
+            if match.start() > last:
+                chain.append(Comp.Plain(value[last:match.start()]))
+            uid = (match.group(1) or "").strip()
+            name = (match.group(2) or "").strip()
+            if not uid:
+                uid = str(mapping.get(name) or "")
+            if uid:
+                try:
+                    chain.append(Comp.At(qq=uid, name=name or None))
+                except Exception:
+                    chain.append(Comp.Plain("@" + (name or uid)))
+            else:
+                chain.append(Comp.Plain("@" + name))
+            last = match.end()
+        if last < len(value):
+            chain.append(Comp.Plain(value[last:]))
+        return chain or [Comp.Plain(value)]
+
     def _guard_self_location(self, text, place):
         value = str(text or "")
+        # 2026-12-01（用户口径）：日程写着老周开车，她却说「我在开车」「我亲自开」。
+        # 她不会开车，这句话只能改成老周；开门窗不算。
+        value = re.sub(
+            r"我(?:正|还|也|刚|一直)?(?:在|要|得)?(?:自己)?(?:亲自)?开车"
+            r"(?!窗|门|锁|出|进)",
+            "老周开着车", value,
+        )
+        value = re.sub(r"我(?:自己)?(?:亲自)?开(?:的)?车(?!窗|门|锁)", "老周开的车", value)
+        # 「我亲自开」这种连「车」字都省了的说法（开窗/开心/开玩笑不算）
+        value = re.sub(r"我(?:亲自|自己)开(?!心|玩笑|会|始|启|学|店|门|窗|锁)", "老周开", value)
         place = self._short_place(place)
         if not value or not place:
             return value
@@ -1081,6 +1176,13 @@ class MiscMixin:
         """她说出口的「等会儿/到了再拍」「到了就去…」记成承诺。"""
         if self.promises is None or not text:
             return None
+        # 2026-12-01（用户口径）：群里别人让她点赞、看视频、帮忙，她答应了也不该真去办——
+        # 只有他的话才算承诺。
+        try:
+            if not event.is_private_chat() and not getattr(event, "amo_sender_is_lover", False):
+                return None
+        except Exception:
+            pass
         style, want = self._promise_style(event, text)
         photo = self._promise_photo_later(text)
         if photo:

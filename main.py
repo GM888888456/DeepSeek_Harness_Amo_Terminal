@@ -1858,6 +1858,11 @@ class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, Repl
                 logger.debug("[amo] 认人失败: %s" % exc)
             # 2026-11-26：他说话了 → 社交欲掉、被在意感涨
             try:
+                # 2026-12-01：他这句话让心相动一下（以前只有"被打扰"才会动）
+                self.affect_on_message(event, raw_text)
+            except Exception as _aff_exc:
+                logger.debug("[amo] 心相摄入失败: %s" % _aff_exc)
+            try:
                 self._drives_on_message(raw_text)
                 try:
                     self.db.kv_set("last_his_msg_ts", __import__("time").time())
@@ -3512,7 +3517,7 @@ class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, Repl
                 await asyncio.sleep(wait)
                 spent += wait
                 if idx < len(parts) - 1:
-                    await self.context.send_message(umo, mc([Comp.Plain(seg)]))
+                    await self.context.send_message(umo, mc(self._safe_chain(event, seg)))
             # 表情包：按此刻情绪挑一张。频率在 emoji_lib 里控（10%、8 分钟冷却、
             # 久不发保底 45%），刚带过就不带。
             try:
@@ -4113,7 +4118,12 @@ class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, Repl
             except Exception as _rg_exc:
                 logger.debug("[amo] 回复闸门放行失败，照常发: %s" % _rg_exc)
             text = await self._split_multiline_reply(event, text)
-            result.chain = [Comp.Plain(text)]
+            try:
+                result.chain = self._chain_from_text(event, text)
+            except Exception as _at_exc:
+                # 艾特转换绝不能吞掉整条回复：转不了就照原文发
+                logger.debug("[amo] 艾特转换失败，按原文发: %s" % _at_exc)
+                result.chain = [Comp.Plain(text)]
 
             # 终端自己发：takeover 时走 _send_now，否则交给 AstrBot 正常发送链。
             if takeover and await self._send_now(

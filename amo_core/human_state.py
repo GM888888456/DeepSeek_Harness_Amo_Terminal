@@ -356,6 +356,68 @@ class HumanState:
         except Exception:
             return ""
 
+    #: 他这句话让她心里动一下：命中哪一类，就走心相的 IMPACTS 表。
+    #: 2026-12-01（用户口径）：夸了半天心相不动——因为线上没有任何一处把「被夸」
+    #: 这类话喂给心相，IMPACTS 只在测试里被用过；平时只有「被打扰」会动七情六欲。
+    AFFECT_KEYWORDS = (
+        ("被凶", ("滚", "闭嘴", "烦死", "讨厌你", "废物", "傻子", "蠢", "垃圾",
+                 "别烦我", "你有病")),
+        ("被夸", ("好看", "漂亮", "好美", "真美", "可爱", "很乖", "真乖", "厉害",
+                 "聪明", "真棒", "优秀", "喜欢你", "爱你", "宝贝", "懂事", "温柔",
+                 "有气质")),
+        ("被关心", ("累不累", "辛苦了", "吃饭了吗", "吃点饭", "早点睡", "别熬夜",
+                   "注意身体", "心疼", "担心你", "冷不冷", "多喝水", "照顾好自己",
+                   "早点休息")),
+        ("撒娇", ("抱抱", "亲亲", "想你", "贴贴", "要你陪", "陪我")),
+    )
+
+    def affect_event(self, text):
+        """一句话是哪种情绪事件（纯函数，测试和主链共用）。"""
+        value = str(text or "").strip()
+        if not value:
+            return ""
+        for name, words in self.AFFECT_KEYWORDS:
+            for word in words:
+                if word in value and ("不" + word) not in value and ("没" + word) not in value:
+                    return name
+        return ""
+
+    def affect_on_message(self, event, text):
+        """他这句话让心相真的动一下：夸/关心/撒娇/凶/普通聊天。"""
+        try:
+            group = not event.is_private_chat()
+        except Exception:
+            group = "GroupMessage" in str(getattr(event, "unified_msg_origin", ""))
+        if group and not (getattr(event, "amo_sender_is_lover", False)
+                          or getattr(event, "amo_force_reply", False)):
+            return
+        name = self.affect_event(text)
+        weight = 1.0
+        try:
+            uid = str(self.p._canonical_uid(event) or "")
+            weight = float(self.relation_feel_weight(uid) or 1.0)
+        except Exception:
+            weight = 1.0
+        weight = max(0.4, min(2.0, weight))
+        if not name:
+            # 普通聊天十分钟最多算一次，免得刷屏也变成情绪
+            key = "affect_chat_ts|" + str(getattr(event, "unified_msg_origin", ""))
+            try:
+                last = float(self.db.kv_get(key, 0) or 0)
+            except (TypeError, ValueError):
+                last = 0.0
+            if now_ts() - last < 600:
+                return
+            try:
+                self.db.kv_set(key, now_ts())
+            except Exception:
+                pass
+            name, weight = "陪聊", min(weight, 0.6)
+        ms = self.mental_apply(name, weight=weight)
+        if ms is not None:
+            logger.debug("[amo] 心相摄入事件 %s（权重 %.1f）：%s"
+                         % (name, weight, str(text or "")[:24]))
+
     def mental_apply(self, event, weight=1.0):
         """把一件事记进心相（被凶/被夸/饿了……）。"""
         ms = self.mental()
@@ -2587,6 +2649,18 @@ class HumanState:
             % (activity.get("activity", "休息"), activity.get("place", "家"),
                ("，穿着" + outfit) if outfit else "")
         )
+        # 2026-12-01（用户口径）：日程写着「老周的车里」，她张口就是「我在开车」。
+        # 地点那行只给「你此刻在…（路上）」，模型自己脑补成她握着方向盘。
+        # 出门在路上时，把「谁开车」写成硬事实，不给脑补的余地。
+        _what = str(activity.get("activity") or "")
+        _where = str(activity.get("place") or "")
+        if (str(activity.get("category") or "") == "commute"
+                or _where in ("路上", "车里")
+                or any(w in _what for w in ("老周", "开车", "车里", "车上", "路上", "司机"))):
+            lines.append(
+                "【交通事实】你不会开车，出门都是司机老周开、你坐后排；"
+                "只能说「老周在开车」「我在车上」，不许说成「我在开车」「我亲自开」。"
+            )
         # 穿戴的颜色必须钉死。2026-11-17 的病象：她身上是 JK·藏青 的「及膝黑袜」，
         # 照片也是黑的，她嘴上非说「白丝」。根因不在生图，在说话时没事实可对照：
         # ① 衣柜件名里的颜色（黑/白）没有被单独提出来当事；

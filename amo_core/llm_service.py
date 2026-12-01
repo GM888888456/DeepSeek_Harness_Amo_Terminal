@@ -574,8 +574,9 @@ class LLMService:
             prompt = "这是私聊。请以角色身份主动发一条消息，" + task + " 1 到 2 句，口语化。"
             if analysis["context_text"]:
                 prompt = "最近私聊记录：\n" + analysis["context_text"] + "\n\n" + prompt
-            if memory_text:
-                prompt = "你记得关于他的事：\n" + memory_text + "\n\n" + prompt
+            # 2026-12-01：这一段是旧版残留，memory_text 从来没定义过——
+            # 每次主动消息都在这里 NameError，整条被「后台任务异常」吞掉。
+            # 上面的注释也写明了：主动消息只带当前状态 + 近期事件，不塞整段记忆。
             return prompt
 
         text = await self.chat(umo, system, build_prompt(build_task()), limit=limit)

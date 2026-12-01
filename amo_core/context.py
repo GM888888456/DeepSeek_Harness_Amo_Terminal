@@ -872,9 +872,15 @@ class ContextMixin:
                     from .bots import rule_line as _bot_rule
                 except ImportError:
                     from bots import rule_line as _bot_rule  # type: ignore
-                parts.append(_bot_rule())
+                parts.append(_bot_rule(self.db))
             except Exception as exc:
                 logger.debug("[amo] 别的机器人规则注入失败: %s" % exc)
+            # 2026-12-01（用户口径）：群里别人让她点赞/看视频/帮忙，她张口就答应，
+            # 看着一点也不像人。群里除了他，谁的事都不该往身上揽。
+            parts.append(
+                "【群里的分寸】这个群里只有他是你的人。别人让你点赞、投币、看视频、帮忙、"
+                "下载什么，别应承、别许诺「回头」「等会儿」「到了就」——一句带过，或者干脆不理。"
+            )
             try:
                 speakers = self._group_speaker_count(umo)
             except Exception:

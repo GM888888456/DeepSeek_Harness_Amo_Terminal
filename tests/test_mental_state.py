@@ -105,10 +105,21 @@ class InitTest(unittest.TestCase):
 
 class EmotionTest(unittest.TestCase):
     def test_mild_event_does_not_switch(self):
+        # 极小的事件（轴只动一点点）不该换脸；「被夸」在新刻度下已经够得着开心，
+        # 见 test_compliment_makes_her_cheerful。
         clock = FakeClock()
         ms = make(clock)
-        ms.apply("被夸", weight=1.0)
+        clock.advance(MS.MIN_DWELL + 5)
+        ms.bump_axis("valence", 0.03)
+        ms.evaluate_state()
         self.assertEqual(ms.data["emotion"]["state"], MS.CALM)
+
+    def test_compliment_makes_her_cheerful(self):
+        clock = FakeClock()
+        ms = make(clock)
+        clock.advance(MS.MIN_DWELL + 5)
+        ms.apply("被夸", weight=1.0)
+        self.assertEqual(ms.data["emotion"]["state"], MS.CHEERFUL)
 
     def test_strong_stimulus_breaks_dwell(self):
         clock = FakeClock()
@@ -125,14 +136,24 @@ class EmotionTest(unittest.TestCase):
         clock = FakeClock()
         ms = make(clock)
         # 烦躁分数已经领先，但差距没到 STRONG_BREAK：停留期不到 90 秒就该压住
-        ms.bump_axis("stress", 0.55)
-        ms.bump_axis("arousal", 0.50)
-        ms.bump_axis("tension", 0.25)
+        # （2026-12-01 第二轮改刻度后，这里的刺激换成「中等」量级；
+        #  原来那组在新刻度下已经算强刺激，归 test_strong_stimulus_breaks_dwell 管）
+        ms.bump_axis("stress", 0.25)
+        ms.bump_axis("arousal", 0.20)
+        ms.bump_axis("tension", 0.10)
         ms.evaluate_state()
         self.assertEqual(ms.data["emotion"]["state"], MS.CALM)
         clock.advance(MS.MIN_DWELL + 5)
         ms.evaluate_state()
         self.assertEqual(ms.data["emotion"]["state"], MS.IRRITATED)
+
+    def test_scolded_switches_to_a_real_emotion(self):
+        # 2026-12-01 用户口径：不能被夸被凶都一样「平静」
+        clock = FakeClock()
+        ms = make(clock)
+        clock.advance(MS.MIN_DWELL + 5)
+        ms.apply("被凶", weight=1.0)
+        self.assertNotEqual(ms.data["emotion"]["state"], MS.CALM)
 
     def test_hysteresis_margin(self):
         clock = FakeClock()
