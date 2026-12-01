@@ -317,6 +317,28 @@ def test_whitelist_helper():
     assert not bots.is_whitelisted(store, "2")
 
 
+def test_concurrent_classifications_do_not_drop_each_other():
+    store = Store()
+    llm_a = FakeLLM(reply("ai_companion", 0.95), delay=0.02)
+    llm_b = FakeLLM(reply("ai_companion", 0.96), delay=0.02)
+
+    async def go():
+        await asyncio.gather(
+            botstyle.observe(store, llm_a, "663889579", "小澜",
+                             rows_for("xiaolan")),
+            botstyle.observe(store, llm_b, "2864250550", "追的笨小鱼",
+                             rows_for("benxiaoyu")),
+        )
+
+    run(go())
+    known = store.kv_get(bots.KNOWN_KEY)
+    assert "663889579" in known
+    assert "2864250550" in known
+    classified = store.kv_get(botstyle.CLASSIFICATION_KEY)
+    assert "663889579" in classified
+    assert "2864250550" in classified
+
+
 # ---------------------------------------------------------------- 人工优先
 
 def test_whitelist_beats_everything():

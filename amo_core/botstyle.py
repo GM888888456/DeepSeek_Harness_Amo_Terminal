@@ -302,10 +302,10 @@ def should_check(record, sample_count, new_count, now):
     status = str(record.get("status") or "")
     if status == "collecting":
         return True, "enough"          # 20~29 条也允许第一次判断
+    if status == "suspected":
+        return True, "recheck_suspect"  # 24 小时到了就重看，不卡 30 条
     if sample_count < NORMAL_SAMPLES:
         return False, "too_few_recheck"
-    if status == "suspected":
-        return True, "recheck_suspect"
     if status == "human" and new_count >= HUMAN_RECHECK_NEW_MESSAGES:
         return True, "recheck_human"
     if new_count >= RECHECK_NEW_MESSAGES:
@@ -461,10 +461,15 @@ async def observe(store, llm, uid, name, rows, umo="", now=None):
         "next_check_ts": (current + SUSPECT_RECHECK_SECONDS
                           if decision == "suspected" else 0),
     }
+    # 模型调用有 await，期间别的号可能也写了 kv；落盘前重读，避免互相覆盖
+    registered = _kv(store, CLASSIFICATION_KEY, {})
+    if not isinstance(registered, dict):
+        registered = {}
     registered[uid] = updated
     _save_kv(store, CLASSIFICATION_KEY, registered)
 
     if decision == "confirmed":
+        known = _kv(store, _bots.KNOWN_KEY, {})
         known = known if isinstance(known, dict) else {}
         known[uid] = {
             "name": str(name or "").strip() or uid,
