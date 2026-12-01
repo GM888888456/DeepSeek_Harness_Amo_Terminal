@@ -47,6 +47,7 @@ class BudgetTest(unittest.TestCase):
         self.assertEqual(CB.ContextBudget.layer_of("姓名：沈晓沫"), "core")
         self.assertEqual(CB.ContextBudget.layer_of("【心情】心情：平静。"), "state")
         self.assertEqual(CB.ContextBudget.layer_of("【当前状态】\n工作：已入职"), "state")
+        self.assertEqual(CB.ContextBudget.layer_of("[CURRENT_STATE]\n工作状态：employed"), "state")
         self.assertEqual(CB.ContextBudget.layer_of("【关于阿墨的记忆】\n他喜欢…"), "memory")
         self.assertEqual(CB.ContextBudget.layer_of("【群聊】这是群聊"), "core")
         self.assertEqual(CB.ContextBudget.layer_of("【调试】内部日志"), "drop")

@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
-"""Memory State Updater 测试（2026-12-01）。
+"""Memory State v2 测试。
 
-核心回归：他说过「准备去面试」，后来说「已经进公司了」——
-当前状态必须是 employed，旧记忆不能再被召回/注入，渲染里不能再问面试。
+事实 → Resolver → 当前状态 → 历史；计划/模糊/事件/弱证据各有明确落点。
+历史记忆不再用关键词过滤，superseded 仍然可以按相关性召回。
 """
 import asyncio
 import os
@@ -13,8 +13,12 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
+sys.path.insert(0, os.path.join(os.path.dirname(HERE), "mem"))
 
 from amo_core import memory_state as ms  # noqa: E402
+from amo_core.memory_fact_resolver import (  # noqa: E402
+    CONFLICT, EVIDENCE, NEW_EVENT, NOOP, UPDATE, resolve,
+)
 
 
 class FakeDB:
@@ -45,8 +49,9 @@ class FakeLLM:
         self.replies = list(replies or [])
         self.calls = []
 
-    async def extract_state_changes(self, umo, current_state, lines):
-        self.calls.append((list(current_state or []), list(lines or [])))
+    async def extract_state_changes(self, umo, current_state, lines, today=""):
+        self.calls.append({"current": list(current_state or []),
+                           "lines": list(lines or []), "today": today})
         return self.replies.pop(0) if self.replies else []
 
 
@@ -66,6 +71,7 @@ class FakePlugin(ms.MemoryStateMixin):
         self.memories = list(memories or [])
         self.data_calls = []
         self.scheduled = []
+        self.events = []
 
     def cfg_bool(self, key, default=None):
         return True
@@ -84,6 +90,11 @@ class FakePlugin(ms.MemoryStateMixin):
             return True
         return None
 
+    async def _write_memory_checked(self, uid, content, kind="fact", tier=1,
+                                    scope="private", group_id=""):
+        self.events.append({"uid": uid, "content": content, "kind": kind, "tier": tier})
+        return True
+
     def _data_bot_id(self):
         return "bot"
 
@@ -95,231 +106,278 @@ def run(coro):
     return asyncio.run(coro)
 
 
-def _update(value, label, confidence=0.95, **extra):
-    item = {"topic": "employment", "slot": "status", "value": value,
-            "label": label, "confidence": confidence,
-            "validity": "current", "evidence": "test"}
+def fact(value, label="", decision="update", strength=0.9, temporal=0.95,
+         confidence=0.9, topic="employment", slot="status", **extra):
+    item = {
+        "topic": topic, "slot": slot, "value": value,
+        "label": label or value, "confidence": confidence,
+        "decision": decision, "strength": strength,
+        "temporal_certainty": temporal, "evidence": "test",
+    }
     item.update(extra)
     return item
 
 
-def _store(plugin):
+def apply(plugin, facts, now=1_800_000_000, uid="u1"):
+    return run(plugin._state_apply(uid, facts, now=now))
+
+
+def store(plugin):
     return plugin._state_store()
 
 
-# ---------------------------------------------------------------- 核心回归
+# ---------------------------------------------------------------- Resolver
 
-def test_interview_then_employed_overrides_and_filters_old_memory():
-    plugin = FakePlugin(replies=[
-        [_update("interviewing", "面试中", evidence="我准备去面试")],
-        [_update("employed", "已入职", confidence=0.98, evidence="我已经进公司了")],
-    ], memories=[{"id": 11, "content": "他准备去面试"},
-                 {"id": 12, "content": "他喜欢猫"}])
-    now = 1_800_000_000
-    run(plugin._state_refresh("u1", "private:1", lines=["[他] 我准备去面试"],
-                              reason="test", force=True))
-    run(plugin._state_refresh("u1", "private:1", lines=["[他] 我已经进公司了"],
-                              reason="test", force=True))
-    store = _store(plugin)
-    current = store.get("u1", "employment", "status")
-    assert current["value"] == "employed"
-    assert current["previous_value"] == "interviewing"
-    history = store.history("u1")
-    assert history and history[0]["old_value"] == "interviewing"
-    assert history[0]["new_value"] == "employed"
-
-    rendered = ms.render_state(store, "u1", "今天在公司食堂吃饭", now=now)
-    assert "已入职" in rendered
-    assert "面试有消息了吗" in rendered
-    assert "面试中" not in rendered
-
-    kept = ms.filter_memories(
-        store, "u1",
-        [{"content": "他准备去面试"}, {"content": "他喜欢猫"}],
-        "今天在公司食堂吃饭", now=now)
-    assert [item["content"] for item in kept] == ["他喜欢猫"]
-
-    retired = [args for name, args in plugin.data_calls if name == "mark_superseded"]
-    assert ("bot", 11) in retired
-    assert ("bot", 12) not in retired
+def test_resolver_four_actions():
+    current = {"value": "employed", "status": "employed"}
+    assert resolve({"decision": "update", "value": "employed"}, current) == NOOP
+    assert resolve({"decision": "update", "value": "unemployed", "strength": 0.9,
+                    "temporal_certainty": 0.95}, current) == UPDATE
+    assert resolve({"decision": "event", "value": "面试"}, current) == NEW_EVENT
+    assert resolve({"decision": "conflict", "value": "unemployed"}, current) == CONFLICT
+    assert resolve({"decision": "evidence", "value": "employed"}, current) == EVIDENCE
 
 
-def test_first_employed_state_records_inferred_history():
-    plugin = FakePlugin(replies=[
-        [_update("employed", "已入职", confidence=0.95, evidence="我已经进公司了")],
-    ], memories=[{"id": 1, "content": "他正在面试", "kind": "event",
-                 "status": "active"}])
-    run(plugin._state_refresh("u1", "private:1", lines=["[他] 我已经进公司了"],
-                              reason="test", force=True))
-    history = plugin._state_store().history("u1")
-    assert history and history[0]["old_value"] == "seeking"
-    assert history[0]["new_value"] == "employed"
-    assert history[0]["reason"] == "inferred_from_old_memories"
-    assert plugin._state_store().get("u1", "employment", "status")["previous_value"] == "seeking"
+def test_superseded_recall_policy_is_relevance_not_deletion():
+    from mem_store_util import _historical_intent, _superseded_weight
+    assert _historical_intent("我之前找工作的经历怎么样")
+    assert _historical_intent("上次面试是什么时候")
+    assert not _historical_intent("今天上班好累")
+    assert _superseded_weight("之前找工作") == 0.85
+    assert _superseded_weight("今天上班") == 0.35
 
 
-def test_retire_skips_episodic_digest_but_marks_state_memory():
-    plugin = FakePlugin(memories=[
-        {"id": 1, "content": "他正在面试", "kind": "event", "status": "active"},
-        {"id": 2, "content": "【里程碑】他在外地参加面试", "kind": "milestone",
-         "status": "active"},
-    ])
-    now = 1_800_000_000
-    run(plugin._state_refresh("u1", "private:1",
-                              lines=["[他] 我已经进公司了"],
-                              reason="test", force=True))
-    plugin.llm.replies = [[_update("employed", "已入职", evidence="我已经进公司了")]]
-    # 上一步已经 created employed；这里再走一次退休逻辑
-    run(plugin._state_retire_memories("u1", {
-        "new": {"topic": "employment", "slot": "status", "value": "employed"},
-        "old": None, "previous_value": "",
-    }))
-    retired = [args for name, args in plugin.data_calls if name == "mark_superseded"]
-    assert ("bot", 1) in retired
-    assert ("bot", 2) not in retired
+def test_no_filter_api_exists():
+    assert not hasattr(ms, "filter_memories")
 
 
-def test_user_rementioning_interview_keeps_old_memory_for_context():
+# ---------------------------------------------------------------- 状态覆盖
+
+def test_update_creates_current_and_history():
     plugin = FakePlugin()
-    store = _store(plugin)
-    update = ms.normalize_update(_update("employed", "已入职"), now=time.time())
-    store.apply("u1", update)
-    kept = ms.filter_memories(
-        store, "u1", [{"content": "他准备去面试"}], "面试还有消息吗")
-    assert len(kept) == 1
+    apply(plugin, [fact("interviewing", "面试中", evidence="我准备去面试")])
+    apply(plugin, [fact("employed", "已入职", evidence="我已经进公司了")])
+    row = store(plugin).get("u1", "employment", "status")
+    assert row["value"] == "employed"
+    assert row["previous_value"] == "interviewing"
+    hist = store(plugin).history("u1")
+    assert hist and hist[0]["old_value"] == "interviewing"
+    assert hist[0]["new_value"] == "employed"
+    assert hist[0]["valid_to"] > 0
 
 
-def test_same_state_does_not_duplicate_history():
-    store = ms.StateStore(FakeDB())
-    update = ms.normalize_update(_update("employed", "已入职"), now=1000)
-    assert store.apply("u1", update, now=1000)["result"] == "created"
-    assert store.apply("u1", update, now=2000)["result"] == "same"
-    assert store.apply("u1", update, now=3000)["result"] == "same"
-    assert len(store.history("u1")) == 0
-    row = store.get("u1", "employment", "status")
-    assert row["last_seen_at"] == 3000
+def test_noop_refreshes_time_without_history():
+    plugin = FakePlugin()
+    apply(plugin, [fact("employed")], now=1000)
+    first = store(plugin).get("u1", "employment", "status")["last_seen_at"]
+    out = apply(plugin, [fact("employed")], now=2000)
+    assert out["actions"].get("noop") == 1
+    assert store(plugin).get("u1", "employment", "status")["last_seen_at"] == 2000
+    assert first == 1000
+    assert store(plugin).history("u1") == []
 
 
-def test_low_confidence_does_not_override():
-    assert ms.normalize_update(_update("employed", "已入职", confidence=0.2)) is None
-    store = ms.StateStore(FakeDB())
-    store.apply("u1", ms.normalize_update(_update("employed", "已入职"), now=1000))
-    # 低置信度归一化直接丢弃，current 不变
-    assert store.get("u1", "employment", "status")["value"] == "employed"
+def test_explicit_update_overrides():
+    plugin = FakePlugin()
+    apply(plugin, [fact("employed", evidence="在职")], now=1000)
+    out = apply(plugin, [fact("unemployed", "离职", strength=0.85,
+                              evidence="我辞职了")], now=2000)
+    assert out["changes"]
+    assert store(plugin).get("u1", "employment", "status")["value"] == "unemployed"
+    assert store(plugin).history("u1")[0]["old_value"] == "employed"
 
 
-def test_temporary_state_expires():
-    store = ms.StateStore(FakeDB())
-    update = ms.normalize_update({
-        "topic": "activity", "slot": "current", "value": "working",
-        "label": "在上班", "confidence": 0.9, "validity": "temporary",
-        "expires_in_hours": 8,
-    }, now=1000)
-    store.apply("u1", update, now=1000)
-    assert store.get("u1", "activity", "current")["value"] == "working"
-    store.expire("u1", now=1000 + 9 * 3600)
-    assert store.get("u1", "activity", "current") is None
-    history = store.history("u1")
-    assert history and history[0]["reason"] == "expired"
+def test_low_score_is_conflict_not_override():
+    plugin = FakePlugin()
+    apply(plugin, [fact("employed", evidence="在职")], now=1000)
+    out = apply(plugin, [fact("unemployed", "可能离职", decision="update",
+                              strength=0.25, temporal=0.4,
+                              evidence="我可能不干了")], now=2000)
+    assert out["actions"].get("conflict") == 1
+    assert store(plugin).get("u1", "employment", "status")["value"] == "employed"
+    possible = store(plugin).get("u1", "employment", "possible_change")
+    assert possible and possible["value"] == "unemployed"
+    assert possible["status"] == "possible"
 
 
-def test_render_skips_irrelevant_project_but_keeps_employment():
-    store = ms.StateStore(FakeDB())
-    now = 1000
-    store.apply("u1", ms.normalize_update(_update("employed", "已入职"), now=now), now=now)
-    store.apply("u1", ms.normalize_update({
-        "topic": "project", "slot": "current", "value": "crawler",
-        "label": "写爬虫", "confidence": 0.9, "validity": "current",
-    }, now=now), now=now)
-    plain = ms.render_state(store, "u1", "今天食堂饭不错", now=now)
-    assert "已入职" in plain
-    assert "写爬虫" not in plain
-    work = ms.render_state(store, "u1", "你项目做得怎么样", now=now)
-    assert "写爬虫" in work
+def test_explicit_update_clears_possible_change():
+    plugin = FakePlugin()
+    apply(plugin, [fact("employed", evidence="在职")], now=1000)
+    apply(plugin, [fact("unemployed", "可能离职", decision="conflict",
+                        evidence="我可能不干了")], now=2000)
+    assert store(plugin).get("u1", "employment", "possible_change")
+    apply(plugin, [fact("unemployed", "已离职", strength=0.9,
+                        evidence="我已经辞职了")], now=3000)
+    assert store(plugin).get("u1", "employment", "status")["value"] == "unemployed"
+    assert store(plugin).get("u1", "employment", "possible_change") is None
 
 
-def test_render_empty_state():
-    assert ms.render_state(ms.StateStore(FakeDB()), "nobody", "随便") == ""
+def test_future_employment_fact_is_conflict_not_current():
+    plugin = FakePlugin()
+    apply(plugin, [fact("employed", evidence="在职")], now=1000)
+    apply(plugin, [fact("unemployed", "下个月离职", evidence="下个月准备离职",
+                        valid_from="2026-12-20")], now=1000)
+    assert store(plugin).get("u1", "employment", "status")["value"] == "employed"
 
 
-def test_employment_aliases():
-    assert ms.normalize_update(_update("已入职", "已入职"))["value"] == "employed"
-    assert ms.normalize_update(_update("面试中", "面试中"))["value"] == "interviewing"
-    assert ms.normalize_update(_update("昨天去面试了", "面试"))["value"] == "interviewing"
-    assert ms.normalize_update(_update("准备面试", "准备面试"))["value"] == "interviewing"
-    assert ms.normalize_update(_update("不干了", "不干了"))["value"] == "unemployed"
-    assert ms.normalize_update(_update("找到工作了", "找到工作"))["value"] == "employed"
-    # 认不出的状态不写，避免把奇怪的值当当前状态
-    assert ms.normalize_update(_update("不知道", "不知道", confidence=0.99)) is None
+# ---------------------------------------------------------------- 计划/事件
+
+def test_plan_goes_to_schedule_not_employment():
+    plugin = FakePlugin()
+    apply(plugin, [fact("employed", evidence="在职")], now=1000)
+    apply(plugin, [fact("interview", "明天面试", topic="schedule", slot="today",
+                        validity="temporary", expires_in_hours=48,
+                        evidence="明天去面试", valid_from="2026-12-02",
+                        valid_to="2026-12-02")], now=1000)
+    assert store(plugin).get("u1", "employment", "status")["value"] == "employed"
+    schedule = store(plugin).get("u1", "schedule", "today")
+    assert schedule and schedule["value"] == "interview"
 
 
-def test_health_rejects_sleep_habit_but_keeps_illness():
-    assert ms.normalize_update({
-        "topic": "health", "slot": "current", "value": "凌晨两点睡觉",
-        "label": "习惯晚睡", "confidence": 0.9,
-    }) is None
-    assert ms.normalize_update({
-        "topic": "health", "slot": "current", "value": "感冒",
-        "label": "感冒", "confidence": 0.9,
-    })["value"] == "感冒"
+def test_event_does_not_touch_current_state():
+    plugin = FakePlugin()
+    apply(plugin, [fact("employed", evidence="在职")], now=1000)
+    out = apply(plugin, [fact("参加A公司面试", "参加A公司面试", topic="event",
+                              slot="interview", decision="event",
+                              valid_from="2026-11-20", evidence="上周参加面试")],
+                now=2000)
+    assert out["actions"].get("new_event") == 1
+    assert store(plugin).get("u1", "employment", "status")["value"] == "employed"
+    assert plugin.events and "2026-11-20" in plugin.events[-1]["content"]
+    assert plugin.events[-1]["kind"] == "event"
 
 
-def test_slot_normalization():
-    assert ms.normalize_update({
-        "topic": "recent_event", "slot": "today", "value": "食堂吃饭",
-        "label": "食堂吃饭", "confidence": 0.9,
-    })["slot"] == "last"
-    assert ms.normalize_update({
-        "topic": "schedule", "slot": "current", "value": "明天面试",
-        "label": "明天面试", "confidence": 0.9,
-    })["slot"] == "today"
+def test_history_is_not_keyword_filtered_or_marked_superseded():
+    plugin = FakePlugin(memories=[{"id": 1, "content": "他正在面试",
+                                   "kind": "event", "status": "active"}])
+    apply(plugin, [fact("employed", evidence="我已经进公司了")], now=2000)
+    assert not [args for name, args in plugin.data_calls if name == "mark_superseded"]
+
+
+# ---------------------------------------------------------------- 弱证据
+
+def test_weak_evidence_accumulates_to_update():
+    plugin = FakePlugin()
+    weak = [fact("employed", "上班", decision="evidence", strength=0.6,
+                 temporal=0.6, evidence_count=1)]
+    apply(plugin, weak, now=1000)
+    apply(plugin, weak, now=1100)
+    assert store(plugin).get("u1", "employment", "status") is None
+    out = apply(plugin, weak, now=1200)
+    assert out["changes"]
+    assert store(plugin).get("u1", "employment", "status")["value"] == "employed"
+    assert store(plugin).get("u1", "employment", "status")["source"] == "accumulated"
+
+
+def test_weak_evidence_window_resets():
+    plugin = FakePlugin()
+    weak = [fact("employed", "上班", decision="evidence", strength=0.6,
+                 temporal=0.6, evidence_count=1)]
+    apply(plugin, weak, now=1000)
+    apply(plugin, weak, now=1100)
+    apply(plugin, weak, now=1000 + 25 * 3600)
+    assert store(plugin).get("u1", "employment", "status") is None
+
+
+# ---------------------------------------------------------------- 时间/渲染
+
+def test_absolute_time_conversion():
+    f = ms.normalize_update(fact("interview", "面试", topic="schedule",
+                                 slot="today", valid_from="2026-12-02",
+                                 valid_to="2026-12-02"))
+    assert f["valid_from"] > 0
+    assert f["valid_to"] >= f["valid_from"]
+    from datetime import datetime, timedelta, timezone
+    assert datetime.fromtimestamp(
+        f["valid_from"], timezone(timedelta(hours=8))).strftime("%Y-%m-%d") == "2026-12-02"
+
+
+def test_schedule_plan_expires_after_its_date():
+    plugin = FakePlugin()
+    apply(plugin, [fact("interview", "面试", topic="schedule", slot="today",
+                        valid_from="2026-12-02", valid_to="2026-12-02")],
+          now=1796140800)
+    row = store(plugin).get("u1", "schedule", "today")
+    assert row["validity"] == "temporary"
+    assert row["expires_at"] > 1796140800
+
+
+def test_current_state_renders_structured_and_short():
+    plugin = FakePlugin()
+    apply(plugin, [fact("employed", evidence="在职"),
+                   fact("金华", "金华", topic="location", slot="current")], now=1000)
+    text = ms.render_state(store(plugin), "u1", now=1000)
+    assert text.startswith("[CURRENT_STATE]")
+    assert "工作状态：employed" in text
+    assert "位置：金华" in text
+    assert "当前状态优先于已失效状态" in text
+    assert "不要问" not in text
+    assert len(text) < 320
+
+
+def test_possible_change_renders_as_pending():
+    plugin = FakePlugin()
+    apply(plugin, [fact("employed", evidence="在职")], now=1000)
+    apply(plugin, [fact("unemployed", "可能离职", decision="conflict",
+                        evidence="我可能不干了")], now=1000)
+    text = ms.render_state(store(plugin), "u1", now=1000)
+    assert "待确认" in text
 
 
 # ---------------------------------------------------------------- 消息门控
 
-def test_state_note_strong_signal_returns_true_for_inline_update():
+def test_sync_gate_only_for_explicit_change():
     plugin = FakePlugin()
-    strong = plugin._state_note("u1", "我今天正式入职了", FakeEvent(private=True))
-    assert strong is True
-    assert not plugin.scheduled          # 强信号由 _learn 本轮同步 await
-    dirty = plugin.db.kv_get("state_dirty:u1")
-    assert dirty and dirty["strong"] is True
-
-
-def test_state_note_weak_signal_schedules_refresh():
-    plugin = FakePlugin()
-    strong = plugin._state_note("u1", "今天公司食堂的饭不错", FakeEvent(private=True))
-    assert strong is False
-    assert plugin.scheduled
+    assert plugin._state_note("u1", "我已经辞职了", FakeEvent(private=True)) is True
+    assert plugin._state_note("u1", "我已经进公司了", FakeEvent(private=True)) is True
+    assert plugin._state_note("u1", "我今天在公司食堂吃饭",
+                              FakeEvent(private=True)) is False
+    assert plugin._state_note("u1", "面试有消息了吗",
+                              FakeEvent(private=True)) is None
     for coro in plugin.scheduled:
         coro.close()
 
 
-def test_state_note_weak_signal_is_throttled():
+def test_state_note_strong_signal_backgrounds_not_sync():
     plugin = FakePlugin()
-    plugin.db.kv_set("state_last_check_ts:u1", time.time())
-    plugin._state_note("u1", "今天公司食堂的饭不错", FakeEvent(private=True))
-    assert not plugin.scheduled
+    assert plugin._state_note("u1", "我明天去面试", FakeEvent(private=True)) is False
+    assert plugin.scheduled                 # 强信号也走后台，不同步
     for coro in plugin.scheduled:
         coro.close()
-
-
-def test_state_note_ignores_questions_about_interview():
-    plugin = FakePlugin()
-    strong = plugin._state_note("u1", "面试有消息了吗", FakeEvent(private=True))
-    assert not strong
-    assert not plugin.scheduled     # 问句不触发状态抽取
 
 
 def test_state_note_skips_group_stranger():
     plugin = FakePlugin()
-    plugin._state_note("u2", "我今天入职了", FakeEvent(private=False))
+    assert plugin._state_note("u2", "我今天入职了",
+                              FakeEvent(private=False)) is None
     assert not plugin.scheduled
 
 
-def test_state_refresh_no_change_is_noop():
-    plugin = FakePlugin(replies=[[]])
-    result = run(plugin._state_refresh("u1", "private:1", lines=["[他] 今天食堂不错"],
-                                       reason="test", force=True))
-    assert result.get("changes") == 0
-    assert plugin._state_store().all("u1") == []
+# ---------------------------------------------------------------- 多消息指代
+
+def test_refresh_sees_recent_four_user_lines_and_today():
+    plugin = FakePlugin(replies=[[fact("employed", "已入职",
+                                       evidence="我已经进去了")]])
+    lines = ["[他] 今天正式入职了", "[他] 第一顿饭就在公司食堂",
+             "[他] 感觉还不错", "[他] 我已经进去了"]
+    out = run(plugin._state_refresh("u1", "private:1", lines=lines,
+                                    reason="test", force=True))
+    assert out["changes"] == 1
+    call = plugin.llm.calls[0]
+    assert len(call["lines"]) == 4
+    assert call["today"]
+    assert store(plugin).get("u1", "employment", "status")["value"] == "employed"
+
+
+def test_state_refresh_failure_does_not_raise():
+    class BrokenLLM(FakeLLM):
+        async def extract_state_changes(self, *args, **kwargs):
+            raise RuntimeError("429")
+
+    plugin = FakePlugin()
+    plugin.llm = BrokenLLM()
+    out = run(plugin._state_refresh("u1", "private:1",
+                                    lines=["[他] 我已经入职了"],
+                                    reason="test", force=True))
+    assert out == {}
+    assert store(plugin).get("u1", "employment", "status") is None

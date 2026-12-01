@@ -53,6 +53,8 @@ if TYPE_CHECKING:  # 只给类型检查看：包内相对导入
         _query_chars,
         _recall_tokens,
         _slot_facts,
+        _historical_intent,
+        _superseded_weight,
         _to_vec,
         logger,
     )
@@ -80,6 +82,8 @@ else:  # 运行时：包模式优先，按文件直接加载时退回绝对导�
             _query_chars,
             _recall_tokens,
             _slot_facts,
+            _historical_intent,
+            _superseded_weight,
             _to_vec,
             logger,
         )
@@ -106,6 +110,8 @@ else:  # 运行时：包模式优先，按文件直接加载时退回绝对导�
             _query_chars,
             _recall_tokens,
             _slot_facts,
+            _historical_intent,
+            _superseded_weight,
             _to_vec,
             logger,
         )
@@ -722,7 +728,7 @@ class MemoryMixin(_StoreBase):
             with self.lock:
                 total = int(self.conn.execute(
                     "SELECT COUNT(*) AS n FROM memories WHERE bot_id=? AND uid=? "
-                    "AND COALESCE(status,'active')='active'",
+                    "AND COALESCE(status,'active') IN ('active','superseded')",
                     (bot_id, uid),
                 ).fetchone()["n"])
         except Exception:
@@ -730,8 +736,10 @@ class MemoryMixin(_StoreBase):
         pool_size = max(limit, min(max(pool_size, total), 4000))
 
         base = (
-            "SELECT id, content, kind, importance, created_at, last_hit_at, hit_count, scope, group_id "
-            "FROM memories WHERE bot_id=? AND uid=? AND COALESCE(status,'active')='active'"
+            "SELECT id, content, kind, importance, created_at, last_hit_at, hit_count, "
+            "scope, group_id, COALESCE(status,'active') AS status "
+            "FROM memories WHERE bot_id=? AND uid=? "
+            "AND COALESCE(status,'active') IN ('active','superseded')"
         )
         params: List[Any] = [bot_id, uid]
         if scope in ("private", "group"):
@@ -969,6 +977,10 @@ class MemoryMixin(_StoreBase):
                     pass
             elif kind == "conversation_summary" and (not text or rel >= 0.35):
                 score += 0.02
+            # superseded ≠ 删除/无关：旧状态在普通聊天里大幅降权，
+            # 但他问「之前/上次/经历」时恢复成主证据。
+            if str(row["status"] or "active") == "superseded":
+                score *= _superseded_weight(text)
             item = dict(row)
             item["score"] = round(score, 4)
             item["matched_terms"] = max(strong_hits, char_hits)

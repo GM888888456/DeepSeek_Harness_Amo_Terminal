@@ -503,17 +503,10 @@ class LLMService:
         window = max(0, self.p.cfg_int("proactive_unanswered_window_minutes", 30)) * 60
         limit = self.p.cfg_int("max_reply_chars", 220)
         # 记忆只来自记忆库（Astr_Amo_data）；主动消息也带上，免得她说得像个陌生人
-        memory_text = ""
+        # 主动消息只带当前状态 + 近期事件，不把整段记忆再塞一遍
         try:
             uid = str(profile.get("uid") or "")
-            if uid:
-                _, memory_text = await self.p._recall(uid, "", None)
-        except Exception:
-            memory_text = ""
-        if memory_text:
-            system = system + "\n【关于他的记忆】\n" + memory_text
-        try:
-            _state_text = self.p._state_render(uid, "主动找他")
+            _state_text = self.p._state_render(uid, "最近")
             if _state_text:
                 system = system + "\n" + _state_text
         except Exception:
@@ -600,7 +593,7 @@ class LLMService:
         logger.debug("[amo] 主动消息和最近的发言重复，跳过本次：%s" % str(text or retry or "")[:60])
         return ""
 
-    async def extract_state_changes(self, umo, current_state, lines):
+    async def extract_state_changes(self, umo, current_state, lines, today=""):
         """从最近聊天里抽「当前状态变化」；不是长期事实，也不是记忆追加。
 
         只输出明确的状态变更；模型拿不准就返回空，调用方保留旧状态。
@@ -610,7 +603,7 @@ class LLMService:
             from .memory_state import STATE_EXTRACT_SYSTEM as system, build_state_prompt
         except ImportError:
             from memory_state import STATE_EXTRACT_SYSTEM as system, build_state_prompt  # type: ignore
-        prompt = build_state_prompt(current_state, lines)
+        prompt = build_state_prompt(current_state, lines, today=today)
         raw = await self.chat_raw(umo, system, prompt, kind="extract")
         data = json_extract(raw)
         if isinstance(data, dict):

@@ -298,6 +298,23 @@ def _from_vec(vec: List[float]) -> bytes:
 
 
 
+#: 历史/回看意图：只有这类问题才把 superseded 旧记忆当主证据
+_HISTORICAL_WORDS = (
+    "之前", "以前", "上次", "上回", "曾经", "当时", "那时候", "那会儿",
+    "历史", "经历", "过去", "记得", "还记得", "什么时候", "多久",
+)
+
+
+def _historical_intent(text: Any) -> bool:
+    body = str(text or "")
+    return any(word in body for word in _HISTORICAL_WORDS)
+
+
+def _superseded_weight(text: Any) -> float:
+    """superseded 不是不可召回：历史问题 0.85，普通聊天 0.35。"""
+    return 0.85 if _historical_intent(text) else 0.35
+
+
 def _recall_tokens(text: Any) -> List[str]:
     """中文按 单字 + 二元组 切，英文数字按词切。
 
@@ -397,6 +414,8 @@ __all__ = [
     "_query_chars",
     "_recall_tokens",
     "_slot_facts",
+    "_historical_intent",
+    "_superseded_weight",
     "_to_vec",
     "_unique_labels",
     "logger",
