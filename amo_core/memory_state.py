@@ -156,6 +156,10 @@ _EMPLOYMENT_ALIASES = {
     "职员": "employed", "员工": "employed",
     "辞职": "unemployed", "离职": "unemployed", "失业": "unemployed",
     "被裁": "unemployed", "没工作": "unemployed",
+    "不干了": "unemployed", "被开": "unemployed", "被炒": "unemployed",
+    "下岗": "unemployed", "待业": "unemployed",
+    "找到工作": "employed", "跳槽": "employed", "转行": "employed",
+    "换工作": "employed",
     "学生": "student", "上学": "student", "在读": "student",
 }
 
@@ -523,9 +527,14 @@ def filter_memories(store, uid, memories, query="", now=None):
     if not stale:
         return items
     text_query = str(query or "")
-    # 只有他这轮真的又提到「面试/求职」才放旧记忆进来；
+    # 只有他这轮真的又提到旧话题，才放旧记忆进来；
     # 说「今天在公司食堂吃饭」不算重提面试。
-    if _has(text_query, ("面试", "求职", "找工作", "投简历", "笔试")):
+    bypass = {
+        "employed": ("面试", "求职", "找工作", "投简历", "笔试"),
+        "unemployed": ("工作", "上班", "公司", "入职", "辞职", "离职", "失业"),
+        "student": ("上学", "学校", "学生", "工作"),
+    }.get(status, ("面试", "求职", "找工作", "投简历", "笔试"))
+    if _has(text_query, bypass):
         return items
     out = []
     for item in items:
@@ -816,13 +825,15 @@ class MemoryStateMixin:
 #: 强信号：一出现就立刻安排状态抽取（不等 5 分钟）
 _STRONG_STATE_RE = re.compile(
     r"(面试|入职|辞职|离职|失业|录用|offer|试用期|转正|搬家|搬去|搬到|"
-    r"分手|复合|结婚|住院|手术|换工作|换城市)"
+    r"分手|复合|结婚|住院|手术|换工作|换城市|不干了|被开了|被炒了|"
+    r"找到工作|跳槽|转行|下岗|待业)"
 )
 
 #: 陈述句标记：没有这些词的「面试/工作」多半是在问别人或问 Amo
 _STATE_STATEMENT_RE = re.compile(
     r"(我|俺|本人|已经|刚|今天|昨天|现在|正在|完了|结束了|通过了|没通过|"
-    r"入职了|上班了|辞职了|要去|准备|明天|后天|下周)"
+    r"入职了|上班了|辞职了|要去|准备|明天|后天|下周|不干了|被开了|被炒了|"
+    r"找到工作|跳槽|转行|下岗|待业)"
 )
 
 #: 弱信号：私聊/恋人，最多 5 分钟一次

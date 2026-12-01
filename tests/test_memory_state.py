@@ -246,6 +246,8 @@ def test_employment_aliases():
     assert ms.normalize_update(_update("面试中", "面试中"))["value"] == "interviewing"
     assert ms.normalize_update(_update("昨天去面试了", "面试"))["value"] == "interviewing"
     assert ms.normalize_update(_update("准备面试", "准备面试"))["value"] == "interviewing"
+    assert ms.normalize_update(_update("不干了", "不干了"))["value"] == "unemployed"
+    assert ms.normalize_update(_update("找到工作了", "找到工作"))["value"] == "employed"
     # 认不出的状态不写，避免把奇怪的值当当前状态
     assert ms.normalize_update(_update("不知道", "不知道", confidence=0.99)) is None
 
