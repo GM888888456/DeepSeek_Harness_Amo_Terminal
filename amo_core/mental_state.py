@@ -382,11 +382,15 @@ class MentalState:
             try:
                 self.store.kv_set(KV_KEY, self.data)
             except Exception as exc:  # pragma: no cover
-                logger.debug("[amo_ms] 保存心相失败: %s" % exc)
+                # 2026-12-02（P002）：写失败还敢清 dirty，等于内存认定「已落库」，
+                # 之后不再重试，重启就丢心相。失败只记时间（防热循环），dirty 留着。
+                logger.debug("[amo_ms] 保存心相失败（保留 dirty，稍后重试）: %s" % exc)
+                self._last_save = now
+                return False
         self._dirty = False
         self._major = False
         self._last_save = now
-        return self
+        return True
 
     def maybe_save(self, now=None, force=False):
         """保存策略：重大变化立即落库；普通变化 60 秒最多一次。
@@ -398,8 +402,7 @@ class MentalState:
             return False
         if not (force or self._major or (now - self._last_save) >= SAVE_THROTTLE):
             return False
-        self.save()
-        return True
+        return bool(self.save())
 
     @staticmethod
     def _merge(base, patch):

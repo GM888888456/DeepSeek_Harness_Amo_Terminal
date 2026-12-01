@@ -94,7 +94,13 @@ class MediaInfo:
     @property
     def reaction_only(self):
         """只有表情/GIF、没有普通图片和文字：默认不触发一次回复，也不进 Vision。"""
-        return bool((self.has_sticker or self.has_gif) and not self.has_image and not self.has_text)
+        # 2026-12-02（P001）：语音 + 表情不能被当成「纯表情」，否则那条语音会被整段丢掉。
+        return bool(
+            (self.has_sticker or self.has_gif)
+            and not self.has_image
+            and not self.has_text
+            and not self.has_voice
+        )
 
 
 def _raw_segments(event):
