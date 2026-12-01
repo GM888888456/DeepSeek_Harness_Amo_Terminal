@@ -656,7 +656,9 @@ class MemoryStateMixin:
                 if last and now - last < 300:
                     return {}
             if lines is None:
-                rows = await self._recent_by_uid(uid, 16, umo=umo)
+                # 取 60 行再筛 [他]：16 行里常常只剩几条他的话，
+                # 会把「在上班啊」这种关键状态漏在窗口外。
+                rows = await self._recent_by_uid(uid, 60, umo=umo)
                 lines = []
                 for row in rows or []:
                     if not isinstance(row, dict):
