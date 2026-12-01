@@ -879,10 +879,16 @@ class HumanState:
         weather = self.weather or {}
         if not weather:
             return "还不知道天气"
-        return "%s %s %s℃ 湿度%s%% %s" % (
+        line = "%s %s %s℃ 湿度%s%% %s" % (
             weather.get("city", ""), weather.get("text", ""),
             weather.get("temp", ""), weather.get("humidity", ""), weather.get("wind", ""),
         )
+        # 2026-12-02（WEATHER003）：降级/模拟的数据不是「刚查的」，
+        # 这句会直接进上下文，必须让模型看见这个事实，别当实时天气讲。
+        if weather.get("stale"):
+            reason = str(weather.get("stale_reason") or "")
+            line += "（这份不是刚查的：%s）" % ("接口没返回，用上一份" if reason == "api_failed" else "模拟天气")
+        return line
 
     def weather_brief(self):
         """面板用的一行天气摘要（只读缓存，不请求和风）。"""
