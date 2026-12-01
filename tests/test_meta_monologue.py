@@ -75,3 +75,17 @@ def test_paren_with_second_person_is_kept():
     text, hits = strip_meta_monologue(src)
     assert text == src
     assert hits == []
+
+
+def test_bare_address_judgement_is_dropped():
+    # 2026-12-01 17:24 群里实发：他在跟小叽说话，不是在叫我
+    text, hits = strip_meta_monologue("他在跟小叽说话，不是在叫我")
+    assert text == ""
+    assert "旁观判定" in hits
+
+
+def test_bare_talk_without_notme_is_kept():
+    src = "他在跟小叽说话"
+    text, hits = strip_meta_monologue(src)
+    assert text == src
+    assert hits == []
