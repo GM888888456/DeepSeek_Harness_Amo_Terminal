@@ -577,6 +577,17 @@ class DrawEngine:
             return self._skip("群聊没 @ 或画图没放行")
         if not self.is_owner(event):
             return self._skip("不是主人/相恋关系")
+        # 2026-12-01：这一轮已经用 amo_take_photo 发过一张，就别再自动画一张
+        if getattr(event, "amo_photo_taken", False):
+            return self._skip("这一轮已经发过照片")
+        try:
+            marks = getattr(self.plugin, "_last_photo_at", None) or {}
+            last = float((marks or {}).get(str(getattr(event, "unified_msg_origin", ""))) or 0)
+        except Exception:
+            last = 0.0
+        gap = max(0, self._cfg_int("draw_dedupe_seconds", 90))
+        if last and gap and (time.time() - last) < gap:
+            return self._skip("刚刚发过一张，%d 秒内不重复拍" % gap)
         text = str(getattr(event, "message_str", "") or "").strip()
         try:
             private = bool(event.is_private_chat())

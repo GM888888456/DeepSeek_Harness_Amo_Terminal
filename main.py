@@ -669,6 +669,19 @@ class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, Repl
             self.db.kv_set("image_share_note", {"ts": now_ts(), "text": "给你拍的"})
         except Exception:
             pass
+        # 2026-12-01：工具已经发了一张，同一条回复别再让 draw_engine 自动画第二张
+        try:
+            event.amo_photo_taken = True
+        except Exception:
+            pass
+        try:
+            marks = getattr(self, "_last_photo_at", None)
+            if not isinstance(marks, dict):
+                marks = {}
+                self._last_photo_at = marks
+            marks[str(umo)] = now_ts()
+        except Exception:
+            pass
         return "照片已经发出去了。"
 
     @filter.llm_tool(name="amo_speak")

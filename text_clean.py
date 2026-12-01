@@ -256,6 +256,27 @@ _META_REASON_TAIL_RE = re.compile(
     r"(?:不关[^。！？\n]{0,8}事|与我无关|跟我没关系|和我没关系)[。]?\s*$")
 
 
+#: 「我不插话/不掺和/不打扰你们」——把自己的策略说出来（2026-12-01 群聊实发）。
+#: 真人不接话就是不说话，不会汇报「我不插话了」。
+_META_STAND_ASIDE_RE = re.compile(
+    r"我不(插话|掺和|打扰)|别打扰你们|让他(们)?和?.{0,10}(聊|说)|你们俩聊"
+)
+#: 带引号的是转述别人/台词，放行（不用正则，省得引号转义出事）
+_QUOTE_CHARS = ("\u201c", "\u201d", "\"", "\u300c", "\u300d", "\u300e", "\u300f")
+
+
+def _has_quote(s):
+    return any(ch in str(s or "") for ch in _QUOTE_CHARS)
+
+
+def _is_stand_aside(s):
+    """整句只是在宣告「我不接话/让他们聊」，没有任何真内容。"""
+    text = str(s or "").strip()
+    if not text or _has_quote(text):
+        return False
+    return bool(_META_STAND_ASIDE_RE.search(text))
+
+
 def _bracket_is_meta(inner):
     core = str(inner or "").strip()
     if not core:
@@ -286,6 +307,10 @@ def strip_meta_monologue(text):
         if (_META_BARE_NOTME_RE.match(s) and len(s) <= 60
                 and not re.search(r"[“”\"「」『』]", s)):
             hits.append("旁观判定")
+            continue
+        # 2026-12-01：不接话宣言（「我不插话，让他和涟漪聊」）——整行丢
+        if _is_stand_aside(s):
+            hits.append("不接话宣言")
             continue
         # 2026-12-01：括号旁白。群里她把「这轮说不说话」的决定写进括号发了出去：
         #   （他在跟别人打招呼呢，我就不插话了） (๑•̀ㅂ•́)و✧
