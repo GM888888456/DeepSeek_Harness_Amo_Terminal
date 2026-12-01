@@ -844,7 +844,7 @@ class ContextMixin:
                             from .bots import tag as _bot_tag
                         except ImportError:
                             from bots import tag as _bot_tag  # type: ignore
-                        who = _bot_tag(who, row.get("uid") or "")
+                        who = _bot_tag(who, row.get("uid") or "", store=self.db)
                     except Exception:
                         pass
                     flow.append("- %s：%s" % (who, content[:40]))

@@ -1,39 +1,37 @@
 # -*- coding: utf-8 -*-
 """别的机器人：认出来、不接话、必要的时候嫌一句。
 
-2026-12-01 用户口径：那些低级 bot 满嘴八股，会把她带坏 —— 别理它们；
-它们缠着他说话时，她可以很嫌弃地甩一句「哪来的低等鱼，快走开」。
-第二轮补：**不只是官方机器人，第三方机器人也得认**，所以判据有四条：
+2026-12-01 用户口径：
+- 机器人识别**只看语言模态**（botstyle.py + botstyle_classifier.py），
+  不再按昵称、自称、关键词、标点、括号、固定口癖猜身份；
+- 明确名单 BOT_IDS 是人工维护的，天然可信；
+- 语言模态模型判出来的结果写进 kv ``known_bots``；
+- 人工确认的人进 ``bot_whitelist``，人工确认的机器人进 ``bot_blacklist``，
+  **人工结果永远优先于模型**；
+- 卡片组件（json/xml/markdown/button）是机器消息的结构证据，单独认，
+  不参与语言判断。
 
-  ① 明确名单 BOT_IDS（饭饭鲸）；
-  ② 名字线索：带 agent / bot / 机器人 / 小冰 / gpt / claude / deepseek …；
-  ③ 自称：我是AI / 作为机器人 / 语言模型（第三方 bot 最常见的口癖）；
-  ④ 卡片组件：消息里带 json / xml / markdown / button（官方机器人的按钮卡片）。
-
-③④ 命中会由调用方写进 kv `known_bots`，以后按 uid 记，名字改了也认得出。
+``known_bots`` 的记录从 2026-12-01 起带：
+``type`` / ``bot_type`` / ``confidence`` / ``sample_count`` /
+``classified_at`` / ``last_checked`` / ``source``。
+旧版只有 name/why/ts 的记录仍然按机器人处理（向后兼容）。
 """
 
-import re
 import time
 
-#: 明确知道是机器人的号：UID → 名字
+#: 明确知道是机器人的号：UID → 名字（人工名单）
 BOT_IDS = {
     "2799924722": "饭饭鲸",
 }
 
-#: 名字里带这些的，基本是机器人账号（小写比较）
-_NAME_HINTS = (
-    "agent", "bot", "机器人", "人机", "小冰", "chatgpt", "gpt-", "gpt4",
-    "ai助手", "assistant", "claude", "deepseek", "qwen", "kimi", "豆包",
-    "文心", "通义", "千问", "智谱", "gemini", "grok", "copilot",
-)
+#: 语言模态确认/人工确认的机器人：uid → 记录
+KNOWN_KEY = "known_bots"
 
-#: 自称机器人的说法（第三方 bot 最爱说这几句）
-_SELF_ID = re.compile(
-    r"(?:我|俺|人家)(?:才|就|可)?是(?:一个|个)?\s*(?:AI|ai|人工智能|机器人|人机|语言模型|智能助手)"
-    r"|作为(?:一个|个)?\s*(?:AI|ai|人工智能|机器人|语言模型|智能助手)"
-    r"|(?:我是|叫我)(?:AI|小冰|助手)(?:啦|哦|呀|喵)?\s*$"
-)
+#: 人工确认是真人：模型永远不许再判成机器人
+WHITELIST_KEY = "bot_whitelist"
+
+#: 人工确认是机器人：模型不用再判，直接按机器人处理
+BLACKLIST_KEY = "bot_blacklist"
 
 #: 官方机器人常见的组件类型（OnBot 里叫 json/xml，AstrBot 里也有 button）
 _BOT_COMPONENTS = ("json", "xml", "markdown", "button", "keyboard")
@@ -43,30 +41,27 @@ def _uid(uid=""):
     return str(uid or "").strip()
 
 
-def _extra_dict(extra):
-    return extra if isinstance(extra, dict) else {}
+def _dict(store, key):
+    try:
+        value = store.kv_get(key, {}) or {}
+    except Exception:
+        value = {}
+    return value if isinstance(value, dict) else {}
 
 
-def looks_like_bot_text(text=""):
-    text = str(text or "")
-    return bool(text and _SELF_ID.search(text))
+def _is_bot_record(record):
+    """known_bots 里的一条记录算不算机器人。
 
-
-def is_bot(uid="", name="", extra=None, text=""):
-    """这个号是不是别的机器人。判不出就返回 False（宁可漏，不许误伤真人）。"""
-    uid = _uid(uid)
-    if uid and uid in BOT_IDS:
+    新版记录带 type：human 是「真人倾向」，永远不算机器人；
+    旧版没有 type（name/why/ts），当时就是当机器人记的，继续算。
+    """
+    if not isinstance(record, dict):
         return True
-    if uid and uid in _extra_dict(extra):
-        return True
-    low = str(name or "").strip().lower()
-    if low and any(hint in low for hint in _NAME_HINTS):
-        return True
-    return looks_like_bot_text(text)
+    return str(record.get("type") or "") not in ("human",)
 
 
 def looks_like_bot_message(message=None):
-    """消息里带卡片/按钮组件 → 官方机器人。message 是 AstrBot 的 message 列表。"""
+    """消息里带卡片/按钮组件 → 官方机器人（结构证据，不是语言判断）。"""
     try:
         for seg in (message or []):
             if str(getattr(seg, "type", "") or "").lower() in _BOT_COMPONENTS:
@@ -76,27 +71,27 @@ def looks_like_bot_message(message=None):
     return False
 
 
-def remember(store, uid="", name="", why="", text=""):
-    """把认出来的机器人记进 kv（store 需要 kv_get/kv_set）。返回 True 表示新记的。"""
+def is_bot(uid="", name="", extra=None, store=None, text=""):
+    """这个号是不是别的机器人。判不出就返回 False（宁可漏，不许误伤真人）。
+
+    ``store`` 给了就读人工名单和 known_bots；``extra`` 可直接传 known_bots
+    （旧调用方式）。``name`` / ``text`` 只为兼容旧调用保留，**不再参与判断**。
+    """
     uid = _uid(uid)
-    if not uid or store is None:
+    if not uid:
         return False
-    try:
-        reg = store.kv_get("known_bots", {}) or {}
-    except Exception:
-        reg = {}
-    if not isinstance(reg, dict):
-        reg = {}
-    if uid in reg or uid in BOT_IDS:
-        return False
-    reg[uid] = {"name": str(name or "").strip() or uid,
-                "why": str(why or "自称/卡片").strip(),
-                "ts": int(time.time())}
-    try:
-        store.kv_set("known_bots", reg)
+    if store is not None:
+        if uid in _dict(store, WHITELIST_KEY):
+            return False
+        if uid in _dict(store, BLACKLIST_KEY):
+            return True
+        if extra is None:
+            extra = _dict(store, KNOWN_KEY)
+    if uid in BOT_IDS:
         return True
-    except Exception:
-        return False
+    if isinstance(extra, dict) and uid in extra:
+        return _is_bot_record(extra.get(uid))
+    return False
 
 
 def bot_name(uid="", name=""):
@@ -106,10 +101,10 @@ def bot_name(uid="", name=""):
     return str(name or "").strip()
 
 
-def tag(name, uid=""):
+def tag(name, uid="", store=None):
     """给提示词用的署名：机器人后面挂一句（别的机器人）。"""
     uid = _uid(uid)
-    if is_bot(uid, name):
+    if is_bot(uid, name, store=store):
         return "%s（别的机器人）" % (bot_name(uid, name) or "某个号")
     return str(name or "").strip() or "某个号"
 
@@ -134,5 +129,102 @@ def rule_line():
     )
 
 
-__all__ = ["BOT_IDS", "is_bot", "bot_name", "tag", "roster_text", "rule_line",
-           "looks_like_bot_text", "looks_like_bot_message", "remember"]
+def remember(store, uid="", name="", why="", text="", bot_type="",
+             confidence=None, sample_count=None, source=""):
+    """把认出来的机器人记进 kv ``known_bots``。返回 True 表示新记的。
+
+    语言模态确认时传 ``bot_type`` / ``confidence`` / ``sample_count``；
+    卡片组件这类结构证据也可以走这里（source=component）。
+    人工 whitelist / blacklist 优先：名单里的号这里一律不写。
+    """
+    uid = _uid(uid)
+    if not uid or store is None:
+        return False
+    if uid in _dict(store, WHITELIST_KEY) or uid in _dict(store, BLACKLIST_KEY):
+        return False
+    if uid in BOT_IDS:
+        return False
+    reg = _dict(store, KNOWN_KEY)
+    if uid in reg:
+        return False
+    now = int(time.time())
+    record = {
+        "name": str(name or "").strip() or uid,
+        "why": str(why or "").strip() or "人工/结构证据",
+        "ts": now,
+    }
+    if bot_type:
+        record.update({
+            "type": str(bot_type),
+            "bot_type": str(bot_type),
+            "confidence": round(float(confidence or 0), 2),
+            "sample_count": int(sample_count or 0),
+            "classified_at": _iso(now),
+            "last_checked": _iso(now),
+            "source": str(source or "language_model"),
+        })
+    reg[uid] = record
+    try:
+        store.kv_set(KNOWN_KEY, reg)
+        return True
+    except Exception:
+        return False
+
+
+def set_manual(store, uid="", kind="", name="", note=""):
+    """人工标注：kind=human 进 whitelist，kind=bot 进 blacklist。
+
+    人工结果优先于模型：
+    - human：从 blacklist / known_bots 里移除，之后模型再判成机器也不认；
+    - bot：从 whitelist 里移除，之后不用再跑语言分类。
+    """
+    uid = _uid(uid)
+    kind = str(kind or "").strip().lower()
+    if not uid or store is None or kind not in ("human", "bot"):
+        return False
+    whitelist = _dict(store, WHITELIST_KEY)
+    blacklist = _dict(store, BLACKLIST_KEY)
+    known = _dict(store, KNOWN_KEY)
+    entry = {
+        "name": str(name or "").strip() or uid,
+        "note": str(note or "").strip()[:80],
+        "ts": int(time.time()),
+        "by": "manual",
+    }
+    if kind == "human":
+        whitelist[uid] = entry
+        blacklist.pop(uid, None)
+        known.pop(uid, None)
+    else:
+        blacklist[uid] = entry
+        whitelist.pop(uid, None)
+    try:
+        store.kv_set(WHITELIST_KEY, whitelist)
+        store.kv_set(BLACKLIST_KEY, blacklist)
+        store.kv_set(KNOWN_KEY, known)
+        return True
+    except Exception:
+        return False
+
+
+def manual_lists(store):
+    """给面板/脚本看的人工名单。"""
+    return {
+        "whitelist": _dict(store, WHITELIST_KEY),
+        "blacklist": _dict(store, BLACKLIST_KEY),
+    }
+
+
+def _iso(ts):
+    try:
+        from datetime import datetime, timedelta, timezone
+        return datetime.fromtimestamp(
+            float(ts), timezone(timedelta(hours=8))
+        ).isoformat(timespec="seconds")
+    except Exception:
+        return ""
+
+
+__all__ = ["BOT_IDS", "KNOWN_KEY", "WHITELIST_KEY", "BLACKLIST_KEY",
+           "is_bot", "bot_name", "tag", "roster_text", "rule_line",
+           "looks_like_bot_message", "remember", "set_manual", "manual_lists"]

@@ -1456,53 +1456,67 @@ class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, Repl
         return self_names, lover_names
 
     def _bot_style_probe(self, event, uid, name):
-        """按说话习惯认机器人（2026-12-01 用户口径：天天八股那种也算）。
+        """语言模态识别（2026-12-01 重做）：只安排后台采样，不阻塞这条消息。
 
-        同一批话里全是旁白 / 固定口癖 / 助手腔 / 规整标点 → 记进 kv known_bots，
-        以后按 uid 当别的机器人处理。每个号 6 小时最多判一次，样本不足 12 条不判。
+        旧版「旁白 0.35 / 口癖 0.30 / 助手腔 0.40 / 标点 0.20 / 自称 0.30」
+        已经整块删掉。现在交给 botstyle.observe：收集 → 清洗 → 匿名 →
+        语言模态分类 → 保存；少于 20 条纯文本不判，最多 6 小时查一次。
+        分类失败只记 debug，绝不影响聊天。
         """
         uid = str(uid or "").strip()
         if not uid:
             return False
         try:
-            from .amo_core.botstyle import looks_like_bot as _looks_style
-        except ImportError:
-            from amo_core.botstyle import looks_like_bot as _looks_style  # type: ignore
-        now = time.time()
-        try:
-            checked = self.db.kv_get("bot_style_checked", {}) or {}
-        except Exception:
-            checked = {}
-        if not isinstance(checked, dict):
-            checked = {}
-        try:
-            if now - float(checked.get(uid) or 0) < 6 * 3600:
+            try:
+                from .amo_core.bots import is_bot as _is_bot
+            except ImportError:
+                from amo_core.bots import is_bot as _is_bot  # type: ignore
+            if _is_bot(uid, name, store=self.db):
                 return False
         except Exception:
             pass
-        checked[uid] = now
-        try:
-            self.db.kv_set("bot_style_checked", checked)
-        except Exception:
-            pass
-        try:
-            rows = self.db.recent_messages(str(event.unified_msg_origin), 200)
-        except Exception:
+        inflight = getattr(self, "_bot_probe_inflight", None)
+        if inflight is None:
+            inflight = set()
+            self._bot_probe_inflight = inflight
+        if uid in inflight:
             return False
-        texts = [str(r.get("content") or "") for r in rows
-                 if str(r.get("uid") or "") == uid]
-        info = _looks_style(texts)
-        if not info.get("bot"):
-            return False
+        inflight.add(uid)
         try:
-            from .amo_core.bots import remember as _remember
-        except ImportError:
-            from amo_core.bots import remember as _remember  # type: ignore
-        _remember(self.db, uid, name, why="说话像机器人 %s" % info.get("score"))
-        logger.info("[amo] 按说话习惯认出机器人：%s（%s）score=%s n=%s %s"
-                    % (name or uid, uid, info.get("score"), info.get("n"),
-                       info.get("why")))
-        return True
+            self._spawn(self._bot_style_probe_task(
+                str(event.unified_msg_origin), uid, name))
+        except Exception as exc:
+            inflight.discard(uid)
+            logger.debug("[amo] 语言模态采样调度失败: %s" % exc)
+        return False
+
+    async def _bot_style_probe_task(self, umo, uid, name):
+        """后台跑一次语言模态观察；任何异常都不外抛。"""
+        try:
+            rows = None
+            try:
+                rows = await self._data_call(
+                    "list_messages", self._data_bot_id(), "", 400, uid)
+            except Exception as exc:
+                logger.debug("[amo] 取语言样本失败（记忆库）: %s" % exc)
+            if not rows:
+                try:
+                    rows = self.db.recent_messages(umo, 400)
+                except Exception:
+                    rows = []
+            try:
+                try:
+                    from .amo_core.botstyle import observe as _observe
+                except ImportError:
+                    from amo_core.botstyle import observe as _observe  # type: ignore
+                await _observe(self.db, self.llm, uid, name, rows, umo=umo)
+            except Exception as exc:
+                logger.debug("[amo] 语言模态判定失败（不影响聊天）: %s" % exc)
+        finally:
+            try:
+                getattr(self, "_bot_probe_inflight", set()).discard(uid)
+            except Exception:
+                pass
 
     async def _taunt_report_to_lover(self, event, text, taunt):
         """被越线骚扰时，私下跟恋人告一状（她的口吻，带原话和群名）。"""
@@ -1894,28 +1908,28 @@ class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, Repl
                     except Exception:
                         _bot_who = ""
                     _bot_txt = raw_text or ""
-                    _bot_extra = {}
-                    try:
-                        _bot_extra = self.db.kv_get("known_bots", {}) or {}
-                    except Exception:
-                        _bot_extra = {}
                     _bot_card = False
                     try:
                         _bot_card = bool(_looks_bot_msg(
                             getattr(getattr(event, "message_obj", None), "message", None)))
                     except Exception:
                         _bot_card = False
-                    _bot_style = False
+                    # 2026-12-01 重做：不再按旁白/口癖/标点给单条消息打分。
+                    # 语言模态分类在后台跑（≥20 条纯文本才开始），不阻塞这条消息。
                     try:
-                        _bot_style = bool(self._bot_style_probe(event, _bot_uid, _bot_who))
+                        self._bot_style_probe(event, _bot_uid, _bot_who)
                     except Exception as _bs_exc:
-                        logger.debug("[amo] 说话习惯判定失败: %s" % _bs_exc)
-                    if (_is_bot(_bot_uid, _bot_who, extra=_bot_extra, text=_bot_txt)
-                            or _bot_card or _bot_style):
+                        logger.debug("[amo] 语言模态判定调度失败: %s" % _bs_exc)
+                    if _is_bot(_bot_uid, _bot_who, store=self.db) or _bot_card:
                         try:
-                            if _remember_bot(self.db, _bot_uid, _bot_who,
-                                             why="卡片组件" if _bot_card else "自称/名字线索",
-                                             text=_bot_txt):
+                            if _remember_bot(
+                                    self.db, _bot_uid, _bot_who,
+                                    why="卡片组件" if _bot_card else "已确认机器人",
+                                    text=_bot_txt,
+                                    bot_type="automated_bot" if _bot_card else "",
+                                    confidence=1.0 if _bot_card else None,
+                                    sample_count=0,
+                                    source="component" if _bot_card else ""):
                                 logger.info("[amo] 认出一个新的机器人：%s（%s）"
                                             % (_bot_name(_bot_uid, _bot_who), _bot_uid))
                         except Exception:
