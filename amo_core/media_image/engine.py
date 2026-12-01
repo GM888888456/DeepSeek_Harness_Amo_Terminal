@@ -523,6 +523,11 @@ class AmoImageEngine:
         self._last_call = {}   # uid -> 上次生图时间
         self._daily = {}       # uid -> [日期字符串, 次数]
         self._daily_group = {} # umo -> [日期字符串, 次数]
+        try:
+            # 2026-12-02（P004）：每日额度以前只在内存里，重启就清零。
+            self._quota_hydrate()
+        except Exception as exc:
+            logger.debug("[amo_image] 每日额度恢复失败: %s" % exc)
         self._history = deque(maxlen=40)   # 最近几次生图（面板用）
         self._style_cache = {}             # endpoint -> 试通过的参数风格
         self._negative_ok = {}             # endpoint -> 后端认不认 negative_prompt
@@ -838,6 +843,130 @@ class AmoImageEngine:
                 return (False, "今天画得够多啦，明天再画")
             self._daily[uid] = record
         return (True, "")
+
+    # ---------- 每日额度：占位 → 提交 / 回滚（P004 P009 IMG005，2026-12-02）----------
+    def _quota_file(self):
+        return os.path.join(self._plugin_data_dir(), "image_quota.json")
+
+    def _quota_load(self, today: str = "") -> dict:
+        """读当天额度。日期不对就当空——绝不把昨天的次数带到今天。"""
+        today = today or time.strftime("%Y-%m-%d")
+        empty = {"date": today, "private": {}, "group": {}}
+        try:
+            with open(self._quota_file(), "r", encoding="utf-8") as handle:
+                payload = json.load(handle) or {}
+        except Exception:
+            return empty
+        if not isinstance(payload, dict) or str(payload.get("date") or "") != today:
+            return empty
+        payload.setdefault("private", {})
+        payload.setdefault("group", {})
+        return payload
+
+    def _quota_flush(self) -> bool:
+        """把当天计数落盘。写盘失败只记日志：额度宁可多给一次，也不能卡住出图。"""
+        today = time.strftime("%Y-%m-%d")
+        payload = {"date": today, "private": {}, "group": {}}
+        for uid, record in list(self._daily.items()):
+            if record and str(record[0]) == today:
+                payload["private"][str(uid)] = int(record[1])
+        for key, record in list(self._daily_group.items()):
+            if record and str(record[0]) == today:
+                payload["group"][str(key)] = int(record[1])
+        try:
+            target = self._quota_file()
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            tmp = target + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as handle:
+                json.dump(payload, handle, ensure_ascii=False)
+            os.replace(tmp, target)
+            return True
+        except Exception as exc:
+            logger.debug("[amo_image] 每日额度落盘失败: %s" % exc)
+            return False
+
+    def _quota_hydrate(self) -> None:
+        """启动时把当天的计数接回来（P004）。"""
+        today = time.strftime("%Y-%m-%d")
+        payload = self._quota_load(today)
+        for uid, used in (payload.get("private") or {}).items():
+            try:
+                self._daily[str(uid)] = [today, int(used)]
+            except Exception:
+                continue
+        for key, used in (payload.get("group") or {}).items():
+            try:
+                self._daily_group[str(key)] = [today, int(used)]
+            except Exception:
+                continue
+
+    def _quota_reserve(self, uid: str, umo: str = "", group: bool = False) -> dict:
+        """检查 + 占一个名额（P009）。
+
+        检查与 +1 之间**没有 await**，所以并发生图不会一起穿过额度。
+        成功返回 reservation（交给 _quota_release 回滚），失败返回 {"error": 原因}。
+        """
+        now = time.time()
+        cooldown = max(0, self._int("cooldown_seconds", 30))
+        last = float(self._last_call.get(uid, 0) or 0)
+        if cooldown and last and now - last < cooldown:
+            return {"error": "刚画过，等我缓一下"}
+        today = time.strftime("%Y-%m-%d")
+        reservation = {
+            "uid": str(uid or ""), "umo": str(umo or ""), "group": bool(group),
+            "last_call": last, "private_charged": False, "group_charged": False,
+        }
+        if group:
+            limit = max(0, self._int("group_daily_limit", 20))
+            key = str(umo or "")
+            if limit and key:
+                record = self._daily_group.get(key) or [today, 0]
+                if record[0] != today:
+                    record = [today, 0]
+                if int(record[1]) >= limit:
+                    self._daily_group[key] = record
+                    return {"error": "这个群今天画得够多啦，明天再画"}
+                record[1] = int(record[1]) + 1
+                self._daily_group[key] = record
+                reservation["group_charged"] = True
+        limit = max(0, self._int("private_daily_limit", 0))
+        if limit:
+            record = self._daily.get(reservation["uid"]) or [today, 0]
+            if record[0] != today:
+                record = [today, 0]
+            if int(record[1]) >= limit:
+                self._daily[reservation["uid"]] = record
+                self._quota_release(reservation)     # 群那边已经占过了，退回去
+                return {"error": "今天画得够多啦，明天再画"}
+            record[1] = int(record[1]) + 1
+            self._daily[reservation["uid"]] = record
+            reservation["private_charged"] = True
+        self._last_call[reservation["uid"]] = now
+        self._quota_flush()
+        return reservation
+
+    def _quota_release(self, reservation) -> None:
+        """出图失败：把刚占的名额退回去（IMG005）；冷却起点也恢复。"""
+        if not isinstance(reservation, dict) or reservation.get("error"):
+            return
+        uid = str(reservation.get("uid") or "")
+        today = time.strftime("%Y-%m-%d")
+        if reservation.get("group_charged"):
+            key = str(reservation.get("umo") or "")
+            record = self._daily_group.get(key)
+            if record and str(record[0]) == today:
+                record[1] = max(0, int(record[1]) - 1)
+                self._daily_group[key] = record
+        if reservation.get("private_charged"):
+            record = self._daily.get(uid)
+            if record and str(record[0]) == today:
+                record[1] = max(0, int(record[1]) - 1)
+                self._daily[uid] = record
+        try:
+            self._last_call[uid] = float(reservation.get("last_call") or 0)
+        except Exception:
+            pass
+        self._quota_flush()
 
     def _mark_call(self, uid: str, umo: str = "", group: bool = False, cooldown: bool = True):
         """记一次出图。cooldown=False 用于陪伴主动分享：算额度，但不占用户的冷却。"""
@@ -1969,10 +2098,12 @@ class AmoImageEngine:
             chain.fail("boundary", "内容边界拦下", scene="group" if group else "private")
             return None
         chain.step("boundary", scene="group" if group else "private")
-        ok, note = self._quota_ok(str(uid or ""), str(umo or ""), group)
-        if not ok:
-            logger.info("[amo_image] draw_for 跳过：%s" % (note or "quota"))
-            chain.fail("quota", note or "额度/冷却")
+        # 2026-12-02（P009）：检查与占位是同一次同步调用，中间没有 await，
+        # 并发出图不会一起穿过额度；失败再退回去（IMG005）。
+        reservation = self._quota_reserve(str(uid or ""), str(umo or ""), group)
+        if reservation.get("error"):
+            logger.info("[amo_image] draw_for 跳过：%s" % reservation["error"])
+            chain.fail("quota", reservation["error"])
             return None
         chain.step("quota", scene="group" if group else "private")
         try:
@@ -1987,11 +2118,11 @@ class AmoImageEngine:
             data = await self._generate(final_prompt)
         except Exception as exc:
             logger.warning("[amo_image] draw_for 失败: %s" % exc)
+            self._quota_release(reservation)      # 出图失败不占额度（IMG005）
             chain.fail("generate", str(exc))
             return None
         if data:
-            # 主动分享算群额度，但不占用户的下一次冷却
-            self._mark_call(str(uid or ""), str(umo or ""), group, cooldown=False)
+            # 额度在 _quota_reserve 里已经占住并落盘了（P009），成功这里不再重复计数
             self._record(uid or "share", prompt, True, 0, len(data))
             self._record_memory(prompt, final_prompt)
             self._archive_self_photo(data, final_prompt, prompt,
@@ -2000,6 +2131,8 @@ class AmoImageEngine:
             chain.step("receipt", bytes=len(data), scene="group" if group else "private")
             chain.done(image_bytes=len(data))
         else:
+            # 后端没给图：这次不算次数，把名额退回去（IMG005）
+            self._quota_release(reservation)
             chain.fail("generate", "后端没返回图片")
         return data or None
 
