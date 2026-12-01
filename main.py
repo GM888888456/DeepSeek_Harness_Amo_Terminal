@@ -1778,15 +1778,20 @@ class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, Repl
                 event.set_extra("amo_t0", time.time())
             except Exception:
                 pass
-            # 之前没发出去的主动消息：趁这条有事件上下文补发（aiocqhttp 后台发不出去）
-            try:
+            # 之前没发出去的主动消息：趁这条有事件上下文补发（aiocqhttp 后台发不出去）。
+            # 2026-12-02（P001）：补发是最后一级优先级。命令（/money 这类）是在操作面板，
+            # 不该顺手把昨晚那句话吐出来；新鲜度由 undelivered.MAX_AGE（45 分钟）把关，
+            # 发送走 amo_gate，跟这一轮的回答共用槽位。
+            _fl_text = str(getattr(event, "message_str", "") or "").strip()
+            if not _fl_text.startswith(("/", "／")):
                 try:
-                    from .amo_core.undelivered import flush as _flush_undelivered
-                except Exception:
-                    from amo_core.undelivered import flush as _flush_undelivered  # type: ignore
-                await _flush_undelivered(self, event, log=logger)
-            except Exception as _fl_exc:
-                logger.debug("[amo] 补发积压消息失败: %s" % _fl_exc)
+                    try:
+                        from .amo_core.undelivered import flush as _flush_undelivered
+                    except Exception:
+                        from amo_core.undelivered import flush as _flush_undelivered  # type: ignore
+                    await _flush_undelivered(self, event, log=logger)
+                except Exception as _fl_exc:
+                    logger.debug("[amo] 补发积压消息失败: %s" % _fl_exc)
             # REPLY_GATE 2026-11-23：登记这是本会话最新一条，供发送前判断是否已过期
             try:
                 try:
