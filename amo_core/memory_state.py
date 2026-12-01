@@ -42,7 +42,8 @@ STATE_EXTRACT_SYSTEM = """你是“事实状态更新器”。只输出 JSON，�
 只有“正在找工作/在面试/面试完了/已入职/离职了”才写 employment.status。
 现有状态里已经是同样的值，不要重复输出（no_change=true）。
 无法确定时不要更新。
-topic 用：employment, location, schedule, project, health, relationship, recent_event。
+topic 用：employment, location, schedule, project, health, relationship,
+device, goal, recent_event。
 slot 用：status, current, today, company, last。
 employment.status 只取 seeking/interviewing/interviewed/employed/unemployed/student；
 health 只记生病/受伤/不舒服，作息习惯不要写 health；
@@ -131,6 +132,8 @@ _TOPIC_ALIASES = {
     "关系": "relationship", "relationship": "relationship",
     "活动": "activity", "正在做": "activity", "activity": "activity",
     "最近": "recent_event", "事件": "recent_event", "recent_event": "recent_event",
+    "设备": "device", "device": "device",
+    "目标": "goal", "近期目标": "goal", "goal": "goal",
 }
 
 _SLOT_ALIASES = {
@@ -383,6 +386,16 @@ class StateStore:
             ).fetchall()
         return [dict(row) for row in rows]
 
+    def set_previous(self, uid, topic, slot, value):
+        """补写 previous_value（首次状态是从旧记忆推断出来的时候用）。"""
+        with self.lock:
+            self.conn.execute(
+                "UPDATE memory_state SET previous_value=? WHERE uid=? AND topic=? AND slot=?",
+                (str(value or ""), str(uid), str(topic), str(slot)),
+            )
+            self.conn.commit()
+        return True
+
     def record_history(self, uid, topic, slot, old_value, new_value, reason="",
                        evidence="", now=None):
         """补一条推断出来的迁移（例如旧记忆是面试、当前状态直接是已入职）。"""
@@ -481,12 +494,22 @@ def render_state(store, uid, query="", now=None, budget=STATE_RENDER_BUDGET):
     if recent and _has(text_query, ("最近", "昨天", "前天", "刚才", "发生", "怎么样")):
         optional.append("最近：" + str(recent.get("label") or recent.get("value") or ""))
 
+    device = data.get(("device", "current"))
+    if device and _has(text_query, ("手机", "电脑", "设备", "换", "买")):
+        optional.append("设备：" + str(device.get("label") or device.get("value") or ""))
+
+    goal = data.get(("goal", "current"))
+    if goal and _has(text_query, ("目标", "打算", "计划", "想", "准备")):
+        optional.append("目标：" + str(goal.get("label") or goal.get("value") or ""))
+
     lines = list(core)
     for line in optional:
         lines.append(line)
 
     status = str((employment or {}).get("status") or "")
-    if status in ("employed", "unemployed", "student"):
+    previous = str((employment or {}).get("previous_value") or "")
+    if status in ("employed", "unemployed", "student") and previous in (
+            "seeking", "interviewing", "interviewed"):
         footer = ("（他现在的状态以此为准。记忆里说他在面试、找工作的是过去，"
                   "不要问「面试有消息了吗」；除非他这轮自己又提到面试。）")
     elif status in ("interviewing", "seeking"):
@@ -785,6 +808,8 @@ class MemoryStateMixin:
         if retired:
             if inferred:
                 try:
+                    self._state_store().set_previous(
+                        uid, "employment", "status", old_value)
                     self._state_store().record_history(
                         uid, "employment", "status", old_value, new_value,
                         reason="inferred_from_old_memories",

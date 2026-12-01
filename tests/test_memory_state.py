@@ -155,6 +155,7 @@ def test_first_employed_state_records_inferred_history():
     assert history and history[0]["old_value"] == "seeking"
     assert history[0]["new_value"] == "employed"
     assert history[0]["reason"] == "inferred_from_old_memories"
+    assert plugin._state_store().get("u1", "employment", "status")["previous_value"] == "seeking"
 
 
 def test_retire_skips_episodic_digest_but_marks_state_memory():
