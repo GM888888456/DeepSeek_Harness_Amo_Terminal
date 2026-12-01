@@ -514,6 +514,10 @@ def render_state(store, uid, query="", now=None, budget=STATE_RENDER_BUDGET):
                   "不要问「面试有消息了吗」；除非他这轮自己又提到面试。）")
     elif status in ("interviewing", "seeking"):
         footer = "（他还在面试/找工作；可以问进展，但别把计划当成已经发生。）"
+    elif status == "interviewed":
+        footer = "（他面试完了、在等结果；别当成已经入职，也别再问「准备得怎么样」。）"
+    elif status == "unemployed":
+        footer = "（他现在待业/离职了；别把记忆里的上班当成现在，除非他这轮提到工作。）"
     else:
         footer = "（当前状态以此为准；记忆里与这里冲突的是过去，不要当现在。）"
 
