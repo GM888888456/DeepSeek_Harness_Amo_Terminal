@@ -1827,9 +1827,13 @@ class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, Repl
             try:
                 if self.cfg_bool("ignore_other_bots", True) and not event.is_private_chat():
                     try:
-                        from .amo_core.bots import is_bot as _is_bot, bot_name as _bot_name
+                        from .amo_core.bots import (is_bot as _is_bot, bot_name as _bot_name,
+                                                    remember as _remember_bot,
+                                                    looks_like_bot_message as _looks_bot_msg)
                     except ImportError:
-                        from amo_core.bots import is_bot as _is_bot, bot_name as _bot_name  # type: ignore
+                        from amo_core.bots import (is_bot as _is_bot, bot_name as _bot_name,  # type: ignore
+                                                   remember as _remember_bot,
+                                                   looks_like_bot_message as _looks_bot_msg)
                     _bot_uid = ""
                     try:
                         _bot_uid = str(self._canonical_uid(event) or "")
@@ -1840,8 +1844,27 @@ class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, Repl
                         _bot_who = str(event.get_sender_name() or "")
                     except Exception:
                         _bot_who = ""
-                    if _is_bot(_bot_uid, _bot_who):
-                        _bot_txt = raw_text or ""
+                    _bot_txt = raw_text or ""
+                    _bot_extra = {}
+                    try:
+                        _bot_extra = self.db.kv_get("known_bots", {}) or {}
+                    except Exception:
+                        _bot_extra = {}
+                    _bot_card = False
+                    try:
+                        _bot_card = bool(_looks_bot_msg(
+                            getattr(getattr(event, "message_obj", None), "message", None)))
+                    except Exception:
+                        _bot_card = False
+                    if _is_bot(_bot_uid, _bot_who, extra=_bot_extra, text=_bot_txt) or _bot_card:
+                        try:
+                            if _remember_bot(self.db, _bot_uid, _bot_who,
+                                             why="卡片组件" if _bot_card else "自称/名字线索",
+                                             text=_bot_txt):
+                                logger.info("[amo] 认出一个新的机器人：%s（%s）"
+                                            % (_bot_name(_bot_uid, _bot_who), _bot_uid))
+                        except Exception:
+                            pass
                         _bot_self, _bot_lover = [], []
                         try:
                             _bot_self, _bot_lover = self._taunt_names()
