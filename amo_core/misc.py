@@ -596,8 +596,19 @@ class MiscMixin:
                 last_his = float(self.db.kv_get("last_his_msg_ts", 0) or 0)
             except Exception:
                 last_his = 0.0
-            if last_his and now - last_his > 3600 and not self._is_sleeping_hour():
+            # 同一段「他没回」只扣一次（H006）：以前每 30 秒扣一回，
+            # 十分钟就把社交欲顶满、被在意感打到底，驱动数字等于作废。
+            try:
+                charged_for = float(self.db.kv_get("drives_ignored_for", 0) or 0)
+            except Exception:
+                charged_for = 0.0
+            if d.should_charge_ignored(last_his, charged_for, now,
+                                       sleeping=self._is_sleeping_hour()):
                 d.on_ignored(state, (now - last_his) / 60.0)
+                try:
+                    self.db.kv_set("drives_ignored_for", last_his)
+                except Exception:
+                    pass
             d.save(state)
         except Exception as exc:
             logger.info("[amo] 驱动推进失败: %s" % exc)
@@ -760,8 +771,9 @@ class MiscMixin:
                 from ..world import events as _we
             except Exception:
                 from world import events as _we  # type: ignore
-            from datetime import datetime, timedelta, timezone
-            today = datetime.now(timezone(timedelta(hours=8))).date().isoformat()
+            # 用插件自己的时钟：以前写死 +8 小时，配置里换成别的时区就会
+            # 在错的那一天推进世界（W001）。
+            today = _clock_now().date().isoformat()
             state, changed = _we.ensure_today(today)
             if not changed:
                 return

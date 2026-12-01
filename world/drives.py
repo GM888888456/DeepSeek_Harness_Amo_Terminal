@@ -134,6 +134,30 @@ def on_ignored(state, minutes):
     return state
 
 
+#: 「他多久没回」才算一次被晾着（秒）
+IGNORED_AFTER = 3600.0
+
+
+def should_charge_ignored(last_his, charged_for, now, sleeping=False,
+                          threshold=IGNORED_AFTER):
+    """这次心跳该不该记一笔「他没回」。
+
+    同一次沉默只记一次：以前 `_drives_tick` 每 30 秒调一次 `on_ignored`，
+    十分钟就能把社交欲顶满、被在意感打到底，五个驱动数字直接失去意义（H006）。
+    """
+    if sleeping or not last_his:
+        return False
+    try:
+        last_his = float(last_his)
+        charged_for = float(charged_for or 0)
+        now = float(now)
+    except (TypeError, ValueError):
+        return False
+    if now - last_his <= float(threshold):
+        return False
+    return abs(charged_for - last_his) > 1.0
+
+
 def on_new_thing(state):
     """看了新东西：好奇和无聊都掉。"""
     bump(state, "curiosity", -18, "看了新东西")
