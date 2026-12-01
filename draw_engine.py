@@ -673,11 +673,9 @@ class DrawEngine:
         if selfie:
             # 「发张自拍」：按自拍提示词走，穿今天固定的那一套
             # 机位/姿势交给生图插件的自拍池，这里只钉「是我自己拍的」，不钉死构图
-            parts = ["自拍（手机前置，画面里只有我自己，不是别人拿手机拍）"]
-            outfit = ""
-            outfit = schedule_outfit(self.plugin)
-            if outfit:
-                parts.append("穿着" + outfit)
+            # 2026-12-01 用户方案：衣服、发型、机位、长相都由拍照模块按日程+母图给，
+            # 这里只留「她自己拍」和画面提示，别再重复描述衣服。
+            parts = []
             # 他发了图说「照这个姿势」：把图里的姿势/机位钉进提示词
             pose_ref = ""
             try:
@@ -690,8 +688,6 @@ class DrawEngine:
                 parts.append("自拍姿势：" + pose_ref)
             if subject and subject != "自拍":
                 parts.append(subject)
-            parts.extend(["自然光", "手机前置摄像头", "生活感",
-                          "人物长相参考模板，衣服颜色和款式以文字为准，不要照搬模板里的衣服"])
             prompt = "，".join(parts)
         else:
             prefix = self._cfg_str("photo_prompt_prefix", "自然生活照，手机随手拍，")

@@ -1,0 +1,128 @@
+# -*- coding: utf-8 -*-
+"""拍照提示词：日程管内容、母图管身份、模型管动作。
+
+2026-12-01 用户方案（原文）：
+  场景 = 当前日程 / 服装 = 当前日程 / 发型 = 当前日程
+  脸部、眼睛、眼镜 = 母图 ref_body.png
+  姿态 = 模型自由生成；拍摄方式 = 自拍 / 他拍
+任何一块缺了都不许让模型自己编，用系统默认值。
+"""
+
+#: 身份锁：一句话把脸/眼睛/眼镜钉到母图上，不再堆人设外观
+IDENTITY_LOCK = (
+    "【人物锁定】脸部、眼睛和眼镜严格参考母图：脸型、五官比例、眼睛形状与眼距、"
+    "眉眼关系、肤色、眼镜的框型和颜色都与母图一致；"
+    "禁止换脸、重新设计五官、改变年龄感、用美颜改变脸部特征；"
+    "禁止摘掉眼镜、换镜框或增加别的眼镜"
+)
+
+#: 姿态：模型自由发挥，只要求“自然、生活化、符合场景和服装”
+POSE_BLOCK = (
+    "【姿态】按当前场景自由生成一个自然的生活姿态：站着、走着、回头、侧身、坐着、"
+    "靠着看景、看向镜头都可以，不要每张都摆同一个姿势"
+)
+
+#: 自拍：前置摄像头的物理事实写死，手机本体必须看不见
+SELFIE_BLOCK = (
+    "【拍摄·自拍】前置摄像头自拍视角：持手机的那只手在镜头外、或被画面裁掉，"
+    "因此手机本体不可见，画面里最多出现一只可见的手；"
+    "禁止出现手机、手机屏幕、自拍杆，禁止出现第二只拿着手机的手"
+)
+
+#: 他拍：第三人称视角，但人物锁定照旧
+OTHER_BLOCK = (
+    "【拍摄·他拍】第三视角的生活抓拍：朋友随手拍、旅行抓拍都行，"
+    "半身、全身、近景、侧身、背影回头都可以；人物锁定不变"
+)
+
+DEFAULT_HAIRSTYLE = "自然披肩发"
+
+#: 没有日程时也不许空着（空着模型就会每张换一个）
+DEFAULT_SCENE = "她此刻所在的地方"
+DEFAULT_OUTFIT = "日常便装"
+
+
+def block(label, value):
+    value = str(value or "").strip()
+    return "【%s】%s" % (label, value) if value else ""
+
+
+def build_photo_prompt(scene="", outfit="", hairstyle="", photo_mode="normal",
+                       pose="", activity="", extra=""):
+    """按固定块拼提示词：场景 / 服装 / 发型 / 身份 / 姿态 / 拍摄。
+
+    只用传进来的结构化数据，不做任何「按场景重新搭配」的推断。
+    """
+    scene = str(scene or "").strip() or DEFAULT_SCENE
+    outfit = str(outfit or "").strip() or DEFAULT_OUTFIT
+    hairstyle = str(hairstyle or "").strip() or DEFAULT_HAIRSTYLE
+    parts = [
+        block("场景", scene),
+        block("服装", outfit + "（就穿这一套，不要改颜色、款式或加外套）"),
+        block("发型", hairstyle),
+        IDENTITY_LOCK,
+    ]
+    if str(pose or "").strip():
+        parts.append(block("姿态", pose))
+    else:
+        parts.append(POSE_BLOCK)
+    if str(activity or "").strip():
+        parts.append(block("正在做", activity))
+    if str(photo_mode or "").strip().lower() in ("selfie", "自拍"):
+        parts.append(SELFIE_BLOCK)
+    else:
+        parts.append(OTHER_BLOCK)
+    if str(extra or "").strip():
+        parts.append(str(extra).strip())
+    return "\n".join(parts)
+
+
+def assemble_photo_prompt(scene="", outfit="", hairstyle="", photo_mode="normal",
+                          pose="", activity="", activity_place="", identity="",
+                          gender="", persona="", lighting="", extra="",
+                          context_lines=None, no_prop=False):
+    """给引擎用的最终拼装：结构化字段 → 固定顺序的块。
+
+    2026-12-01 用户方案第十二节：块顺序固定为
+      场景 → 服装 → 发型 → 人物锁定 → 姿态 → 正在做 → 拍摄 → 光线 → 附注
+    ``extra`` 是聊天那边顺带给的画面提示，只当姿态/画面的参考，不许改前面五块。
+    """
+    parts = []
+    scene = str(scene or "").strip() or DEFAULT_SCENE
+    outfit = str(outfit or "").strip() or DEFAULT_OUTFIT
+    hairstyle = str(hairstyle or "").strip() or DEFAULT_HAIRSTYLE
+    parts.append(block("场景", scene))
+    parts.append(block("服装", outfit + "（就穿这一套，不要改颜色、款式或加外套）"))
+    parts.append(block("发型", hairstyle))
+    parts.append(str(identity or "").strip() or IDENTITY_LOCK)
+    if str(gender or "").strip():
+        parts.append(block("性别", gender))
+    if str(persona or "").strip():
+        parts.append(block("身份", persona))
+    parts.append(block("姿态", pose) if str(pose or "").strip() else POSE_BLOCK)
+    if str(activity or "").strip():
+        doing = str(activity).strip()
+        if str(activity_place or "").strip():
+            doing += "（%s）" % str(activity_place).strip()
+        parts.append(block("正在做", doing))
+    if str(lighting or "").strip():
+        parts.append(block("光线", lighting))
+    if str(photo_mode or "").strip().lower() in ("selfie", "自拍"):
+        parts.append(SELFIE_BLOCK)
+    else:
+        parts.append(OTHER_BLOCK)
+    if no_prop:
+        parts.append(block("手", "除了持手机的那只手（在画面外），另一只手做姿态里那个动作，不拿别的道具"))
+    if str(extra or "").strip():
+        parts.append(block("画面提示", str(extra).strip() + "（只取动作和构图，不许改上面的场景/服装/发型/长相）"))
+    lines = [line for line in parts if line]
+    for line in (context_lines or []):
+        text = str(line or "").strip()
+        if text:
+            lines.append(text)
+    lines.append("手机随手拍的原片质感，真实生活抓拍，画面干净，只有人和景物本身")
+    return "\n".join(lines)
+
+
+__all__ = ["IDENTITY_LOCK", "POSE_BLOCK", "SELFIE_BLOCK", "OTHER_BLOCK",
+           "DEFAULT_HAIRSTYLE", "build_photo_prompt", "assemble_photo_prompt"]

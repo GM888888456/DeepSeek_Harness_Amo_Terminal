@@ -76,6 +76,8 @@ except Exception:  # pragma: no cover - 直接以脚本方式加载时
     )
 
 try:
+    from .photo_prompt import (DEFAULT_HAIRSTYLE, IDENTITY_LOCK,
+                               assemble_photo_prompt)
     from .consistency import (
         CONSISTENCY_NEGATIVE,
         FACE_LOCK,
@@ -94,6 +96,8 @@ try:
         place_words_scene,
     )
 except Exception:  # pragma: no cover - 直接以脚本方式加载时
+    from photo_prompt import (  # type: ignore
+        DEFAULT_HAIRSTYLE, IDENTITY_LOCK, assemble_photo_prompt)
     from consistency import (  # type: ignore
         CONSISTENCY_NEGATIVE,
         FACE_LOCK,
@@ -476,7 +480,11 @@ def build_prompt(appearance: str, prompt: str, context_lines=None, look: str = "
         except Exception:
             parts.append(NO_PROP_CLAUSE)
     if str(appearance or "").strip() or str(look or "").strip():
-        parts.append("同一个人，脸、发型、服装与母图保持一致")
+        # 2026-12-01 用户口径：只锁脸和眼镜；衣服、头饰按当天日程走。
+        # 原句「脸、发型、服装与母图保持一致」会把母图那套衣服钉死，和「今天的样子」打架。
+        parts.append("同一张脸（脸型、五官、肤色）和眼镜与母图一致；"
+                     "发型、头饰和衣服一律以「今天的样子」和文字为准，"
+                     "不要照搬母图里的衣服和头饰")
     parts.append("手机随手拍的原片质感，画面干净利落，只有人和景物本身")
     return "，".join(parts)
 
@@ -1657,6 +1665,42 @@ class AmoImageEngine:
                     % (text[:40], full[:60]))
         return full
 
+    def _photo_hairstyle(self, scheduled=""):
+        """拍照用的发型：日程 → 配置 → 母图冻结 → 默认披肩发，永远给一个值。
+
+        2026-12-01（用户方案）：日程有发型就用日程的；没有就用配置/冻结值，
+        绝不留空——留空模型就一张一个发型。
+        """
+        try:
+            item = (self._companion_state().get("activity") or {})
+        except Exception:
+            item = {}
+        for value in (str((item or {}).get("hairstyle") or "").strip(),
+                      str(self._cfg("character_hairstyle", "") or "").strip(),
+                      str((self._face_lock_raw() or {}).get("hairstyle") or "").strip(),
+                      str((self._face_lock_raw() or {}).get("appearance") or "").strip()
+                      if "发" in str((self._face_lock_raw() or {}).get("appearance") or "") else "",
+                      DEFAULT_HAIRSTYLE):
+            if value:
+                return value
+        return DEFAULT_HAIRSTYLE
+
+    def _face_lock_raw(self):
+        try:
+            with open(self._face_lock_path(), "r", encoding="utf-8") as handle:
+                return json.load(handle) or {}
+        except Exception:
+            return {}
+
+    def _photo_identity(self):
+        """有母图时只给短的身份锁；没母图才退回完整外观描述（否则连长相都没有）。"""
+        try:
+            if self._reference_image():
+                return IDENTITY_LOCK
+        except Exception:
+            pass
+        return self._appearance()
+
     def _appearance(self):
         """外观：Core_Appearance（自我形象档案）优先，没配才用旧的人设外观。
 
@@ -1820,8 +1864,7 @@ class AmoImageEngine:
             with_prop = False   # 在车上不吃不喝，手里也不拿杯子
         # 穿日程那套时，把发型单独带上（_daily_look 里已经带过，避免重复）
         look = scheduled or ("" if self._companion() is not None else self._daily_look())
-        hairstyle = (str(self._cfg("character_hairstyle", "") or "").strip()
-                     if scheduled else "")
+        hairstyle = self._photo_hairstyle(scheduled)
         # 每次出图换一个自拍机位/姿势（同一秒内重复才可能撞），别让每张都像同一张
         style_seed = "%s|%s|%s|%s" % (prompt, place, activity_text, int(time.time()))
         # 他已经指定了姿势（拍照会带「自拍姿势：」）就不再叠自拍池的随机姿势
@@ -1831,25 +1874,22 @@ class AmoImageEngine:
             # 他已经指定了姿势（「自拍姿势：…」）：不覆盖他的姿势，但仍要
             # 说明参考图只定长相、头别歪——歪头就是从母图抄来的。
             pose_text = "姿势按上面写的来；头部端正，脸正对镜头；" + REF_ONLY_CLAUSE + "。"
-        return build_prompt(
-            self._appearance(),
-            prompt,
-            context_lines,
-            # 拍照只穿日程那一套：装了 Amo 就不再拿插件自己的保底池顶替
-            look=look,
-            look_label="此刻穿着：" if scheduled else "今天的样子：",
+        # 2026-12-01 用户方案：最终拼装走固定块（场景/服装/发型/人物锁定/姿态/拍摄），
+        # 聊天那边给的那句话只当「画面提示」，不许改前面几块。
+        return assemble_photo_prompt(
+            scene=scene_anchor(place, scene, zone=zone_key) or place,
+            outfit=look,
             hairstyle=hairstyle,
-            place=place,
+            photo_mode="selfie" if selfie_flag else "normal",
+            pose=pose_text,
             activity=activity_text,
+            activity_place=place,
+            identity=self._photo_identity() + "。" + self._face_clause(),
             gender=self._gender(),
             persona=self._persona(),
-            camera=self._camera(prompt, forced=selfie),
-            scene=scene_anchor(place, scene, zone=zone_key),
-            pose=pose_text,
             lighting=self._time_of_day_clause(place),
-            face=self._face_clause(),
-            selfie=selfie_flag,
-            selfie_text=selfie_directive(style_seed) if selfie_flag else "",
+            extra=prompt,
+            context_lines=context_lines,
             no_prop=(selfie_flag and not with_prop),
         )
 
@@ -1861,7 +1901,12 @@ class AmoImageEngine:
         """
         anchor = self._face_anchor()
         parts = [FACE_LOCK]
-        if anchor:
+        # 2026-12-01 用户方案：有母图时长相细节由母图承担，不再每次灌整段人设外观
+        try:
+            has_ref = bool(self._reference_image())
+        except Exception:
+            has_ref = False
+        if anchor and not has_ref:
             parts.append("既定形象：" + anchor)
         return "。".join(parts)
 
