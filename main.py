@@ -4165,6 +4165,17 @@ class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, Repl
                                 % (_wait, "点名" if _mention else "错峰",
                                    str(event.unified_msg_origin)[-22:]))
                     await asyncio.sleep(_wait)
+                # 2026-12-02（P006）：排队期间同群可能又来了新消息，
+                # 发之前再确认一次 token；旧消息作废，也不许 mark_sent 顶掉新的那条。
+                if not _rgate.confirm(
+                    event.unified_msg_origin,
+                    str(event.get_extra("amo_msg_token") or ""),
+                    _mention,
+                ):
+                    logger.debug("[amo] 排队期间已有更新的一条，这条不回：%s"
+                                % truncate(text, 20))
+                    result.chain = []
+                    return
                 _rgate.mark_sent(event.unified_msg_origin)
             except Exception as _rg_exc:
                 logger.debug("[amo] 回复闸门放行失败，照常发: %s" % _rg_exc)
