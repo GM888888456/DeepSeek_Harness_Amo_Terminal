@@ -822,6 +822,18 @@ class HumanState:
         desired_signature = (bool(key), host)
         if current_signature != desired_signature:
             force = True
+        # 2026-12-02（WEATHER001）：城市换了就必须重取。比较的是真正拿去查天气的
+        # city（可能是 LocationID/坐标），不是显示名——显示名和 ID 永远不相等，
+        # 那才会变成每轮都打接口。
+        try:
+            try:
+                from .weather_cache import city_changed as _city_changed
+            except Exception:
+                from weather_cache import city_changed as _city_changed  # type: ignore
+            if _city_changed(current, city):
+                force = True
+        except Exception:
+            pass
         # 每小时最多查一次天气；force 也留 60 秒冷却，避免面板刷新和 tick 撞车。
         age = now_ts() - to_float(current.get("ts"), 0) if current.get("ts") else None
         if age is not None:
@@ -834,10 +846,24 @@ class HumanState:
         if key:
             data = await self._fetch_qweather(key, city)
         if not data:
-            data = self._simulate_weather()
+            # 2026-12-02（WEATHER002/003）：接口失败不许拿模拟数据覆盖手里的好天气；
+            # 有旧的就标 stale 继续用，没有才模拟，并明确写清楚来源。
+            try:
+                try:
+                    from .weather_cache import weather_fallback as _weather_fallback
+                except Exception:
+                    from weather_cache import weather_fallback as _weather_fallback  # type: ignore
+                data = _weather_fallback(current, self._simulate_weather())
+                logger.warning("[amo] 天气接口没返回，%s"
+                               % ("先用上一份（stale）" if data.get("stale_reason") == "api_failed"
+                                  else "用模拟天气（stale）"))
+            except Exception:
+                data = self._simulate_weather()
         try:
             if city_label:
                 data["city"] = city_label
+            data["city_key"] = city            # 下次比较用这个，别用显示名
+            data["stale"] = bool(data.get("stale", False)) if data.get("stale_reason") else False
         except Exception:
             pass
         self.weather = data
