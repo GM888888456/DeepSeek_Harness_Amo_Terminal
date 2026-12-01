@@ -1455,6 +1455,55 @@ class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, Repl
         self._taunt_names_cache = (now, self_names, lover_names)
         return self_names, lover_names
 
+    def _bot_style_probe(self, event, uid, name):
+        """按说话习惯认机器人（2026-12-01 用户口径：天天八股那种也算）。
+
+        同一批话里全是旁白 / 固定口癖 / 助手腔 / 规整标点 → 记进 kv known_bots，
+        以后按 uid 当别的机器人处理。每个号 6 小时最多判一次，样本不足 12 条不判。
+        """
+        uid = str(uid or "").strip()
+        if not uid:
+            return False
+        try:
+            from .amo_core.botstyle import looks_like_bot as _looks_style
+        except ImportError:
+            from amo_core.botstyle import looks_like_bot as _looks_style  # type: ignore
+        now = time.time()
+        try:
+            checked = self.db.kv_get("bot_style_checked", {}) or {}
+        except Exception:
+            checked = {}
+        if not isinstance(checked, dict):
+            checked = {}
+        try:
+            if now - float(checked.get(uid) or 0) < 6 * 3600:
+                return False
+        except Exception:
+            pass
+        checked[uid] = now
+        try:
+            self.db.kv_set("bot_style_checked", checked)
+        except Exception:
+            pass
+        try:
+            rows = self.db.recent_messages(str(event.unified_msg_origin), 200)
+        except Exception:
+            return False
+        texts = [str(r.get("content") or "") for r in rows
+                 if str(r.get("uid") or "") == uid]
+        info = _looks_style(texts)
+        if not info.get("bot"):
+            return False
+        try:
+            from .amo_core.bots import remember as _remember
+        except ImportError:
+            from amo_core.bots import remember as _remember  # type: ignore
+        _remember(self.db, uid, name, why="说话像机器人 %s" % info.get("score"))
+        logger.info("[amo] 按说话习惯认出机器人：%s（%s）score=%s n=%s %s"
+                    % (name or uid, uid, info.get("score"), info.get("n"),
+                       info.get("why")))
+        return True
+
     async def _taunt_report_to_lover(self, event, text, taunt):
         """被越线骚扰时，私下跟恋人告一状（她的口吻，带原话和群名）。"""
         if not self.cfg_bool("taunt_report_lover", True):
@@ -1856,7 +1905,13 @@ class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, Repl
                             getattr(getattr(event, "message_obj", None), "message", None)))
                     except Exception:
                         _bot_card = False
-                    if _is_bot(_bot_uid, _bot_who, extra=_bot_extra, text=_bot_txt) or _bot_card:
+                    _bot_style = False
+                    try:
+                        _bot_style = bool(self._bot_style_probe(event, _bot_uid, _bot_who))
+                    except Exception as _bs_exc:
+                        logger.debug("[amo] 说话习惯判定失败: %s" % _bs_exc)
+                    if (_is_bot(_bot_uid, _bot_who, extra=_bot_extra, text=_bot_txt)
+                            or _bot_card or _bot_style):
                         try:
                             if _remember_bot(self.db, _bot_uid, _bot_who,
                                              why="卡片组件" if _bot_card else "自称/名字线索",
