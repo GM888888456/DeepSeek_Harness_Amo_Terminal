@@ -272,6 +272,32 @@ def test_removing_known_bot_allows_recheck():
     assert len(llm.calls) == 2
 
 
+def test_recently_checked_is_cheap_and_short_for_collecting():
+    store = Store()
+    llm = FakeLLM(reply("ai_companion", 0.95))
+    now = 1_800_000_000
+    assert not botstyle.recently_checked(store, "663889579", now=now)
+    run(botstyle.observe(store, llm, "663889579", "小澜",
+                         rows_for("xiaolan", limit=5), now=now))
+    assert botstyle.recently_checked(store, "663889579", now=now + 60)
+    assert not botstyle.recently_checked(store, "663889579", now=now + 1801)
+
+    run(botstyle.observe(store, llm, "663889579", "小澜",
+                         rows_for("xiaolan"), now=now + 1801))
+    assert botstyle.recently_checked(store, "663889579", now=now + 1801 + 60)
+    store.kv_set(bots.KNOWN_KEY, {})   # 撤销确认后允许重新评估
+    assert not botstyle.recently_checked(store, "663889579",
+                                          now=now + 7 * 3600)
+
+
+def test_whitelist_helper():
+    store = Store()
+    assert not bots.is_whitelisted(store, "1")
+    bots.set_manual(store, "1", "human", "某人", "人工")
+    assert bots.is_whitelisted(store, "1")
+    assert not bots.is_whitelisted(store, "2")
+
+
 # ---------------------------------------------------------------- 人工优先
 
 def test_whitelist_beats_everything():

@@ -235,6 +235,40 @@ def verdict(result):
     return "unknown"
 
 
+def recently_checked(store, uid, now=None):
+    """便宜版节流：只读一条 kv，决定要不要去拉这个账号的消息。
+
+    放在拉消息之前调用；否则群里每来一条消息都要查一次记忆库。
+    """
+    current = float(now if now is not None else time.time())
+    uid = str(uid or "").strip()
+    if not uid or store is None:
+        return False
+    registered = _kv(store, CLASSIFICATION_KEY, {})
+    record = registered.get(uid) if isinstance(registered, dict) else None
+    if not isinstance(record, dict):
+        return False
+    status = str(record.get("status") or "")
+    if status == "confirmed":
+        known = _kv(store, _bots.KNOWN_KEY, {})
+        return isinstance(known, dict) and uid in known
+    try:
+        last_checked = float(record.get("last_checked_ts") or 0)
+    except Exception:
+        last_checked = 0.0
+    interval = COLLECT_CHECK_INTERVAL if status == "collecting" else MIN_CHECK_INTERVAL
+    if last_checked and current - last_checked < interval:
+        return True
+    if status == "suspected":
+        try:
+            next_check = float(record.get("next_check_ts") or 0)
+        except Exception:
+            next_check = 0.0
+        if current < next_check:
+            return True
+    return False
+
+
 def should_check(record, sample_count, new_count, now):
     """这时候该不该调分类器。返回 (bool, 原因)。"""
     if record:
@@ -458,5 +492,5 @@ __all__ = [
     "SUSPECT_RECHECK_SECONDS", "RECHECK_NEW_MESSAGES", "MIN_CHECK_INTERVAL",
     "COLLECT_CHECK_INTERVAL",
     "CLASSIFICATION_KEY", "clean_text", "collect_texts", "sample_block",
-    "low_information", "should_check", "verdict", "observe",
+    "low_information", "recently_checked", "should_check", "verdict", "observe",
 ]

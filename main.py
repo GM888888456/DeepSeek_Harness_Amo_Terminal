@@ -1473,6 +1473,22 @@ class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, Repl
                 from amo_core.bots import is_bot as _is_bot  # type: ignore
             if _is_bot(uid, name, store=self.db):
                 return False
+            try:
+                from .amo_core.bots import is_whitelisted as _is_whitelisted
+            except ImportError:
+                from amo_core.bots import is_whitelisted as _is_whitelisted  # type: ignore
+            if _is_whitelisted(self.db, uid):
+                return False
+        except Exception:
+            pass
+        # 便宜节流：先看 kv，再决定要不要去记忆库拉这个账号的消息
+        try:
+            try:
+                from .amo_core.botstyle import recently_checked as _recently_checked
+            except ImportError:
+                from amo_core.botstyle import recently_checked as _recently_checked  # type: ignore
+            if _recently_checked(self.db, uid):
+                return False
         except Exception:
             pass
         inflight = getattr(self, "_bot_probe_inflight", None)

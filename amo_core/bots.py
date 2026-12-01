@@ -94,6 +94,12 @@ def is_bot(uid="", name="", extra=None, store=None, text=""):
     return False
 
 
+def is_whitelisted(store, uid=""):
+    """人工确认真人：连 BOT_IDS 都不认，探针也不用跑。"""
+    uid = _uid(uid)
+    return bool(uid and store is not None and uid in _dict(store, WHITELIST_KEY))
+
+
 def bot_name(uid="", name=""):
     uid = _uid(uid)
     if uid in BOT_IDS:
@@ -226,5 +232,5 @@ def _iso(ts):
 
 
 __all__ = ["BOT_IDS", "KNOWN_KEY", "WHITELIST_KEY", "BLACKLIST_KEY",
-           "is_bot", "bot_name", "tag", "roster_text", "rule_line",
+           "is_bot", "is_whitelisted", "bot_name", "tag", "roster_text", "rule_line",
            "looks_like_bot_message", "remember", "set_manual", "manual_lists"]
