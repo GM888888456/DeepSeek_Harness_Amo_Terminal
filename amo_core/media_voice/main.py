@@ -1025,15 +1025,11 @@ class SpeechSoundPlugin(Star):
         所以发送前钩子里经常读不到文字；兜底只能靠这里留的这份。
         """
         try:
-            text = str(getattr(resp, "completion_text", "") or "").strip()
-            if not text:
-                chain = getattr(resp, "result_chain", None)
-                pieces = []
-                for comp in (getattr(chain, "chain", None) or []):
-                    value = getattr(comp, "text", None)
-                    if value:
-                        pieces.append(str(value))
-                text = "".join(pieces).strip()
+            try:
+                from ..response_content import extract_user_visible_content as _visible
+            except Exception:
+                from response_content import extract_user_visible_content as _visible  # type: ignore
+            text = _visible(resp)
             if not text:
                 return
             key = str(id(event))

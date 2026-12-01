@@ -384,7 +384,11 @@ class LLMService:
             return ""
 
         self.p._record_tokens(kind, provider, response)
-        text = str(getattr(response, "completion_text", "") or "").strip()
+        try:
+            from .response_content import extract_user_visible_content as _visible
+        except Exception:
+            from response_content import extract_user_visible_content as _visible  # type: ignore
+        text = _visible(response)
         if is_llm_error_response and is_llm_error_response(text):
             return ""
         return text

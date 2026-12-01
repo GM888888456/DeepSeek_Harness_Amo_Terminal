@@ -948,6 +948,27 @@
       render(data);
     }
 
+    /* 心相/七情六欲 5 秒一刷：整页 status 一分钟才拉一次，而且是重接口。
+       这里只打轻接口，把三张雷达、心相摘要行和生理行补上。 */
+    async function loadMental() {
+      const res = await call("mental");
+      let payload = res;
+      for (let i = 0; i < 3; i += 1) {
+        if (payload && typeof payload === "object" && payload.data !== undefined
+            && (payload.code === 0 || payload.status === "ok")) {
+          payload = payload.data;
+        } else { break; }
+      }
+      if (!payload || typeof payload !== "object") return;
+      lastData = lastData || {};
+      const mental = payload.mental || {};
+      if (mental && mental.scores) lastData.mental = mental;
+      if (payload.heartflow && Object.keys(payload.heartflow).length) lastData.heartflow = payload.heartflow;
+      renderHeartflow(lastData.heartflow || {});
+      const line = document.getElementById("mentalLine");
+      if (line && mental.summary) line.textContent = "心相：" + mental.summary;
+    }
+
     function render(data) {
       const time = data.time || "";
       document.getElementById("clock").textContent = time;
@@ -1690,10 +1711,14 @@
     }
 
     /* 心相 / 七情 / 六欲 三张图并排（仪表盘），数值只能由事件驱动，面板改不了 */
-    const MENTAL_STATES = ["平静", "愉悦", "兴奋", "低落", "烦躁", "紧张", "依恋", "疏离"];
-    const MENTAL_CN = MENTAL_STATES.reduce((acc, key) => { acc[key] = key; return acc; }, {});
+    /* 心相雷达画连续量：8 个离散状态的分数除当前状态外几乎恒为 0，
+       画出来是一张死图；愉悦/压力这些轴每句话都会动、又会随时间衰减，
+       才看得出「实时」。状态名仍由 radarMentalCap + hero 显示。 */
+    const MENTAL_AXES = [
+      ["valence", "愉悦"], ["arousal", "激活"], ["attachment", "依恋"], ["stress", "压力"],
+      ["energy", "精力"], ["tension", "张力"], ["trust", "信任"], ["security", "安全"],
+    ];
     let radarValues = {};
-    let mentalScores = {};
 
     function topOf(labels, values) {
       let name = "", best = -1;
@@ -1771,11 +1796,15 @@
     }
 
     function drawRadarNow() {
-      const mentalValues = {};
-      MENTAL_STATES.forEach((key) => {
-        mentalValues[key] = Math.max(0, Math.min(100, Math.round(Number(mentalScores[key] || 0) * 100)));
+      const mental = (lastData && lastData.mental) || {};
+      const axes = mental.axes || {};
+      const axisKeys = MENTAL_AXES.map((item) => item[0]);
+      const axisLabels = MENTAL_AXES.reduce((acc, item) => { acc[item[0]] = item[1]; return acc; }, {});
+      const axisValues = {};
+      axisKeys.forEach((key) => {
+        axisValues[key] = Math.max(0, Math.min(100, Math.round(Number(axes[key] || 0) * 100)));
       });
-      drawRadar("radarMental", MENTAL_STATES.slice(), MENTAL_CN, mentalValues);
+      drawRadar("radarMental", axisKeys, axisLabels, axisValues);
       drawRadar("radarEmotion", Object.keys(EMOTION_CN), EMOTION_CN, radarValues);
       drawRadar("radarDesire", Object.keys(DESIRE_CN), DESIRE_CN, radarValues);
     }
@@ -1802,8 +1831,6 @@
     function renderHeartflow(hf) {
       const values = hf || {};
       radarValues = values;
-      const mental = (lastData && lastData.mental) || {};
-      mentalScores = (mental.scores && typeof mental.scores === "object") ? mental.scores : mentalScores;
       renderHero();
       const physioEl = document.getElementById("physioLine");
       if (physioEl) {
@@ -2904,6 +2931,13 @@ const QQ_GROUP_URL = "http://qm.qq.com/cgi-bin/qm/qr?_wv=1027&group_code=1000000
     }
     setTimeout(() => boot(0), 400);
     setInterval(() => { load().catch(() => {}); }, 60000);
+    // 情绪要看得见在动：轻接口 5 秒一次，页面在后台时不打。
+    setInterval(() => {
+      if (document.visibilityState === "hidden") return;
+      const statusPanel = document.getElementById("tab-status");
+      if (statusPanel && statusPanel.hidden) return;
+      loadMental().catch(() => {});
+    }, 5000);
   </script>
 <script>
 (function () {

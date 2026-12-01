@@ -604,6 +604,8 @@ class WebApiMixin:
         try:
             if name in ("", "index", "status", "get_status"):
                 return await self.api_get_status()
+            if name in ("mental", "mind"):
+                return await self.api_mental()
             if name in ("profiles", "profile_list"):
                 return await self.api_profiles()
             if name in ("profile_delete", "delete_profile"):
@@ -636,6 +638,27 @@ class WebApiMixin:
         except Exception as exc:
             logger.error("[amo] Web API %s 异常: %s" % (name, exc))
             return {"code": 1, "msg": str(exc)}
+
+    async def api_mental(self):
+        """面板 5 秒轮询用的轻接口：只给心相 / 七情六欲，不碰天气和日程。
+
+        状态页原来整页 60 秒才拉一次 status，天气、日程、记忆条数这些重活全在
+        里面；情绪要「实时」，就只能单开一条便宜的路。
+        """
+        await self._ensure_ready()
+        mental = {}
+        try:
+            mental = self.state.mental_snapshot() or {}
+        except Exception as exc:
+            logger.debug("[amo] 心相快照跳过: %s" % exc)
+        heartflow = {}
+        try:
+            engine = getattr(self, "feelings", None)
+            if engine is not None:
+                heartflow = dict(engine.values() or {})
+        except Exception as exc:
+            logger.debug("[amo] 七情六欲快照跳过: %s" % exc)
+        return {"code": 0, "data": {"mental": mental, "heartflow": heartflow}}
 
     async def api_status(self):
         await self._ensure_ready()
@@ -1210,6 +1233,7 @@ class WebApiMixin:
             logger.warning("[amo] 清理旧 Web API 路由失败（插件重载后如遇 closed database，请完整重启）: %s" % exc)
         routes = [
             ("/status", self.api_status, ["GET"]),
+            ("/mental", self.api_mental, ["GET"]),
             ("/bills", self.api_bills, ["GET"]),
             ("/owned", self.api_owned, ["GET", "POST"]),
             ("/records", self.api_records, ["GET", "POST"]),

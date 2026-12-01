@@ -1872,7 +1872,7 @@ class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, Repl
             # 2026-11-26：他说话了 → 社交欲掉、被在意感涨
             try:
                 # 2026-12-01：他这句话让心相动一下（以前只有"被打扰"才会动）
-                self.affect_on_message(event, raw_text)
+                self.state.affect_on_message(event, raw_text)
             except Exception as _aff_exc:
                 logger.debug("[amo] 心相摄入失败: %s" % _aff_exc)
             try:
@@ -2764,6 +2764,15 @@ class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, Repl
         if hits:
             logger.info("[amo] 🧽 送模型前洗掉 %d 段 SPEAK 协议行" % hits)
 
+    @staticmethod
+    def _visible_text(resp):
+        """只取用户可见正文；reasoning 通道一律不读（见 amo_core/response_content.py）。"""
+        try:
+            from .amo_core.response_content import extract_user_visible_content
+        except Exception:
+            from amo_core.response_content import extract_user_visible_content  # type: ignore
+        return extract_user_visible_content(resp)
+
     def _flatten_self_history(self, req):
         """她自己以前的回复只留最近 2 条原文，更早的压成一句。
 
@@ -2776,12 +2785,18 @@ class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, Repl
             return
 
         def _short(t):
+            """旧回复压成一句中性自述。
+
+            2026-12-02：以前写成「（上一轮说过：…）」，模型把这句当自己的口癖，
+            开始在正文里回「（这是他俩的话茬…）」这类旁白。改成无括号的中性前缀，
+            不再给它示范旁白格式。
+            """
             t = str(t or "").strip()
             if not t:
                 return t
             if len(t) > 6:
-                return "（上一轮说过：" + t[:6] + "…）"
-            return "（上一轮说过：" + t + "）"
+                return "上一条我说过：" + t[:6] + "…"
+            return "上一条我说过：" + t
 
         try:
             idx = [i for i, m in enumerate(ctxs)
@@ -2794,7 +2809,7 @@ class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, Repl
                 m = ctxs[i]
                 c = m.get("content")
                 if isinstance(c, str):
-                    if c.strip() and not c.startswith("（上一轮说过"):
+                    if c.strip() and not c.startswith(("（上一轮说过", "上一条我说过：")):
                         m["content"] = _short(c)
                         cut += 1
                 elif isinstance(c, list):
@@ -2802,7 +2817,7 @@ class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, Repl
                         if not isinstance(part, dict) or part.get("type") != "text":
                             continue
                         old = part.get("text") or ""
-                        if old.strip() and not old.startswith("（上一轮说过"):
+                        if old.strip() and not old.startswith(("（上一轮说过", "上一条我说过：")):
                             part["text"] = _short(old)
                             cut += 1
                         break
@@ -3090,12 +3105,7 @@ class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, Repl
             except Exception:
                 from context_state import ContextStateManager as _CSMgr
             _sender_id = str(getattr(event, 'unified_msg_origin', '') or getattr(event, 'sender_id', '') or 'default')
-            _reply_text = ""
-            for _attr in ("completion_text", "text", "content"):
-                _v = getattr(resp, _attr, None)
-                if isinstance(_v, str) and _v.strip():
-                    _reply_text = _v
-                    break
+            _reply_text = self._visible_text(resp)
             if _reply_text:
                 _CSMgr.get_instance().check_semantic_conflict(_sender_id, _reply_text)
         except Exception as _chk_exc:
@@ -3108,12 +3118,7 @@ class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, Repl
                 from .text_clean import strip_speak_protocol as _sst
             except Exception:
                 from text_clean import strip_speak_protocol as _sst  # type: ignore
-            _raw = ""
-            for _attr in ("completion_text", "text", "content"):
-                _v = getattr(resp, _attr, None)
-                if isinstance(_v, str) and _v.strip():
-                    _raw = _v
-                    break
+            _raw = self._visible_text(resp)
             if _raw:
                 _body, _speak_dec = _sst(_raw)
                 if _body != _raw:
@@ -3168,6 +3173,21 @@ class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, Repl
                         _san_group_t = not bool(event.is_private_chat())
                     except Exception:
                         _san_group_t = True
+                    _ambient_tool = False
+                    try:
+                        try:
+                            from .amo_core.response_content import (
+                                is_ambient_group_turn as _amb_t,
+                                should_drop_internal_note as _drop_note_t,
+                            )
+                        except Exception:
+                            from amo_core.response_content import (  # type: ignore
+                                is_ambient_group_turn as _amb_t,
+                                should_drop_internal_note as _drop_note_t,
+                            )
+                        _ambient_tool = _amb_t(event)
+                    except Exception:
+                        _ambient_tool = False
                     _kept2 = []
                     for _m2 in _kept:
                         if isinstance(_m2, dict) and isinstance(_m2.get("text"), str):
@@ -3178,6 +3198,10 @@ class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, Repl
                                                   "、".join(_i2.get("hits") or []) or "-",
                                                   len(_s2)))
                             if not _s2.strip():
+                                continue
+                            if _ambient_tool and _drop_note_t(_s2, ambient_group_turn=True):
+                                logger.info("[amo] 工具消息是群聊旁白，判内部推理不发：%s"
+                                            % truncate(_s2, 30))
                                 continue
                             _m2["text"] = _s2
                         _kept2.append(_m2)
@@ -3192,12 +3216,7 @@ class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, Repl
         try:
             import re as _re_d
             import asyncio as _aio
-            _raw2 = ""
-            for _attr in ("completion_text", "text", "content"):
-                _v2 = getattr(resp, _attr, None)
-                if isinstance(_v2, str) and _v2.strip():
-                    _raw2 = _v2
-                    break
+            _raw2 = self._visible_text(resp)
             if _raw2:
                 _jobs, _trades = [], []
                 for _m in _re_d.finditer(
@@ -3357,12 +3376,7 @@ class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, Repl
                     logger.info("[amo] 已隔离 reasoning 字段：%s" % "、".join(_rsn_cleared))
             except Exception as _rsn_resp_exc:
                 logger.debug("[amo] reasoning 字段隔离失败: %s" % _rsn_resp_exc)
-            _san_raw = ""
-            for _san_attr in ("completion_text", "text", "content"):
-                _san_v = getattr(resp, _san_attr, None)
-                if isinstance(_san_v, str) and _san_v.strip():
-                    _san_raw = _san_v
-                    break
+            _san_raw = self._visible_text(resp)
             if _san_raw:
                 _san_clean, _san_info = _sanitize_reply(_san_raw, group=_san_group)
                 if _san_clean != _san_raw:
@@ -3652,6 +3666,30 @@ class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, Repl
                 _keep_comp = [c for c in result.chain if not isinstance(c, Comp.Plain)]
                 result.chain = _keep_comp + ([Comp.Plain(text)] if text else [])
                 logger.info("[amo] 发送前剥掉协议行，剩 %d 字" % len(text))
+            # 2026-12-02（V3.1）：群聊、没点她名的轮次里，整条回复只有一个括号块
+            # ＝她在写内心旁白/判断，不是对谁说话。判 INTERNAL_REASONING，不发。
+            # 私聊 / 点名 / 括号外还有正文 → 照发，正常 RP 不动。
+            try:
+                try:
+                    from .amo_core.response_content import (
+                        is_ambient_group_turn as _ambient_turn,
+                        should_drop_internal_note as _drop_note,
+                    )
+                except Exception:
+                    from amo_core.response_content import (  # type: ignore
+                        is_ambient_group_turn as _ambient_turn,
+                        should_drop_internal_note as _drop_note,
+                    )
+                if _ambient_turn(event) and _drop_note(text, ambient_group_turn=True):
+                    logger.info("[amo] 群聊旁白判为内部推理，不发：%s" % truncate(text, 40))
+                    try:
+                        event.set_extra("amo_llm_blocked", True)
+                    except Exception:
+                        pass
+                    result.chain = []
+                    return
+            except Exception as _note_exc:
+                logger.debug("[amo] 旁白闸门失败: %s" % _note_exc)
             # 输出卫生：模型偶尔不调 amo_speak，直接把 <astrbot_speak text="…"> 写进正文。
             # 标签一个字都不能发出去（群里就是一串代码）；剩下正文照发，只剩标签时
             # 用标签里那句当正文。要念的那句留给语音插件（它读 event.amo_voice_text）。

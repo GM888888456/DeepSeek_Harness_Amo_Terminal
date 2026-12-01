@@ -371,6 +371,17 @@ class HumanState:
         ("撒娇", ("抱抱", "亲亲", "想你", "贴贴", "要你陪", "陪我")),
     )
 
+    #: 同一句话落在旧七情六欲上的增量（0~100 刻度）。
+    #: 心相走 IMPACTS，旧引擎走这张表；面板上「七情 / 六欲」两张雷达读的就是旧
+    #: 引擎，不给它喂事件，它就永远停在衰减地板 28 分。
+    AFFECT_LEGACY = {
+        "被凶": {"anger": 6.0, "sadness": 2.0, "joy": -4.0, "fear": 2.0},
+        "被夸": {"joy": 6.0, "surprise": 1.5, "love": 1.0},
+        "被关心": {"joy": 3.5, "love": 4.0, "sadness": -1.0},
+        "撒娇": {"love": 4.0, "joy": 2.0},
+        "陪聊": {"joy": 2.0, "love": 1.0},
+    }
+
     def affect_event(self, text):
         """一句话是哪种情绪事件（纯函数，测试和主链共用）。"""
         value = str(text or "").strip()
@@ -417,6 +428,17 @@ class HumanState:
         if ms is not None:
             logger.debug("[amo] 心相摄入事件 %s（权重 %.1f）：%s"
                          % (name, weight, str(text or "")[:24]))
+
+        # 2026-12-01（用户口径：情绪面板一直不动）：这条链以前只写心相，旧引擎
+        # 一个事件都收不到。直接推旧引擎，不走 feel_bump，免得又回头二次灌心相。
+        try:
+            engine = self.feelings_obj()
+            legacy = self.AFFECT_LEGACY.get(name) if engine is not None else None
+            if legacy:
+                engine.bump({dim: value * weight for dim, value in legacy.items()},
+                            note=str(text or "")[:20])
+        except Exception as exc:
+            logger.debug("[amo] 七情六欲摄入失败: %s" % exc)
 
     def mental_apply(self, event, weight=1.0):
         """把一件事记进心相（被凶/被夸/饿了……）。"""

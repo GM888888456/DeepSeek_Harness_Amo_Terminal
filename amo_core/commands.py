@@ -469,7 +469,11 @@ class CommandMixin:
                 # AstrBot 4.29.4：不传就是 0，会被兜成 1 还打 WARN；这里显式给 2
                 request_max_retries=2,
                 prompt=prompt, image_urls=["base64://" + b64])
-            text = (getattr(resp, "completion_text", "") or "").strip()
+            try:
+                from .response_content import extract_user_visible_content as _visible
+            except Exception:
+                from response_content import extract_user_visible_content as _visible  # type: ignore
+            text = _visible(resp)
             tags = [t for t in emoji_lib.ALL_TAGS if t in text]
             if tags:
                 emoji_lib.set_tags(root, path, tags)
