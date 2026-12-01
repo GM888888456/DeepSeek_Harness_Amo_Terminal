@@ -244,7 +244,7 @@ def test_event_does_not_touch_current_state():
     assert out["actions"].get("new_event") == 1
     assert store(plugin).get("u1", "employment", "status")["value"] == "employed"
     assert plugin.events and "2026-11-20" in plugin.events[-1]["content"]
-    assert plugin.events[-1]["kind"] == "event"
+    assert plugin.events[-1]["kind"] == "history_event"
 
 
 def test_history_is_not_keyword_filtered_or_marked_superseded():

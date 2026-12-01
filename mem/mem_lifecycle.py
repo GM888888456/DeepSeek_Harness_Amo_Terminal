@@ -29,6 +29,7 @@ EVENT_KINDS = frozenset({
 CORE_KINDS = frozenset({
     "relationship", "relation", "asset", "finance_core", "profile", "preference",
     "identity", "bot_id", "daily_look", "city", "habit", "pinned",
+    "history_event",
 })
 
 #: 两段策略（天）。改这里就改了全部行为。

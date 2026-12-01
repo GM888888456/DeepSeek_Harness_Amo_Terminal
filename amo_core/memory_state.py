@@ -995,10 +995,10 @@ class MemoryStateMixin:
         content = "【事件】%s %s" % (when, text)
         writer = getattr(self, "_write_memory_checked", None)
         if callable(writer):
-            await writer(uid, content, kind="event", tier=1)
+            await writer(uid, content, kind="history_event", tier=1)
         else:
             await self._data_call("remember", self._data_bot_id(), uid, content,
-                                  "event", 0.5, "private", "")
+                                  "history_event", 0.5, "private", "")
         return True
 
     async def _state_bootstrap(self):
