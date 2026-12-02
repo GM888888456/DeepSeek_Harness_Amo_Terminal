@@ -17,6 +17,12 @@ from typing import Any, Optional
 from .identity.identity_manager import IdentityManager
 from .identity.identity_sync import IdentitySync, QQProfileClient
 from .identity.nickname_manager import NicknameManager, NicknameResult
+from .qzone.comment_manager import CommentManager
+from .qzone.feed_publisher import FeedPublisher
+from .qzone.feed_reader import FeedReader
+from .qzone.like_manager import LikeManager
+from .qzone.privacy_filter import PrivacyFilter
+from .qzone.qzone_adapter import QZoneAdapter
 from .storage.identity_repository import IdentityRepository
 from .storage.social_db import SocialDB
 from .storage.social_repository import SocialRepository
@@ -44,7 +50,20 @@ class SocialCore:
             min_interval=max(60.0, self.cfg_int("social_identity_sync_minutes", 30) * 60.0),
         )
         self._last_tick = 0.0
+        self._last_feed_poll = 0.0
         self._aliases_merged: dict[str, tuple] = {}
+        # QQ 空间：适配层只负责「怎么调」，业务判断在 reader/publisher/manager 里
+        self.qzone = QZoneAdapter(self._client)
+        self.privacy = PrivacyFilter(self._privacy_words())
+        self.feed_reader = FeedReader(self.qzone, self.social_repo)
+        self.publisher = FeedPublisher(self.qzone, self.social_repo,
+                                       account_id_provider=lambda: self.self_uid,
+                                       privacy=self.privacy)
+        self.likes = LikeManager(self.qzone, self.social_repo,
+                                 account_id_provider=lambda: self.self_uid)
+        self.comments = CommentManager(self.qzone, self.social_repo,
+                                       account_id_provider=lambda: self.self_uid,
+                                       privacy=self.privacy)
 
     # ---------- 配置（插件不在也给默认值，方便宿主机测试） ----------
     def _call(self, name, key, default):
@@ -196,6 +215,11 @@ class SocialCore:
         # 两个混在一起会让「你是谁」那行自相矛盾。
         return result
 
+    def _privacy_words(self) -> list[str]:
+        raw = self.cfg_str("social_privacy_extra_words", "")
+        return [item.strip() for item in str(raw or "").replace("，", ",").split(",")
+                if item.strip()]
+
     # ---------- 心跳 ----------
     async def tick(self, force=False) -> dict[str, Any]:
         if not self.enabled:
@@ -204,12 +228,26 @@ class SocialCore:
         if not force and (now - self._last_tick) < self.TICK_MIN_SECONDS:
             return {"ok": True, "action": "throttled"}
         self._last_tick = now
-        return await self.sync.sync(
+        result = await self.sync.sync(
             None,
             persona_name=self._persona_name(),
             persona_aliases=self._persona_aliases(),
             force=bool(force),
         )
+        # QQ 空间动态轮询：只读、只缓存，发不发由调度器决定（第 5 步）
+        if self.cfg_bool("social_feed_poll_enabled", True):
+            interval = max(300, self.cfg_int("social_feed_poll_minutes", 20) * 60)
+            if force or (time.time() - self._last_feed_poll) >= interval:
+                polled = await self.feed_reader.poll(count=5)
+                result["qzone"] = polled
+                # 只有成功才排下一次；失败 5 分钟后重试。
+                # 启动瞬间反向 WS 还没连上，第一次几乎必然 ApiNotAvailable，
+                # 以前失败也把时钟推到 20 分钟后，等于半天看不到一次。
+                if polled.get("ok"):
+                    self._last_feed_poll = time.time()
+                else:
+                    self._last_feed_poll = time.time() - interval + 300
+        return result
 
     def snapshot(self) -> dict[str, Any]:
         uid = self.self_uid
