@@ -11,6 +11,8 @@ from .alias_manager import AliasManager
 from .identity_events import EVENT_IDENTITY_CHANGED, IdentityChanged, IdentityEventBus
 from .identity_manager import IdentityManager
 from .identity_resolver import IdentityMatch, IdentityResolver
+from .identity_sync import IdentitySync, QQProfileClient
+from .nickname_manager import NicknameManager, NicknameResult
 
 __all__ = [
     "AliasManager",
@@ -20,4 +22,8 @@ __all__ = [
     "IdentityChanged",
     "IdentityEventBus",
     "EVENT_IDENTITY_CHANGED",
+    "NicknameManager",
+    "NicknameResult",
+    "IdentitySync",
+    "QQProfileClient",
 ]

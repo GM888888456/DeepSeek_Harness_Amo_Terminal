@@ -93,6 +93,7 @@ class IdentityChange:
     event_id: Optional[int] = None
     status: str = STATUS_DONE
     reason: str = ""
+    account_id: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -391,6 +392,7 @@ class IdentityRepository:
                     new_nickname=str(event.get("new_value") or ""),
                     identity_version=int(identity.get("identity_version") or 1),
                     event_id=event_id, status=STATUS_DONE, reason="already_done",
+                    account_id=account_id,
                 )
             old_nickname = str(identity.get("current_nickname") or "")
             if status == STATUS_DONE:
@@ -414,7 +416,7 @@ class IdentityRepository:
                 return IdentityChange(
                     changed=changed, old_nickname=old_nickname, new_nickname=new_nickname,
                     identity_version=version, event_id=event_id, status=STATUS_DONE,
-                    reason=str(reason or ""),
+                    reason=str(reason or ""), account_id=account_id,
                 )
             self.db.conn.execute(
                 "UPDATE amo_identity_events SET status=?, reason=?, updated_at=? WHERE id=?",
@@ -425,6 +427,7 @@ class IdentityRepository:
                 new_nickname=str(event.get("new_value") or ""),
                 identity_version=int(identity.get("identity_version") or 1),
                 event_id=event_id, status=status, reason=str(reason or ""),
+                account_id=account_id,
             )
 
     def apply_external_change(self, account_id, new_nickname, *, source="qq_profile",

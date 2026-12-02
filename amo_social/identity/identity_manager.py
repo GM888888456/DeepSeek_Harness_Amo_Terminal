@@ -119,12 +119,11 @@ class IdentityManager:
 
     def emit_change(self, change: IdentityChange, *, source="", reason="") -> IdentityChange:
         """身份真的变了之后必须调：清缓存 → 通知订阅者。"""
-        self.invalidate(change.old_nickname and None or None)
         self.invalidate()
         if not getattr(change, "changed", False):
             return change
         event = IdentityChanged(
-            account_id="",
+            account_id=getattr(change, "account_id", "") or "",
             old_nickname=change.old_nickname,
             new_nickname=change.new_nickname,
             source=source,
