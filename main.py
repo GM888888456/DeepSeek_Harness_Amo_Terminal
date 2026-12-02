@@ -3152,6 +3152,51 @@ class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, Repl
         except Exception as _guard_exc:
             logger.debug("[amo] on_llm_response guard error: %s" % _guard_exc)
 
+        # 2026-12-02：错误守卫通过后、任何协议解析 / 状态写入之前，先过 Output Sanitizer。
+        # 隐藏块、系统提示、角色对话、工具 JSON 不能驱动 SPEND/指令解析，更不能进历史。
+        # 这里和出口最后一道闸门用的是同一个确定性清洗器，不调模型。
+        try:
+            try:
+                from .amo_core.output_sanitizer import sanitize as _sanitize_early, log_result as _log_san_early
+            except Exception:
+                from amo_core.output_sanitizer import sanitize as _sanitize_early, log_result as _log_san_early  # type: ignore
+            _san_group_e = True
+            try:
+                _san_group_e = not bool(event.is_private_chat())
+            except Exception:
+                _san_group_e = True
+            _san_raw_e = self._visible_text(resp)
+            if _san_raw_e:
+                _san_res_e = _sanitize_early(_san_raw_e, group=_san_group_e)
+                _log_san_early(_san_res_e, stage="llm_response")
+                if _san_res_e.blocked:
+                    try:
+                        event.set_extra("amo_llm_blocked", True)
+                    except Exception:
+                        pass
+                    for _attr_e in ("completion_text", "text", "content"):
+                        if isinstance(getattr(resp, _attr_e, None), str):
+                            setattr(resp, _attr_e, "")
+                    _res_e = getattr(resp, "result", None)
+                    if _res_e is not None and hasattr(_res_e, "chain"):
+                        try:
+                            _res_e.chain = []
+                        except Exception:
+                            pass
+                    return
+                if _san_res_e.changed:
+                    for _attr_e in ("completion_text", "text", "content"):
+                        if isinstance(getattr(resp, _attr_e, None), str):
+                            setattr(resp, _attr_e, _san_res_e.text)
+                    _res_e = getattr(resp, "result", None)
+                    if _res_e is not None and hasattr(_res_e, "chain"):
+                        try:
+                            _res_e.chain = [Comp.Plain(_san_res_e.text)] if _san_res_e.text else []
+                        except Exception:
+                            pass
+        except Exception as _san_early_exc:
+            logger.debug("[amo] 出口清洗（early）失败，沿用原文: %s" % _san_early_exc)
+
         # 语义一致性与认知冲突静默监测（约束 5：只记录冲突日志，不修改人格回复）
         try:
             try:
