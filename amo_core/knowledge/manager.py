@@ -202,7 +202,13 @@ class KnowledgeManager:
         # 备份文件名用 UTC（与库里的 UTC 毫秒对齐）；容器本身跑 UTC，
         # 但这里不依赖那个前提，免得换机器后文件名和内容对不上。
         stamp = time.strftime("%Y%m%d-%H%M%S", time.gmtime(self.clock() / 1000.0))
-        name = "knowledge-%s-%s.db" % (stamp, str(tag or "manual").replace(os.sep, "_"))
+        base_name = "knowledge-%s-%s" % (stamp, str(tag or "manual").replace(os.sep, "_"))
+        name = base_name + ".db"
+        index = 1
+        while os.path.exists(os.path.join(backups, name)):
+            # 同一秒里连着备份多次：加序号，别互相覆盖
+            index += 1
+            name = "%s-%d.db" % (base_name, index)
         target_path = os.path.join(backups, name)
         target = sqlite3.connect(target_path)
         try:
