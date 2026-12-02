@@ -49,6 +49,7 @@ __all__ = [
     "CHAT_FORMAT_NOISE",
     "strip_chat_format",
     "clean_reply",
+    "strip_invisible",
 ]
 
 POS_WORDS = ("开心", "高兴", "哈哈", "笑死", "好耶", "喜欢", "爱你", "可爱", "棒", "不错",
@@ -179,9 +180,25 @@ def strip_chat_format(text):
     value = re.sub(r"[（(]\s*[）)]", "", value)
     value = re.sub(r"[ \t]{2,}", " ", value)
     return value.strip()
+_INVISIBLE_RE = re.compile("[\u200b-\u200f\u2060\ufeff\u00ad\u180e]")
+
+
+def strip_invisible(text: str) -> str:
+    """剔掉零宽字符（U+200B~200F / U+2060 / U+FEFF / 软连字符）。
+
+    2026-12-02：模型偶尔整条只吐一串零宽字符，QQ 里显示成一个空白气泡。
+    Python 的 ``strip()`` 不认这些字符（``'\u200b'.isspace()`` 是 False），
+    所以必须在出口单独剔，剔空了当空消息不发。
+    """
+    if not text:
+        return ""
+    return _INVISIBLE_RE.sub("", str(text))
+
+
 def clean_reply(text, limit=300):
     if not text:
         return ""
+    text = strip_invisible(text)
     text = strip_action_library_leak(str(text).strip())
     text = strip_chat_format(text)
     text = strip_pseudo_tags(text)

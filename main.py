@@ -3784,6 +3784,12 @@ class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, Repl
             except Exception as _act_exc:
                 logger.debug("[amo] 动作库泄露检测异常: %s" % _act_exc)
 
+            # 2026-12-02：整条只有零宽字符时，strip() 判不出来，会发成一个空白气泡。
+            _inv_text = strip_invisible(text)
+            if _inv_text != text:
+                logger.info("[amo] 去掉不可见字符：%d 字 -> %d 字"
+                            % (len(text), len(_inv_text)))
+                text = _inv_text
             _clean_text = strip_pseudo_tags(text)
             if _clean_text != text:
                 logger.debug("[amo] 剥掉工具调用标记：%s -> %s"
@@ -4181,7 +4187,7 @@ class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, Repl
                     _new = str(_new or "").strip()
                     for _ch in ("「", "」", "『", "』", '"', "'", " "):
                         _new = _new.strip(_ch)
-                    _new = self._call_name_scrub(_new)
+                    _new = self._call_name_scrub(strip_invisible(_new))
                     # 2026-11-27：光靠 check_broken/is_vague 收不住——重写把她的一句
                     # 人话换成了第三人称小说旁白（「…她刚刷完牙，对面镜子里的『早』字还亮晶晶」），
                     # 还照样通过。这里补一道「像不像她当场说的话」的验收，不合格一律用原文。
