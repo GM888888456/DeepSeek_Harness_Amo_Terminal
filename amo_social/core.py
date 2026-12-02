@@ -53,6 +53,7 @@ class SocialCore:
         )
         self._last_tick = 0.0
         self._last_feed_poll = 0.0
+        self._account_id = ""
         self._aliases_merged: dict[str, tuple] = {}
         # QQ 空间：适配层只负责「怎么调」，业务判断在 reader/publisher/manager 里
         self.qzone = QZoneAdapter(self._client)
@@ -106,7 +107,17 @@ class SocialCore:
                 value = ""
             if value:
                 return value
-        return ""
+        if self._account_id:
+            return self._account_id
+        # 刚重启、还没有消息进来时（插件属性为空），用身份库里唯一的账号兜底，
+        # 否则空间轮询和对账会因为「不知道自己是谁」永远 no_account。
+        try:
+            rows = self.db.query("SELECT account_id FROM amo_identity ORDER BY id ASC LIMIT 2")
+            if len(rows) == 1:
+                self._account_id = str(rows[0].get("account_id") or "")
+        except Exception:
+            self._account_id = ""
+        return self._account_id
 
     def _persona_name(self) -> str:
         for attr in ("persona_name", "bot_name"):
@@ -223,6 +234,7 @@ class SocialCore:
     async def _llm_call(self, kind, system, prompt) -> str:
         llm = getattr(self.plugin, "llm", None)
         if llm is None or not callable(getattr(llm, "chat_raw", None)):
+            logger.warning("[social] 决策模型不可用（plugin.llm.chat_raw 不存在）")
             return ""
         umo = str(getattr(self.plugin, "_last_umo", "") or "")
         return await llm.chat_raw(umo, system, prompt, kind=kind)
@@ -309,6 +321,8 @@ class SocialCore:
             persona_aliases=self._persona_aliases(),
             force=bool(force),
         )
+        if result.get("account_id"):
+            self._account_id = str(result.get("account_id") or "")
         # QQ 空间动态轮询：只读、只缓存，发不发由调度器决定（第 5 步）
         if self.cfg_bool("social_feed_poll_enabled", True):
             interval = max(300, self.cfg_int("social_feed_poll_minutes", 20) * 60)

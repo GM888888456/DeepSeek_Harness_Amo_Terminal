@@ -146,6 +146,13 @@ class SocialCoreTest(unittest.IsolatedAsyncioTestCase):
         resolved = await self.core._client()
         self.assertIs(resolved, client)
 
+    async def test_self_uid_falls_back_to_identity_db(self):
+        await self.core.tick(force=True)
+        self.plugin._social_self_uid = ""
+        self.plugin._self_nickname_uid = ""
+        self.core._account_id = ""
+        self.assertEqual(self.core.self_uid, ACCOUNT)
+
     def test_parse_rename_request(self):
         cases = {
             "改名叫沫沫": "沫沫",

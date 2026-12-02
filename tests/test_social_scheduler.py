@@ -175,6 +175,17 @@ class SchedulerTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([c for c in self.bot.calls if c[0] == "comment_qzone"][0][1]["content"],
                          "这晚霞真好看")
 
+    async def test_advertisement_feed_is_skipped_without_model(self):
+        await self.bootstrap()
+        self.core.social_repo.upsert_feed({
+            "external_feed_id": "advertisement_outlink_0", "uin": "", "nickname": "",
+            "tid": "", "content": "广告 关闭 高爆传奇", "published_ts": int(time.time()),
+        })
+        self.core.decision = FakeDecision(interact=Decision("like", "", "手滑", 0.99))
+        result = await self.core.scheduler.tick()
+        self.assertEqual(result["interactions"][0]["skipped"], "ad_or_empty")
+        self.assertEqual([c for c in self.bot.calls if c[0] == "like_qzone"], [])
+
     async def test_own_feed_is_skipped(self):
         await self.bootstrap()
         self.core.social_repo.upsert_feed({

@@ -47,6 +47,9 @@ class SocialScheduler:
         if now - self._last_nickname_check >= 6 * 3600:
             self._last_nickname_check = now
             result["nickname"] = await self._maybe_rename()
+        if result:
+            # 每一轮真正做了判断才记一行，方便排「它到底跑没跑」
+            logger.info("[social] 调度：%s", str(result)[:400])
         return result
 
     # ---------- 小工具 ----------
@@ -110,6 +113,11 @@ class SocialScheduler:
         for row in self.repo.unhandled_feeds(limit=3):
             key = str(row.get("external_feed_id") or "")
             try:
+                if (not str(row.get("uin") or "")
+                        or key.startswith("advertisement")):
+                    # 广告位/空账号：不值得花一次模型调用
+                    out.append({"feed": key, "skipped": "ad_or_empty"})
+                    continue
                 if str(row.get("uin") or "") == account:
                     out.append({"feed": key, "skipped": "own_feed"})
                     continue
