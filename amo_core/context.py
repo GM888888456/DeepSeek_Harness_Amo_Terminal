@@ -699,6 +699,16 @@ class ContextMixin:
         # 2026-12-01：行为规则只从 core_rules 取一份；这里只写身份/关系事实。
         _call_name = self._call_name_of_him(alias)
         _pet_names = self._pet_names_of_me(uid)
+        # 2026-12-02：群里别人喊他全名，她跟着喊了。名字从档案取，规则在 core_rules。
+        _his_name = _his_call = ""
+        if is_group:
+            try:
+                _his_all, _his_calls = self._lover_name_tiers()
+            except Exception:
+                _his_all, _his_calls = ([], [])
+            if _his_all:
+                _his_name = min(_his_all, key=len)
+                _his_call = "、".join(_his_calls)
         parts = [
             *([_world_state] if _world_state else []),
             *([_draw_live_line] if _draw_live_line else []),
@@ -711,6 +721,7 @@ class ContextMixin:
             *_core_parts(
                 name=self_name, call_name=_call_name, pet_names=_pet_names,
                 group=is_group, sender=sender_nick,
+                his_name=_his_name, his_call=_his_call,
             ),
             # 2026-11-23 20:08：「我和小澜什么关系」她答不上来，其实档案里就是「熟识」。
             *(

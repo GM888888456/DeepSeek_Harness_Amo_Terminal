@@ -143,6 +143,9 @@ class ReplyMixin:
                 pet_names=self._pet_names_of_me(uid),
                 group=bool(group),
                 sender=sender_nick,
+                his_name=(min(self._lover_name_tiers()[0], key=len)
+                          if (group and self._lover_name_tiers()[0]) else ""),
+                his_call="、".join(self._lover_name_tiers()[1]) if group else "",
             ),
         ]
         if world and not str(world).startswith("还没有生成"):

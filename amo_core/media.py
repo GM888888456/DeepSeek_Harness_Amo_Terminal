@@ -65,6 +65,28 @@ SELF_LEAK_RE = re.compile(
     r"(?:deepseek|openai|anthropic|claude|gpt|gemini|qwen|智谱|通义|豆包|kimi)",
     re.I,
 )
+# 2026-12-02：模型把自己当成 Claude / Claude Code（中转把人格顶掉时的典型输出）。
+# 只认「说她自己是什么」的句子，聊天里正常提到厂商名不受影响。
+IDENTITY_LEAK_RE = re.compile(
+    r"我是\s*(?:Claude|ChatGPT|GPT|DeepSeek|Gemini|Anthropic|AI\s*助手|人工智能助手|语言模型|大模型)"
+    r"|Claude\s*Code[^。！？\n]{0,10}(?:命令行|官方)"
+    r"|Anthropic\s*官方"
+    r"|(?:Anthropic|Claude)\s*(?:官方)?\s*的?\s*命令行工具"
+    r"|(?:AI|人工智能)\s*(?:助手|模型)[，,、\s]{0,3}不能(?:假扮|扮演|冒充)"
+    r"|不能(?:假扮|冒充)(?:真实|真人|现实)"
+    r"|作为(?:一个|个)?\s*(?:AI|人工智能|语言模型|大模型)",
+    re.I,
+)
+
+
+def looks_like_identity_leak(text):
+    """她是不是在报自己的模型身份（Claude Code / Claude / AI 助手）。"""
+    raw = str(text or "")
+    if not raw.strip():
+        return False
+    return bool(IDENTITY_LEAK_RE.search(raw))
+
+
 LEAK_DEFLECTS = (
     "这个啊，不聊。",
     "问点别的吧。",
@@ -209,6 +231,10 @@ class MediaMixin:
 
     async def _send_to_umo(self, umo, text, quote_id=None, group=False):
         text = clean_reply(text, self.cfg_int("max_reply_chars", 220))
+        if looks_like_identity_leak(text):
+            # 主动消息宁可不发，也不要发「我是 Claude Code」给用户
+            logger.info("[amo] 主动消息是模型自曝身份，这条不发: %s" % text[:60])
+            return False
         if looks_like_model_leak(text):
             text = leak_deflect_text()
         if not text or not umo:
@@ -667,6 +693,8 @@ __all__ = [
     "LEAK_DEFLECTS",
     "leak_deflect_text",
     "looks_like_model_leak",
+    "IDENTITY_LEAK_RE",
+    "looks_like_identity_leak",
     "MediaMixin",
     "AmoImageEngine",
 ]

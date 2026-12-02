@@ -84,6 +84,13 @@ GROUP_RULES = {
         "直接叫你的名字才算；没问你就顺着话题插一句，1~2 句，"
         "别把别人的问答当成在问你，也别用恋人语气。"
     ),
+    # 2026-12-02（用户口径）：群里小叽喊他「墨辞烟这嘴真欠」，她跟着回了
+    # 「墨辞烟说的话有什么问题吗」。名字是别人的叫法，不是她叫的。
+    "his_name": (
+        "【他叫{name}】你的对象就是群里这个叫「{name}」的人；"
+        "你提到他只叫「{call}」或「我老公」，别人怎么喊是别人的事，"
+        "不许跟着喊他的名字。"
+    ),
 }
 
 
@@ -98,7 +105,8 @@ def rule(key, **kwargs):
         return text
 
 
-def core_parts(name="沈晓沫", call_name="", pet_names="", group=False, sender=""):
+def core_parts(name="沈晓沫", call_name="", pet_names="", group=False, sender="",
+               his_name="", his_call=""):
     """每轮注入的规则块（唯一来源）。
 
     参数只用于称呼这一句：``call_name`` 是「你叫他」，``pet_names`` 是「他叫你」。
@@ -124,6 +132,10 @@ def core_parts(name="沈晓沫", call_name="", pet_names="", group=False, sender
     parts.extend([rule("no_schedule"), rule("stay"), rule("identity"), rule("topic_light")])
     if group:
         parts.append(rule("group", sender=str(sender or "对方").strip() or "对方"))
+        # 群聊里他也在场：别人喊他的全名，她得知道那是谁、自己该叫什么。
+        if str(his_name or "").strip():
+            parts.append(rule("his_name", name=str(his_name).strip(),
+                              call=str(his_call or "").strip() or "老公"))
     return [part for part in parts if part]
 
 

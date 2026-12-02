@@ -725,6 +725,15 @@ class MiscMixin:
         except Exception:
             act = ""
         sys_p = "你在给他发消息。短句、口语，一两句，不解释你在想什么，不要问他在不在。"
+        # 2026-12-02：这里以前只送这一行系统提示，整篇人格没进请求，
+        # 裸模型就按 Claude 自己的身份回话（07:02「我不太能这样做。我是Claude…」）。
+        try:
+            _persona = str(await self.llm.persona(umo) or "").strip()
+        except Exception as _exc:
+            logger.debug("[amo] 主动说话取人格失败: %s" % _exc)
+            _persona = ""
+        if _persona:
+            sys_p = _persona + "\n\n" + sys_p
         ask = ("你现在最想要的是：%s。你正在：%s。\n"
                "用你自己的口吻发一条消息给他。" % (desc, act or "待着"))
         try:

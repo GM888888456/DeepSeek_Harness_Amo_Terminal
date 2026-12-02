@@ -303,6 +303,65 @@ class SocialMixin:
                     aliases[name] = uid
         return aliases
 
+    def _lover_name_tiers(self):
+        """(他的全名/昵称, 她叫他的称呼)。
+
+        2026-12-02（用户口径）：群里小叽喊了一句「墨辞烟这话说的」，她跟着回了
+        「墨辞烟说的话有什么问题吗」——名字是别人的叫法，不是她叫的。
+        名字只从 profiles 里取（relation=相恋），代码里不写死人名。
+        """
+        cached = getattr(self, "_lover_tiers_cache", None)
+        try:
+            if cached and now_ts() - cached[0] < 300:
+                return cached[1], cached[2]
+        except Exception:
+            cached = None
+        try:
+            profiles = self.db.list_profiles("", 500) or []
+        except Exception:
+            profiles = []
+        names, calls = [], []
+        for profile in profiles:
+            if str(profile.get("relation") or "") != "相恋":
+                continue
+            raw = str(profile.get("name") or "").strip()
+            # 带括号备注的原名整条也记上，免得只换掉前半截、留下「(谦卑·诚信·…)」
+            if len(raw) >= 2 and raw not in names:
+                names.append(raw)
+            for part in re.split(r"[()（）\[\]【】\s]+", raw):
+                part = str(part or "").strip()
+                if len(part) >= 2 and not re.search(r"[0-9·]", part) and part not in names:
+                    names.append(part)
+            call = str(self._call_name_of_him(profile.get("alias")) or "")
+            for part in re.split(r"[、；;，,/]", call):
+                part = part.strip()
+                if part and part not in calls:
+                    calls.append(part)
+        names = [n for n in names if n and n not in calls]
+        try:
+            self._lover_tiers_cache = (now_ts(), names, calls)
+        except Exception:
+            pass
+        return names, calls
+
+    def _call_name_scrub(self, text):
+        """出口：提到他只叫「阿墨」「老公」，不许喊他的 QQ 昵称/全名。"""
+        text = str(text or "")
+        if not text:
+            return text
+        try:
+            names, calls = self._lover_name_tiers()
+        except Exception:
+            return text
+        if not names:
+            return text
+        prefer = "阿墨" if "阿墨" in calls else (calls[0] if calls else "他")
+        for name in names:
+            if len(name) >= 2 and name in text:
+                text = text.replace(name, prefer)
+                logger.info("[amo] 称呼修正：%s → %s" % (name, prefer))
+        return text
+
     def _is_talking_to_me(self, event):
         """这句是不是冲她来的：私聊、真实 @ / 叫名字、或框架真实唤醒。
 

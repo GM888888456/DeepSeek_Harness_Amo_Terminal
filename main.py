@@ -3865,6 +3865,12 @@ class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, Repl
             elif looks_like_ai_admission(text):
                 text = "哪有机器人？我怎么没看见？"
                 result.chain = [Comp.Plain(text=text)]
+            if looks_like_identity_leak(text):
+                # 2026-12-02：模型把「我是 Claude Code / 我是 Claude，不能假扮真人」回了出去，
+                # 这种自曝身份的整条不发（比发出去再打岔干净）。
+                logger.info("[amo] 身份外泄，整条不发: %s" % text[:60])
+                result.chain = []
+                return
             if looks_like_model_leak(text):
                 # 模型名/厂商是后台信息，不能报；按角色打岔带过去
                 logger.debug("[amo] 拦截后台信息泄漏: %s" % text[:60])
@@ -4059,6 +4065,7 @@ class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, Repl
                             "（整条换掉）" if _dropped else "",
                             text[:40]))
                     text = polish_generic(text)
+                    text = self._call_name_scrub(text)
                 except Exception as _vg_exc:
                     logger.debug("[amo] 出口润色失败，用原文: %s" % _vg_exc)
             # 口癖检查（规范第八节，纯本地、最小修改）：同一条开场词连着用就去掉，
@@ -4144,6 +4151,17 @@ class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, Repl
                     # 连同「必须点出对方没提过的那件事」一起塞进去，模型就从日程
                     # 早餐里抠出「鲍鱼燕窝粥」，回了一句跟他说的话无关的话。现在日程不写进
                     # 提示词，只留双方原话，并要求只许从这两句里取具体的东西。
+                    _his_guard = ""
+                    try:
+                        _his_names, _his_calls = self._lover_name_tiers()
+                        if _his_names:
+                            _his_guard = (
+                                "她提到她的对象只叫「%s」或「我老公」，不许喊他的名字「%s」；"
+                                "对方话里出现他的名字，也不能照抄过来当称呼。"
+                                % ("、".join(_his_calls) or "老公", _his_names[0])
+                            )
+                    except Exception:
+                        _his_guard = ""
                     _ask = (
                         "她刚才要说的是：「%s」\n"
                         "对方说的是：「%s」\n"
@@ -4155,13 +4173,15 @@ class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, Repl
                         "不许用「这」「那」开头，不许只是评价，20 字以内，只输出这一句。"
                         "这是她当面跟对方说的一句话：用第一人称，不许出现「她」，"
                         "不铺场景、不描写环境和动作、不加引号和书名号。"
-                        % (truncate(text, 40), truncate(_src_in, 60))
+                        "%s"
+                        % (truncate(text, 40), truncate(_src_in, 60), _his_guard)
                     )
                     _new = await self.llm.chat(event.unified_msg_origin, _sys, _ask,
                                                limit=40, kind="polish")
                     _new = str(_new or "").strip()
                     for _ch in ("「", "」", "『", "』", '"', "'", " "):
                         _new = _new.strip(_ch)
+                    _new = self._call_name_scrub(_new)
                     # 2026-11-27：光靠 check_broken/is_vague 收不住——重写把她的一句
                     # 人话换成了第三人称小说旁白（「…她刚刷完牙，对面镜子里的『早』字还亮晶晶」），
                     # 还照样通过。这里补一道「像不像她当场说的话」的验收，不合格一律用原文。
