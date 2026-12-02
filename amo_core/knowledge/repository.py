@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 
 __all__ = ["KnowledgeRepository"]
@@ -219,6 +220,49 @@ class KnowledgeRepository:
             "SELECT %s AS key, COUNT(*) AS total FROM knowledge_entries "
             "GROUP BY %s ORDER BY total DESC" % (column, column))
         return {str(row["key"]): int(row["total"]) for row in rows}
+
+    # ── 全文检索（FTS5 trigram，v2） ─────────────────────────────
+    @staticmethod
+    def fts_query(query: str) -> str:
+        """把用户输入变成安全的 MATCH 表达式：分词后逐词加引号，AND 连接。"""
+        parts = [item for item in re.split(r"\s+", str(query or "").strip()) if item]
+        return " AND ".join('"' + item.replace('"', '""') + '"' for item in parts)
+
+    def search_fts(self, query: str, where: str, params: list, limit: int = 10,
+                   offset: int = 0) -> tuple:
+        """返回 ``(按相关度排序的 rows, 总数)``。
+
+        ``where`` 是 ``knowledge_entries`` 的条件（不带表别名），放进子查询里，
+        这样 FTS 与作用域过滤都生效，且不会因为 join 出现同名列歧义。
+        """
+        match = self.fts_query(query)
+        if not match:
+            return [], 0
+        inner = ("SELECT id FROM knowledge_entries" + (" WHERE " + where if where else ""))
+        base = ("FROM knowledge_fts WHERE knowledge_fts MATCH ? "
+                "AND entry_id IN (" + inner + ")")
+        total = int(self.db.scalar("SELECT COUNT(*) " + base, tuple([match] + list(params)),
+                                   0) or 0)
+        ranked = self.db.fetchall(
+            "SELECT entry_id, bm25(knowledge_fts) AS rank " + base +
+            " ORDER BY rank LIMIT ? OFFSET ?",
+            tuple([match] + list(params) + [int(limit), int(offset)]))
+        if not ranked:
+            return [], total
+        ids = [row["entry_id"] for row in ranked]
+        rows = self.db.fetchall(
+            "SELECT * FROM knowledge_entries WHERE id IN (%s)" % ", ".join("?" for _ in ids),
+            tuple(ids))
+        by_id = {row["id"]: self._entry(row) for row in rows}
+        ordered = []
+        for position, entry_id in enumerate(ids):
+            row = by_id.get(entry_id)
+            if row is None:
+                continue
+            row["fts_rank"] = float(ranked[position]["rank"])
+            ordered.append(row)
+        return ordered, total
+
 
     # ── 冲突 ──────────────────────────────────────────────────────
     def insert_conflict(self, row: dict, conn=None) -> None:

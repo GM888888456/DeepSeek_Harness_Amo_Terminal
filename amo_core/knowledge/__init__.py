@@ -82,6 +82,7 @@ from .scope_guard import ScopeGrant, ScopeGuard
 from .service import KnowledgeService
 from .learning_engine import LearningEngine
 from .scheduler import LearningScheduler, RetryPolicy
+from .retriever import Retriever, package, sanitize_for_injection
 
 __all__ = [
     "DB_NAME",
@@ -104,6 +105,9 @@ __all__ = [
     "LearningEngine",
     "LearningScheduler",
     "RetryPolicy",
+    "Retriever",
+    "package",
+    "sanitize_for_injection",
     "KnowledgeError",
     "KnowledgeUnavailable",
     "NotFound",

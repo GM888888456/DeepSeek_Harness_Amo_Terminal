@@ -319,6 +319,8 @@ class KnowledgeManager:
     def _postcheck(self) -> None:
         present = set(self.db.table_names())
         missing = [table for table in schema.TABLES if table not in present]
+        if any(item.name == "fts5_trigram" for item in self.migrations):
+            missing += [table for table in schema.FTS_TABLES if table not in present]
         if missing:
             raise migration_mod.MigrationError("建表后仍缺表：%s" % ", ".join(missing))
         integrity = self.db.integrity_check()

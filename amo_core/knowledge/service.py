@@ -496,6 +496,26 @@ class KnowledgeService:
         return {"items": items, "total": total, "limit": limit, "offset": offset,
                 "query": str(query or "")}
 
+    def search_fts(self, query: str, *, caller: str | None = None, grants=None,
+                   limit: int = 6, offset: int = 0, log: bool = False, **filters) -> dict:
+        """全文检索（FTS5 trigram，短查询自动回落 LIKE）。"""
+        from .retriever import Retriever
+
+        return Retriever(self).search(query, caller=caller, grants=grants, limit=limit,
+                                      offset=offset, log=log, **filters)
+
+    def retrieve(self, query: str, *, caller: str | None = None, grants=None,
+                 limit: int = 3, budget_chars: int = 600, log: bool = True,
+                 **filters) -> dict:
+        """检索 + 注入包装。
+
+        P4 只提供能力，**不接聊天**：谁要用谁显式拿 ``text`` 并计入自己的预算。
+        """
+        from .retriever import Retriever
+
+        return Retriever(self).retrieve(query, caller=caller, grants=grants, limit=limit,
+                                        budget_chars=budget_chars, log=log, **filters)
+
     def history(self, knowledge_id: str, *, limit: int = 50, caller: str | None = None,
                 grants=None) -> list:
         name = self._caller(caller)

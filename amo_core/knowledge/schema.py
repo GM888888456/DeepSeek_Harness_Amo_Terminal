@@ -35,10 +35,12 @@ from .enums import (
     values,
 )
 
-__all__ = ["DDL_STATEMENTS", "INDEX_STATEMENTS", "SCHEMA_VERSION", "TABLES"]
+__all__ = ["DDL_STATEMENTS", "FTS_STATEMENTS", "FTS_TABLES", "INDEX_STATEMENTS",
+           "SCHEMA_VERSION", "TABLES"]
 
 #: 当前 schema 版本（= migrations.HEAD_VERSION，两处由 tests 校验一致）
-SCHEMA_VERSION = 1
+#: v1 = 13 张表；v2 = FTS5 全文索引（P4 加，见 migrations.py）
+SCHEMA_VERSION = 2
 
 #: 13 张表，顺序即建表顺序（被引用的表在前）
 TABLES = (
@@ -281,6 +283,48 @@ DDL_STATEMENTS = (
         created_at   INTEGER NOT NULL,
         PRIMARY KEY (knowledge_id, tag_id)
     )
+    """,
+)
+
+
+#: FTS5 虚表（v2 加的，不进 v1 的 DDL——v1 已冻结，改它会破 checksum 测试）
+#:
+#: 用独立表而不是 external-content：主键是 TEXT id，独立表只需要 entry_id，
+#: 触发器维护，删改都不会踩 rowid/内容同步的坑。
+#: tokenize='trigram' 是中文能搜的关键（unicode61 会把整句当一个词）；
+#: 代价是查询至少 3 个字符，1~2 字查询由 retriever 回落 LIKE。
+FTS_TABLES = ("knowledge_fts",)
+
+FTS_STATEMENTS = (
+    """
+    CREATE VIRTUAL TABLE IF NOT EXISTS knowledge_fts USING fts5(
+        entry_id UNINDEXED,
+        title,
+        summary,
+        content,
+        topic,
+        tokenize='trigram'
+    )
+    """,
+    "INSERT INTO knowledge_fts (entry_id, title, summary, content, topic) "
+    "SELECT id, title, summary, content, topic FROM knowledge_entries",
+    """
+    CREATE TRIGGER IF NOT EXISTS knowledge_fts_ai AFTER INSERT ON knowledge_entries BEGIN
+        INSERT INTO knowledge_fts (entry_id, title, summary, content, topic)
+        VALUES (new.id, new.title, new.summary, new.content, new.topic);
+    END
+    """,
+    """
+    CREATE TRIGGER IF NOT EXISTS knowledge_fts_au AFTER UPDATE ON knowledge_entries BEGIN
+        DELETE FROM knowledge_fts WHERE entry_id = old.id;
+        INSERT INTO knowledge_fts (entry_id, title, summary, content, topic)
+        VALUES (new.id, new.title, new.summary, new.content, new.topic);
+    END
+    """,
+    """
+    CREATE TRIGGER IF NOT EXISTS knowledge_fts_ad AFTER DELETE ON knowledge_entries BEGIN
+        DELETE FROM knowledge_fts WHERE entry_id = old.id;
+    END
     """,
 )
 

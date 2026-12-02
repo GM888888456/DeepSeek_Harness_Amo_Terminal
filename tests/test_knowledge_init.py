@@ -24,6 +24,7 @@ if PLUGIN not in sys.path:
 
 from amo_core.knowledge import database as kdb
 from amo_core.knowledge import enums, schema
+from amo_core.knowledge import migrations as migmod
 from amo_core.knowledge import (
     ENUM_REGISTRY,
     KnowledgeDBState,
@@ -90,12 +91,15 @@ class FirstInitTest(ManagerCase):
 
         present = set(manager.db.table_names())
         self.assertEqual(sorted(set(schema.TABLES) - present), [], "缺表")
-        self.assertEqual(sorted(present - set(schema.TABLES)), [], "多出未声明的表")
+        extra = {name for name in present
+                 if name not in schema.TABLES and not name.startswith("knowledge_fts")}
+        self.assertEqual(sorted(extra), [], "多出未声明的表")
+        self.assertIn("knowledge_fts", present)
 
-        self.assertEqual(manager.schema_version, 1)
-        self.assertEqual(manager.head_version, 1)
+        self.assertEqual(manager.schema_version, migmod.HEAD_VERSION)
+        self.assertEqual(manager.head_version, migmod.HEAD_VERSION)
         rows = manager.db.fetchall("SELECT version, name, checksum FROM schema_migrations")
-        self.assertEqual(len(rows), 1)
+        self.assertEqual(len(rows), len(migmod.MIGRATIONS))
         self.assertEqual(int(rows[0]["version"]), 1)
         self.assertEqual(rows[0]["name"], "initial_schema")
         self.assertTrue(rows[0]["checksum"])
@@ -125,7 +129,7 @@ class FirstInitTest(ManagerCase):
         self.assertFalse(os.path.exists(manager.manifest_path + ".tmp"))
         payload = json.load(open(manager.manifest_path, encoding="utf-8"))
         self.assertEqual(payload["app"], "AKC")
-        self.assertEqual(payload["schema_version"], 1)
+        self.assertEqual(payload["schema_version"], migmod.HEAD_VERSION)
         self.assertEqual(payload["time_unit"], "unix_ms_utc")
         self.assertEqual(payload["db"]["tables"], len(schema.TABLES))
         self.assertEqual(payload["migrations"][0]["version"], 1)
@@ -147,11 +151,11 @@ class RestartTest(ManagerCase):
         first.close()
 
         second = self.ready()
-        self.assertEqual(second.schema_version, 1)
+        self.assertEqual(second.schema_version, migmod.HEAD_VERSION)
         self.assertEqual(second.db.count("knowledge_entries"), 1)
         self.assertEqual(second.db.count("knowledge_sources"), 1)
         self.assertEqual(second.db.count("knowledge_enum_registry"), enum_count)
-        self.assertEqual(second.db.count("schema_migrations"), 1)
+        self.assertEqual(second.db.count("schema_migrations"), len(migmod.MIGRATIONS))
 
     def test_hot_reload_is_idempotent(self):
         manager = self.ready()
@@ -165,7 +169,7 @@ class RestartTest(ManagerCase):
         self.assertEqual(manager.db.count("knowledge_enum_registry"), before)
         self.assertEqual(again.db.count("knowledge_enum_registry"), before)
         self.assertEqual(again.schema_version, version_before)
-        self.assertEqual(again.db.count("schema_migrations"), 1)
+        self.assertEqual(again.db.count("schema_migrations"), len(migmod.MIGRATIONS))
         present = set(again.db.table_names())
         self.assertEqual(sorted(set(schema.TABLES) - present), [])
 
@@ -197,7 +201,7 @@ class RestartTest(ManagerCase):
                           "线程 %d 初始化失败：%s" % (index, errors))
 
         manager = self.ready()
-        self.assertEqual(manager.db.count("schema_migrations"), 1)
+        self.assertEqual(manager.db.count("schema_migrations"), len(migmod.MIGRATIONS))
         expected = sum(len(values(enum_cls)) for _, enum_cls in ENUM_REGISTRY)
         self.assertEqual(manager.db.count("knowledge_enum_registry"), expected)
         present = set(manager.db.table_names())
@@ -317,7 +321,7 @@ class FailureProtectionTest(ManagerCase):
         open(path, "wb").close()
         manager = self.manager()
         self.assertIs(manager.init(), KnowledgeDBState.READY, manager.errors)
-        self.assertEqual(manager.schema_version, 1)
+        self.assertEqual(manager.schema_version, migmod.HEAD_VERSION)
 
     def test_wal_unavailable_marks_degraded_not_failed(self):
         with mock.patch.object(kdb.KnowledgeDB, "journal_mode", return_value="delete"):

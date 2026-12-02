@@ -57,6 +57,11 @@ MIGRATIONS: Tuple[Migration, ...] = (
         name="initial_schema",
         statements=tuple(schema.DDL_STATEMENTS) + tuple(schema.INDEX_STATEMENTS),
     ),
+    Migration(
+        version=2,
+        name="fts5_trigram",
+        statements=tuple(schema.FTS_STATEMENTS),
+    ),
 )
 
 HEAD_VERSION = MIGRATIONS[-1].version if MIGRATIONS else 0

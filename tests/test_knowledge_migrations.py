@@ -44,10 +44,14 @@ class QuietLogger:
 
 
 V1 = migmod.MIGRATIONS[0]
-SAFE_V2 = Migration(2, "add_note_table",
-                    ("CREATE TABLE IF NOT EXISTS note_extra (id TEXT PRIMARY KEY)",))
-BROKEN_V2 = Migration(2, "broken", ("CREATE TABLE tmp_probe (id TEXT)",
-                                    "INSERT INTO definitely_missing_table VALUES (1)"))
+HEAD = migmod.HEAD_VERSION
+NEXT = HEAD + 1
+SAFE_NEXT = Migration(NEXT, "add_note_table",
+                      ("CREATE TABLE IF NOT EXISTS note_extra (id TEXT PRIMARY KEY)",))
+BROKEN_NEXT = Migration(NEXT, "broken", ("CREATE TABLE tmp_probe (id TEXT)",
+                                         "INSERT INTO definitely_missing_table VALUES (1)"))
+CHAIN = tuple(migmod.MIGRATIONS)
+CHAIN_NEXT = CHAIN + (SAFE_NEXT,)
 
 
 class MigrationCase(unittest.TestCase):
@@ -105,10 +109,11 @@ class VersionChainTest(unittest.TestCase):
         self.assertEqual(migmod.checksum(V1), "0fa0f1ec1b32e9e34531a7f5dcb38785")
 
     def test_pending_returns_only_newer(self):
-        chain = (V1, SAFE_V2)
-        self.assertEqual([m.version for m in migmod.pending(0, chain)], [1, 2])
-        self.assertEqual([m.version for m in migmod.pending(1, chain)], [2])
-        self.assertEqual([m.version for m in migmod.pending(2, chain)], [])
+        chain = CHAIN_NEXT
+        self.assertEqual([m.version for m in migmod.pending(0, chain)],
+                         [m.version for m in chain])
+        self.assertEqual([m.version for m in migmod.pending(HEAD, chain)], [NEXT])
+        self.assertEqual([m.version for m in migmod.pending(NEXT, chain)], [])
 
 
 class ApplyTest(MigrationCase):
@@ -121,21 +126,21 @@ class ApplyTest(MigrationCase):
         self.assertEqual(row["checksum"], migmod.checksum(V1))
         self.assertGreater(int(row["applied_at"]), 0)
         self.assertGreaterEqual(int(row["duration_ms"]), 0)
-        self.assertEqual(manager.schema_version, 1)
+        self.assertEqual(manager.schema_version, HEAD)
 
-    def test_v2_applies_on_existing_db(self):
+    def test_next_migration_applies_on_existing_db(self):
         first = self.ready()
         first.db.insert("knowledge_entries", self.entry().as_row())
         first.close()
 
-        second = self.ready(migrations=(V1, SAFE_V2))
-        self.assertEqual(second.schema_version, 2)
+        second = self.ready(migrations=CHAIN_NEXT)
+        self.assertEqual(second.schema_version, NEXT)
         self.assertIn("note_extra", second.db.table_names())
         self.assertEqual(second.db.count("knowledge_entries"), 1)   # 旧数据不动
-        self.assertEqual(second.db.count("schema_migrations"), 2)
+        self.assertEqual(second.db.count("schema_migrations"), len(CHAIN_NEXT))
 
     def test_rolled_back_plugin_refuses_newer_db(self):
-        manager = self.ready(migrations=(V1, SAFE_V2))
+        manager = self.ready(migrations=CHAIN_NEXT)
         manager.db.insert("knowledge_entries", self.entry().as_row())
         manager.close()
 
@@ -160,7 +165,7 @@ class FailureTest(MigrationCase):
         first.db.insert("knowledge_entries", entry.as_row())
         first.close()
 
-        broken = self.manager(migrations=(V1, BROKEN_V2))
+        broken = self.manager(migrations=CHAIN + (BROKEN_NEXT,))
         state = broken.init()
         self.assertIs(state, KnowledgeDBState.FAILED)
         self.assertTrue(broken.errors)
@@ -175,9 +180,10 @@ class FailureTest(MigrationCase):
                 "SELECT version FROM schema_migrations ORDER BY version")]
             rows = conn.execute("SELECT id FROM knowledge_entries").fetchall()
             self.assertNotIn("tmp_probe", tables)
-            self.assertEqual(tables - {"sqlite_sequence"}, set(schema.TABLES),
+            core = {name for name in tables if not name.startswith("knowledge_fts")}
+            self.assertEqual(core - {"sqlite_sequence"}, set(schema.TABLES),
                              "临时表不该残留")
-            self.assertEqual(versions, [1])
+            self.assertEqual(versions, [m.version for m in CHAIN])
             self.assertEqual([row[0] for row in rows], [entry.id])
         finally:
             conn.close()
@@ -194,8 +200,8 @@ class FailureTest(MigrationCase):
             probe.close()
 
         # 修好迁移后能继续前进，数据仍在
-        fixed = self.ready(migrations=(V1, SAFE_V2))
-        self.assertEqual(fixed.schema_version, 2)
+        fixed = self.ready(migrations=CHAIN_NEXT)
+        self.assertEqual(fixed.schema_version, NEXT)
         self.assertEqual(fixed.db.count("knowledge_entries"), 1)
 
     def test_backup_failure_blocks_migration(self):
@@ -203,7 +209,7 @@ class FailureTest(MigrationCase):
         first.db.insert("knowledge_entries", self.entry().as_row())
         first.close()
 
-        manager = self.manager(migrations=(V1, SAFE_V2))
+        manager = self.manager(migrations=CHAIN_NEXT)
         with mock.patch.object(KnowledgeManager, "backup", side_effect=RuntimeError("磁盘满")):
             state = manager.init()
         self.assertIs(state, KnowledgeDBState.FAILED)
@@ -213,7 +219,7 @@ class FailureTest(MigrationCase):
         conn = sqlite3.connect(path)
         try:
             self.assertEqual(
-                conn.execute("SELECT MAX(version) FROM schema_migrations").fetchone()[0], 1)
+                conn.execute("SELECT MAX(version) FROM schema_migrations").fetchone()[0], HEAD)
             self.assertEqual(conn.execute("SELECT COUNT(*) FROM knowledge_entries").fetchone()[0], 1)
         finally:
             conn.close()
@@ -228,7 +234,7 @@ class FailureTest(MigrationCase):
         self.assertIn("checksum", " ".join(again.errors))
 
     def test_unknown_applied_migration_refused(self):
-        manager = self.ready(migrations=(V1, SAFE_V2))
+        manager = self.ready(migrations=CHAIN_NEXT)
         manager.close()
 
         # 插件退回到只有 v1 的形态：库里多出一条代码不认识的迁移
@@ -238,8 +244,8 @@ class FailureTest(MigrationCase):
                             for item in older.errors), older.errors)
 
     def test_no_backup_when_database_is_empty(self):
-        manager = self.ready(migrations=(V1, SAFE_V2))
-        self.assertEqual(manager.schema_version, 2)
+        manager = self.ready(migrations=CHAIN_NEXT)
+        self.assertEqual(manager.schema_version, NEXT)
         self.assertEqual(self.backups(), [])
 
 
@@ -259,7 +265,8 @@ class BackupTest(MigrationCase):
             self.assertEqual(
                 probe.execute("SELECT id FROM knowledge_entries").fetchall(), [(entry.id,)])
             self.assertEqual(
-                probe.execute("SELECT MAX(version) FROM schema_migrations").fetchone()[0], 1)
+                probe.execute("SELECT MAX(version) FROM schema_migrations").fetchone()[0],
+                HEAD)
         finally:
             probe.close()
 
