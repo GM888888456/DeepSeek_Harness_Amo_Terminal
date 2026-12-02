@@ -65,10 +65,34 @@ class NicknameResult:
         }
 
 
+_RENAME_RE = re.compile(
+    r"(?:把|给)?(?:你(?:自己)?|你的(?:名字|昵称))?(?:改|换)(?:个|一个)?(?:名字|昵称|名)?"
+    r"(?:叫|成|为|做)\s*([^\s，。！？,.!?；;：:]{1,16})"
+)
+_TRAIL_PARTICLES = "吧啊呀哦嘛呗哈呢"
+
+
 def normalize_nickname(name) -> str:
     # 只去零宽字符和首尾空白：换行/制表符要留给 _CONTROL_RE 去拒绝。
     # 之前折成空格，「沫\n沫」会变成「沫 沫」混过校验。
     return str(name or "").translate(_INVISIBLE).strip()
+
+
+def parse_rename_request(text) -> str:
+    """从他的一句话里取目标昵称；取不到或名字不合法就返回空串。
+
+    只认「改名叫X / 改成X / 换个昵称叫X」这种明确说法，
+    「改天叫上他」这类不会命中。
+    """
+    body = normalize_nickname(text)
+    if not body:
+        return ""
+    match = _RENAME_RE.search(body)
+    if not match:
+        return ""
+    name = normalize_nickname(match.group(1)).rstrip(_TRAIL_PARTICLES).strip()
+    ok, _why = NicknameManager.validate(name)
+    return name if ok else ""
 
 
 class NicknameManager:
@@ -111,7 +135,8 @@ class NicknameManager:
         try:
             return await self.client.get_login_info()
         except Exception as exc:
-            logger.warning("[social] 读取 QQ 昵称失败: %s", exc)
+            # 启动瞬间反向 WS 可能还没连上，这是正常现象，别报 WARNING。
+            logger.debug("[social] 读取 QQ 昵称失败: %s: %r", type(exc).__name__, exc)
             return "", ""
 
     async def _verify(self, target: str) -> Optional[str]:

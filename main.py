@@ -53,6 +53,7 @@ try:
     from .amo_core.commands import *  # noqa: F401,F403
     from .amo_core.context import *  # noqa: F401,F403
     from .amo_core.web_api import *  # noqa: F401,F403
+    from .amo_core.social_link import *  # noqa: F401,F403
 except ImportError:  # 非包方式加载时的回退
     from amo_core.deps import *  # noqa: F401,F403
     from amo_core.consts import *  # noqa: F401,F403
@@ -91,6 +92,7 @@ except ImportError:  # 非包方式加载时的回退
     from amo_core.commands import *  # noqa: F401,F403
     from amo_core.context import *  # noqa: F401,F403
     from amo_core.web_api import *  # noqa: F401,F403
+    from amo_core.social_link import *  # noqa: F401,F403
 
 
 
@@ -420,7 +422,7 @@ def looks_like_defensive_reply(text):
 
 
 
-class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, ReplyMixin, SyncMixin, LearnMixin, EconomyMixin, WeatherMixin, OutfitMixin, PresenceMixin, RelationsMixin, MediaMixin, MemoryOpsMixin, MemoryStateMixin, VitalsMixin, InfraMixin, ConfigMixin, PersonaMixin, DataBridgeMixin, UsageMixin, ProactiveMixin, SocialMixin, CircleMixin, MiscMixin, Star):
+class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, ReplyMixin, SyncMixin, LearnMixin, EconomyMixin, WeatherMixin, OutfitMixin, PresenceMixin, RelationsMixin, MediaMixin, MemoryOpsMixin, MemoryStateMixin, VitalsMixin, InfraMixin, ConfigMixin, PersonaMixin, DataBridgeMixin, UsageMixin, ProactiveMixin, SocialMixin, CircleMixin, MiscMixin, SocialLinkMixin, Star):
     def __init__(self, context: Context, config: dict = None):
         super().__init__(context)
         self.config = config or {}
@@ -1454,6 +1456,12 @@ class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, Repl
             self_names.extend(str(x) for x in (self.db.kv_get("bot_aliases_last", []) or []))
         except Exception:
             pass
+        # 2026-12-03：身份库里的「当前 / 历史 / 常用 / 自定义」别名都算在叫她；
+        # 只追加，不替换原来的名字表，也不改变「命中≠受话」。
+        try:
+            self_names.extend(self._social_identity_names())
+        except Exception as _soc_name_exc:
+            logger.debug("[amo] 取身份库别名失败: %s" % _soc_name_exc)
         try:
             lover_names.extend(list((self._lover_aliases() or {}).keys()))
         except Exception as exc:
@@ -1814,6 +1822,12 @@ class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, Repl
             # 以前这里先用后赋值，抛 NameError 被 except 吞掉，结果
             # amo_sender_is_lover 恒为 False —— 她压根不知道谁是恋人。
             raw_text = (event.message_str or "").strip()
+            # 2026-12-03：社交身份登记（缓存 OneBot 客户端 / 自己 QQ 号；
+            # 他明确说「改名叫X」时丢后台执行）。失败不影响这一条消息。
+            try:
+                self._social_note_message(event)
+            except Exception as _soc_msg_exc:
+                logger.debug("[amo] 社交身份登记失败: %s" % _soc_msg_exc)
             # 2026-11-26：同一条消息只处理一次（群聊带表情时偶尔会来两次事件）
             try:
                 _mid = ""

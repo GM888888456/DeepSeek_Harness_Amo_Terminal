@@ -1,0 +1,221 @@
+# -*- coding: utf-8 -*-
+"""插件唯一入口：把身份库、改昵称、对账包成一个对象。
+
+插件侧只通过 ``amo_core/social_link.py`` 懒加载这里的实例，所以：
+
+- 插件加载失败 / 这个包被删掉时，主流程照常跑（社会功能降级为无）；
+- 这里持有自己的 SQLite 连接，不碰 AmoDB 的连接和锁。
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+import time
+from typing import Any, Optional
+
+from .identity.identity_manager import IdentityManager
+from .identity.identity_sync import IdentitySync, QQProfileClient
+from .identity.nickname_manager import NicknameManager, NicknameResult
+from .storage.identity_repository import IdentityRepository
+from .storage.social_db import SocialDB
+from .storage.social_repository import SocialRepository
+
+logger = logging.getLogger("amo_social")
+
+
+class SocialCore:
+    TICK_MIN_SECONDS = 60.0
+
+    def __init__(self, plugin, data_dir=None):
+        self.plugin = plugin
+        if not data_dir:
+            db_path = str(getattr(getattr(plugin, "db", None), "path", "") or "")
+            data_dir = os.path.dirname(db_path) if db_path else os.getcwd()
+        self.data_dir = data_dir
+        self.db = SocialDB(data_dir)
+        self.identity_repo = IdentityRepository(self.db)
+        self.social_repo = SocialRepository(self.db)
+        self.manager = IdentityManager(self.identity_repo)
+        self.client = QQProfileClient(self._client)
+        self.nicknames = NicknameManager(self.manager, self.client)
+        self.sync = IdentitySync(
+            self.manager, self.nicknames, self.client,
+            min_interval=max(60.0, self.cfg_int("social_identity_sync_minutes", 30) * 60.0),
+        )
+        self._last_tick = 0.0
+        self._aliases_merged: dict[str, tuple] = {}
+
+    # ---------- 配置（插件不在也给默认值，方便宿主机测试） ----------
+    def _call(self, name, key, default):
+        func = getattr(self.plugin, name, None)
+        if not callable(func):
+            return default
+        try:
+            return func(key, default)
+        except Exception:
+            return default
+
+    def cfg_bool(self, key, default=False) -> bool:
+        return bool(self._call("cfg_bool", key, default))
+
+    def cfg_int(self, key, default=0) -> int:
+        try:
+            return int(self._call("cfg_int", key, default))
+        except Exception:
+            return int(default)
+
+    def cfg_str(self, key, default="") -> str:
+        return str(self._call("cfg_str", key, default))
+
+    @property
+    def enabled(self) -> bool:
+        return self.cfg_bool("social_enabled", True)
+
+    # ---------- 账号 ----------
+    @property
+    def self_uid(self) -> str:
+        for attr in ("_social_self_uid", "_self_nickname_uid"):
+            try:
+                value = str(getattr(self.plugin, attr, "") or "")
+            except Exception:
+                value = ""
+            if value:
+                return value
+        return ""
+
+    def _persona_name(self) -> str:
+        for attr in ("persona_name", "bot_name"):
+            value = str(getattr(self.plugin, attr, "") or "").strip()
+            if value:
+                return value
+        return ""
+
+    def _persona_aliases(self) -> list[str]:
+        values = getattr(self.plugin, "bot_aliases", None) or []
+        return [str(item).strip() for item in values if str(item).strip()]
+
+    def _observed_nickname(self) -> str:
+        # 只认 get_login_info 拿到的真实 QQ 昵称。bot_name 是人格名（沈晓沫），
+        # 拿它建身份会把「沈晓沫」误记成历史昵称。
+        return str(getattr(self.plugin, "_self_nickname", "") or "").strip()
+
+    # ---------- OneBot 客户端 ----------
+    async def _client(self):
+        bot = getattr(self.plugin, "_social_bot", None)
+        if bot is not None and callable(getattr(bot, "call_action", None)):
+            return bot
+        ctx = getattr(self.plugin, "context", None)
+        manager = getattr(ctx, "platform_manager", None)
+        for inst in list(getattr(manager, "platform_insts", None) or []):
+            meta = None
+            try:
+                meta = inst.meta()
+            except Exception:
+                meta = getattr(inst, "metadata", None)
+            if str(getattr(meta, "name", "") or "") != "aiocqhttp":
+                continue
+            getter = getattr(inst, "get_client", None)
+            if not callable(getter):
+                continue
+            try:
+                client = getter()
+            except Exception:
+                continue
+            if client is not None:
+                return client
+        return None
+
+    # ---------- 身份 ----------
+    def ensure_identity(self, uid="", nickname="", persona_name="") -> Any:
+        uid = str(uid or self.self_uid)
+        nickname = str(nickname or self._observed_nickname())
+        if not uid or not nickname:
+            return None
+        identity = self.manager.identity(uid)
+        if identity is None:
+            identity = self.manager.ensure(uid, nickname, persona_name=persona_name or self._persona_name())
+        aliases = self._persona_aliases()
+        if aliases:
+            key = tuple(aliases)
+            if self._aliases_merged.get(uid) != key:
+                self.manager.merge_preferred(uid, aliases, source="plugin")
+                self._aliases_merged[uid] = key
+        return self.manager.identity(uid) or identity
+
+    def identity_names(self) -> list[str]:
+        try:
+            identity = self.ensure_identity()
+            if identity is None:
+                return []
+            return self.manager.names(identity.account_id)
+        except Exception as exc:
+            logger.debug("[social] 取身份名字失败: %s", exc)
+            return []
+
+    def identity_line(self, uid, qq_nick="", persona_name="", text="") -> str:
+        """正常聊天只给必要的 1~2 行：刚改过名，或这句话提到了旧名字。"""
+        try:
+            identity = self.ensure_identity(uid, qq_nick, persona_name)
+            if identity is None:
+                return ""
+            lines = []
+            for event in self.identity_repo.undisclosed_events(identity.account_id, limit=1):
+                old = str(event.get("old_value") or "").strip()
+                new = str(event.get("new_value") or "").strip()
+                if old and new:
+                    lines.append("【你的名字】你以前叫「%s」，现在 QQ 昵称是「%s」；"
+                                 "旧名字别人喊你也是在喊你。" % (old, new))
+                elif new:
+                    lines.append("【你的名字】你的 QQ 昵称现在是「%s」。" % new)
+                self.identity_repo.mark_notified(int(event["id"]))
+            body = str(text or "")
+            if body:
+                for alias, alias_type in self.manager.alias_types(identity.account_id).items():
+                    if alias_type != "historical" or not alias:
+                        continue
+                    if alias == identity.current_nickname or alias not in body:
+                        continue
+                    lines.append("【你的名字】「%s」是你以前的名字，别人这么叫你也是在叫你；"
+                                 "你现在叫「%s」。" % (alias, identity.current_nickname))
+                    break
+            return "\n".join(lines[:2])
+        except Exception as exc:
+            logger.debug("[social] 身份行生成失败: %s", exc)
+            return ""
+
+    async def change_nickname(self, new_nickname, *, source="self_initiated",
+                              reason="", request_id=None) -> NicknameResult:
+        uid = self.self_uid
+        if not uid:
+            return NicknameResult(False, "unavailable", new_nickname=str(new_nickname or ""),
+                                  reason="还不知道自己的 QQ 号")
+        result = await self.nicknames.change(uid, new_nickname, source=source,
+                                             reason=reason, request_id=request_id)
+        # 注意：不改 bot_name。人格名叫什么归人格管，QQ 昵称只是账号昵称，
+        # 两个混在一起会让「你是谁」那行自相矛盾。
+        return result
+
+    # ---------- 心跳 ----------
+    async def tick(self, force=False) -> dict[str, Any]:
+        if not self.enabled:
+            return {"ok": True, "action": "disabled"}
+        now = time.time()
+        if not force and (now - self._last_tick) < self.TICK_MIN_SECONDS:
+            return {"ok": True, "action": "throttled"}
+        self._last_tick = now
+        return await self.sync.sync(
+            None,
+            persona_name=self._persona_name(),
+            persona_aliases=self._persona_aliases(),
+            force=bool(force),
+        )
+
+    def snapshot(self) -> dict[str, Any]:
+        uid = self.self_uid
+        if not uid:
+            return {}
+        try:
+            return self.manager.snapshot(uid)
+        except Exception as exc:
+            return {"error": str(exc)}

@@ -656,6 +656,11 @@ class TickerMixin:
         if now_ts() - to_float(getattr(self, "_last_chat_digest", 0), 0) > 60:
             self._last_chat_digest = now_ts()
             self._spawn(self._maybe_chat_digest())
+        # 2026-12-03：身份对账接在现有心跳里（不新增调度器）。
+        # 内部还有 60 秒节流 + IdentitySync 自己的 30 分钟节流，不会每跳都打接口。
+        if now_ts() - to_float(getattr(self, "_last_social_tick", 0), 0) > 60:
+            self._last_social_tick = now_ts()
+            self._spawn(self._social_tick())
         if now_ts() - to_float(getattr(self, "_last_his_digest", 0), 0) > 300:
             self._last_his_digest = now_ts()
             self._spawn(self._maybe_his_day_digest())

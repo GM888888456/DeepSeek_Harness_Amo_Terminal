@@ -649,6 +649,15 @@ class ContextMixin:
             pass
         _, memory_text = await self._recall(uid, event.message_str or "", event)
         self_name, self_uid, self_qq_nick, self_display = await self._self_identity(event)
+        # 2026-12-03：身份变化只在她刚改过名 / 这句话提到旧名字时注入 1~2 行，
+        # 不做每轮常驻的身份历史提示词。
+        _social_identity_line = ""
+        try:
+            _social_identity_line = self._social_identity_line(
+                self_uid, self_qq_nick, self_name,
+                text=(event.message_str or ""))
+        except Exception as _soc_ctx_exc:
+            logger.debug("[amo] 身份行注入失败: %s" % _soc_ctx_exc)
         alias = str(profile.get("alias") or "").strip()
         sender_nick = str(event.get_sender_name() or profile.get("name") or uid).strip()
         plat = self._platform_label(self._platform_of(event))
@@ -714,6 +723,7 @@ class ContextMixin:
             *([_draw_live_line] if _draw_live_line else []),
             "【你是谁】角色本名 " + self_name + "（账号昵称 " + self_qq_nick
             + "，群名片 " + self_display + "，UID " + (self_uid or "未知") + "，问哪个答哪个）。",
+            *([_social_identity_line] if _social_identity_line else []),
             "【对方】QQ昵称 " + self._clean_call_name(sender_nick, uid)
             + "，UID " + uid + "；你叫他「" + (_call_name or "你") + "」"
             + ("，他叫你「" + _pet_names + "」" if _pet_names else "") + "。",
