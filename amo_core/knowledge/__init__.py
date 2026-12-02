@@ -68,6 +68,18 @@ from .migrations import (
     validate_chain,
 )
 from .models import KnowledgeEntry, hash_content, new_id, new_source_row
+from .errors import (
+    KnowledgeError,
+    KnowledgeUnavailable,
+    NotFound,
+    ProtectionError,
+    ScopeDenied,
+    ValidationError,
+)
+from .protection_guard import ProtectionGuard
+from .repository import KnowledgeRepository
+from .scope_guard import ScopeGrant, ScopeGuard
+from .service import KnowledgeService
 
 __all__ = [
     "DB_NAME",
@@ -85,6 +97,17 @@ __all__ = [
     "KnowledgeDBState",
     "KnowledgeEntry",
     "KnowledgeManager",
+    "KnowledgeRepository",
+    "KnowledgeService",
+    "KnowledgeError",
+    "KnowledgeUnavailable",
+    "NotFound",
+    "ProtectionError",
+    "ProtectionGuard",
+    "ScopeDenied",
+    "ScopeGrant",
+    "ScopeGuard",
+    "ValidationError",
     "KnowledgeOperation",
     "KnowledgeProtection",
     "KnowledgeRelationType",

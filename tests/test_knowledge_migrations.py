@@ -95,6 +95,15 @@ class VersionChainTest(unittest.TestCase):
         with self.assertRaises(migmod.MigrationError):
             migmod.validate_chain((Migration(1, "a", ()),))
 
+    def test_v1_checksum_is_frozen(self):
+        """v1 从 P2 起冻结：想改结构只能加 v2，不能原地改（checksum 会立刻报红）。
+
+        备注：P1 的 v1 没有这条锁定，P2 给 knowledge_sources 补 knowledge_id 时
+        直接改了 v1——因为当时生产/测试都还没有任何 v1 库。从这条测试加上开始，
+        这条口子关死。
+        """
+        self.assertEqual(migmod.checksum(V1), "0fa0f1ec1b32e9e34531a7f5dcb38785")
+
     def test_pending_returns_only_newer(self):
         chain = (V1, SAFE_V2)
         self.assertEqual([m.version for m in migmod.pending(0, chain)], [1, 2])

@@ -95,6 +95,9 @@ DDL_STATEMENTS = (
     """
     CREATE TABLE IF NOT EXISTS knowledge_sources (
         id             TEXT    PRIMARY KEY,
+        -- 同一个条目可以有多个来源（去重时「只增加来源」就落在这里）；
+        -- entries.source_id 记的是**主来源**，这里记的是全部来源。
+        knowledge_id   TEXT    REFERENCES knowledge_entries(id) ON DELETE CASCADE,
         source_type    TEXT    NOT NULL %s,
         origin_id      TEXT    NOT NULL DEFAULT '',
         source_name    TEXT    NOT NULL DEFAULT '',
@@ -286,6 +289,7 @@ INDEX_STATEMENTS = (
     "CREATE INDEX IF NOT EXISTS idx_src_origin ON knowledge_sources(source_type, origin_id)",
     "CREATE INDEX IF NOT EXISTS idx_src_hash ON knowledge_sources(source_hash)",
     "CREATE INDEX IF NOT EXISTS idx_src_collected ON knowledge_sources(collected_at)",
+    "CREATE INDEX IF NOT EXISTS idx_src_knowledge ON knowledge_sources(knowledge_id)",
     "CREATE INDEX IF NOT EXISTS idx_entry_category ON knowledge_entries(category)",
     "CREATE INDEX IF NOT EXISTS idx_entry_status ON knowledge_entries(status)",
     "CREATE INDEX IF NOT EXISTS idx_entry_topic ON knowledge_entries(topic)",
