@@ -107,6 +107,11 @@ class AuthenticationError(LLMError):
     def __init__(self, message: str = "", status_code: Optional[int] = None):
         super().__init__(message, status_code or 401, error_type="AuthenticationError")
 
+class BillingError(LLMError):
+    """余额 / 付费错误 (402, insufficient balance, payment required 等)"""
+    def __init__(self, message: str = "", status_code: Optional[int] = None):
+        super().__init__(message, status_code or 402, error_type="BillingError")
+
 class ModelUnavailableError(LLMError):
     """模型不可用/崩溃 (Model unavailable, All chat models failed 等)"""
     def __init__(self, message: str = "", status_code: Optional[int] = None):
@@ -146,6 +151,8 @@ DIRECT_ERROR_PHRASES = (
     "rate limit reached",
     "exceeded your current quota",
     "insufficient quota",
+    "insufficient balance",
+    "payment required",
     "invalid api key",
     "authentication error",
     "unauthorized request",
@@ -157,12 +164,12 @@ DIRECT_ERROR_PHRASES = (
     "runtime has been closed",
 )
 
-HTTP_STATUS_CODES = {400, 401, 403, 404, 408, 409, 429, 500, 502, 503, 504}
+HTTP_STATUS_CODES = {400, 401, 402, 403, 404, 408, 409, 429, 500, 502, 503, 504}
 
 # HTTP 错误码组合特征正则：严禁单数字匹配，必须结合 error / code / status / http 等上下文
 # 匹配如: 'Error code: 502', 'status code 503', 'status_code=503', 'HTTP 504', 'code: 429', 'status: 500'
 _STATUS_CODE_PATTERN = re.compile(
-    r"(?i)\b(?:error[\s_-]*code|status[\s_-]*code|http[\s_-]*status|status|code|err)[\s:=]+(400|401|403|404|408|409|429|500|502|503|504)\b"
+    r"(?i)\b(?:error[\s_-]*code|status[\s_-]*code|http[\s_-]*status|status|code|err)[\s:=]+(400|401|402|403|404|408|409|429|500|502|503|504)\b"
 )
 
 # 匹配如: '502 Bad Gateway', '503 Service Unavailable', '504 Gateway Time-out', '500 Internal Server Error', '429 Too Many Requests'
@@ -172,7 +179,7 @@ _STATUS_WITH_PHRASE_PATTERN = re.compile(
 
 # 异常类名特征（如 APIConnectionError, InternalServerError, RateLimitError 等）
 _EXCEPTION_NAME_PATTERN = re.compile(
-    r"(?i)\b(?:[a-z0-9_]+)?(?:internalservererror|badgatewayerror|gatewaytimeouterror|ratelimiterror|apierror|connectionerror|timeouterror|authenticationerror|serviceunavailableerror)\b"
+    r"(?i)\b(?:[a-z0-9_]+)?(?:internalservererror|badgatewayerror|gatewaytimeouterror|ratelimiterror|apierror|connectionerror|timeouterror|authenticationerror|serviceunavailableerror|clientclosederror|billingerror)\b"
 )
 
 def classify_error_detail(text_or_obj: Any) -> Tuple[str, Optional[int]]:
@@ -201,6 +208,8 @@ def classify_error_detail(text_or_obj: Any) -> Tuple[str, Optional[int]]:
         return "RateLimitError", status or 429
     if status == 408 or "timeout" in s_lower:
         return "TimeoutError", status or 504
+    if status == 402 or "insufficient balance" in s_lower or "payment required" in s_lower:
+        return "BillingError", status or 402
     if status in (401, 403) or "unauthorized" in s_lower or "forbidden" in s_lower or "api key" in s_lower:
         return "AuthenticationError", status or (status or 401)
     if ("all chat models failed" in s_lower or "model unavailable" in s_lower or "models are unavailable" in s_lower
@@ -214,6 +223,17 @@ def classify_error_detail(text_or_obj: Any) -> Tuple[str, Optional[int]]:
 
 #: 错误负载的长度上限：正常聊天里提到“报错”不会这么像一条 provider 返回
 _ERROR_PAYLOAD_MAX = 400
+
+#: 整条消息就是一个裸状态码（正常聊天不会只回一个 503）
+_BARE_STATUS_RE = re.compile(r"^\s*(400|401|402|403|408|429|500|502|503|504)\s*$")
+
+#: 状态码开头、后面紧跟错误语义（402 insufficient balance / 502 Bad Gateway）
+_STATUS_PREFIX_RE = re.compile(
+    r"^\s*(400|401|402|403|408|429|500|502|503|504)\b[^\n]{0,80}"
+    r"(?:error|insufficient|unauthorized|forbidden|payment|quota|balance|"
+    r"rate|timeout|unavailable|gateway|failed|closed)",
+    re.I,
+)
 
 #: 直接错误短语 → 只有当它出现在开头/整条、并且像一条错误负载时才算
 _FRAMEWORK_ERROR_PHRASES = (
@@ -233,6 +253,15 @@ def _starts_with_error_phrase(text_lower: str) -> bool:
         if re.match(r"^\s*(?:[:：\-—(（]|\d{3}\b|$)", rest):
             return True
     return False
+
+
+def _bare_status_payload(text: str) -> bool:
+    return bool(_BARE_STATUS_RE.match(text or ""))
+
+
+def _status_prefix_payload(text: str) -> bool:
+    t = text or ""
+    return len(t) <= _ERROR_PAYLOAD_MAX and bool(_STATUS_PREFIX_RE.match(t))
 
 
 def _status_code_payload(text: str) -> bool:
@@ -274,6 +303,8 @@ def _match_error_text(text: str) -> bool:
 
     # 2) 状态码/状态短语：必须是错误返回的形态，不能只是正文里提到
     if _status_code_payload(t):
+        return True
+    if _bare_status_payload(t) or _status_prefix_payload(t):
         return True
     phrase_match = _STATUS_WITH_PHRASE_PATTERN.search(t)
     if phrase_match and (phrase_match.start() <= 2 or len(t) <= 80):

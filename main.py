@@ -3443,10 +3443,12 @@ class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, Repl
                             _san_res.chain = [Comp.Plain(_san_clean)] if _san_clean else []
                         except Exception:
                             pass
-                    logger.warning("[amo] 出口拦截思维链：%s（%s）→ %d 字"
-                                   % (truncate(_san_raw, 60),
-                                      "、".join(_san_info.get("hits") or []) or "-",
-                                      len(_san_clean)))
+                    # 只记原因和长度，不把被删的污染内容写进日志
+                    logger.warning("[OUTPUT_SANITIZER] stage=llm_response action=%s severity=%s reasons=%s %d字→%d字"
+                                   % (_san_info.get("action") or "-",
+                                      _san_info.get("severity") or 0,
+                                      ",".join(_san_info.get("reasons") or []) or "-",
+                                      len(_san_raw), len(_san_clean)))
                 if not _san_clean.strip():
                     try:
                         event.set_extra("amo_llm_blocked", True)
@@ -4004,10 +4006,11 @@ class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, Repl
                     from amo_core.output_sanitizer import sanitize_reply as _san_final  # type: ignore
                 _san_f_text, _san_f_info = _san_final(text, group=group)
                 if _san_f_text != text:
-                    logger.warning("[amo] 发送前拦截思维链：%s（%s）→ %d 字"
-                                   % (truncate(text, 60),
-                                      "、".join(_san_f_info.get("hits") or []) or "-",
-                                      len(_san_f_text)))
+                    logger.warning("[OUTPUT_SANITIZER] stage=decorating action=%s severity=%s reasons=%s %d字→%d字"
+                                   % (_san_f_info.get("action") or "-",
+                                      _san_f_info.get("severity") or 0,
+                                      ",".join(_san_f_info.get("reasons") or []) or "-",
+                                      len(text), len(_san_f_text)))
                     text = _san_f_text
                 if _san_f_info.get("blocked") and not text.strip():
                     logger.warning("[amo] 整条都是内部分析，这条不发")
@@ -4216,6 +4219,27 @@ class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, Repl
                                     % (_bad_new, truncate(_new, 40)))
             except Exception as _vg2:
                 logger.debug("[amo] 八股重写失败，用原文: %s" % _vg2)
+            # 2026-12-02：最终发送闸门（Output Sanitizer 最后一遍）。
+            # LLM 错误已在前面被 llm_guard 旁路拦掉；这里只清洗「模型说出来的内容」。
+            # 确定性处理，不调模型、不重试；严重泄漏（系统提示/角色对话/整条工具 JSON）
+            # 直接静默，不把污染内容硬洗一遍再发。必须在 REPLY_GATE 之前，
+            # 否则被静默的这条也会被 mark_sent 顶掉同群的新消息。
+            try:
+                try:
+                    from .amo_core.output_sanitizer import sanitize as _sanitize_last, log_result as _log_san
+                except Exception:
+                    from amo_core.output_sanitizer import sanitize as _sanitize_last, log_result as _log_san  # type: ignore
+                _last_res = _sanitize_last(text, group=group)
+                _log_san(_last_res, stage="final")
+                if _last_res.blocked:
+                    logger.warning("[amo] 最终发送闸门：这条不发（%s）"
+                                   % (",".join(_last_res.reasons) or "-"))
+                    result.chain = []
+                    event.stop_event()
+                    return
+                text = _last_res.text
+            except Exception as _san_last_exc:
+                logger.debug("[amo] 最终发送闸门失败，按原文发: %s" % _san_last_exc)
             # REPLY_GATE 2026-11-23：同群只回最新一条；异群错峰；点名优先
             try:
                 try:
