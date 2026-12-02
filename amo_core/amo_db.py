@@ -266,14 +266,40 @@ class AmoDB:
         except Exception:
             return default
 
+    @classmethod
+    def _clean_numbers(cls, value, depth=0):
+        """把 nan/inf 换成 0：JSON 里它们不是合法数字，读回来会污染状态。"""
+        if depth > 8:
+            return value
+        if isinstance(value, float):
+            return value if math.isfinite(value) else 0.0
+        if isinstance(value, dict):
+            return {k: cls._clean_numbers(v, depth + 1) for k, v in value.items()}
+        if isinstance(value, (list, tuple)):
+            return [cls._clean_numbers(v, depth + 1) for v in value]
+        return value
+
     def kv_set(self, key, value):
+        """写一个 kv。nan/inf 一律按 0 存——以前它们会以 `NaN` 落进库，
+        读回来又是 nan，等于把一个坏值永久化（json 模块两边的都认）。"""
+        try:
+            payload = json.dumps(value, ensure_ascii=False, allow_nan=False)
+        except (TypeError, ValueError):
+            cleaned = self._clean_numbers(value)
+            try:
+                payload = json.dumps(cleaned, ensure_ascii=False, allow_nan=False)
+            except (TypeError, ValueError) as exc:
+                logger.warning("[amo] kv 写入跳过（不是 JSON 能存的值）：%s: %s" % (key, exc))
+                return False
+            logger.warning("[amo] kv %s 里有非法数字（nan/inf），已按 0 存" % key)
         with self.lock:
             self.conn.execute(
                 "INSERT INTO kv(key, value, updated) VALUES(?,?,?) "
                 "ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated=excluded.updated",
-                (key, json.dumps(value, ensure_ascii=False), now_ts()),
+                (key, payload, now_ts()),
             )
             self.conn.commit()
+        return True
 
     # ---------- 档案 ----------
     def get_profile(self, uid):
