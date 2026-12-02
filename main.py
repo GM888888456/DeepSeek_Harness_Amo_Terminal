@@ -1940,6 +1940,46 @@ class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, Repl
                     event.set_extra("amo_speak_ask", True)
                 except Exception as _ad_exc:
                     logger.debug("[amo] 交主模型自决标记失败: %s" % _ad_exc)
+            # 2026-12-03（A001–A007 接线，最保守一档）：群聊里「明确 @ 了别人」的消息
+            # 不进主模型——那不是跟她说话。其余仍是 agent-decides：没指向的闲聊（ambient）
+            # 照旧进主模型、由她自己写 SPEAK 决定说不说。想更省 token，把下面
+            # should_call_llm 的 ambient 传 False 即可（那是产品决定，不是代码问题）。
+            try:
+                if (self.cfg_bool("group_audience_gate", True) and not event.is_private_chat()
+                        and not _reaction_only and not getattr(event, "amo_bot_sender", False)):
+                    _mentions_me = bool(getattr(event, "amo_real_wake", False))
+                    _targets_other = False
+                    for _comp in getattr(getattr(event, "message_obj", None), "message", None) or []:
+                        if _comp.__class__.__name__ != "At":
+                            continue
+                        _qq = str(getattr(_comp, "qq", "") or "")
+                        if _qq and _qq not in (str(event.get_self_id() or ""), "all"):
+                            _targets_other = True
+                            break
+                    if _targets_other and not _mentions_me:
+                        try:
+                            from .amo_core import audience as _aud
+                        except Exception:
+                            from amo_core import audience as _aud  # type: ignore
+                        _gate_names = []
+                        try:
+                            _self_names, _ = self._taunt_names()
+                            _gate_names = [str(n) for n in (_self_names or [])]
+                        except Exception:
+                            _gate_names = []
+                        _verdict = _aud.judge(raw_text or "", mentions_me=False,
+                                              replies_to_me=False, targets_other=True,
+                                              names=_gate_names)
+                        if not _aud.should_call_llm(_verdict.get("verdict") or "", ambient=True):
+                            try:
+                                event.should_call_llm(True)
+                                event.is_at_or_wake_command = False
+                            except Exception:
+                                pass
+                            logger.debug("[amo] 听众闸门：@ 的是别人，这条不接（%s）"
+                                         % _verdict.get("reason"))
+            except Exception as _gate_exc:
+                logger.debug("[amo] 听众闸门失败（按原流程走）: %s" % _gate_exc)
             # 2026-12-01：别的机器人说的话不接（用户口径：低级 bot 满嘴八股，会把她带坏）。
             # 例外：它 @ 她 / 点名她，或者它这条是冲他说的 —— 这两种才给她「嫌一句」的机会。
             try:
