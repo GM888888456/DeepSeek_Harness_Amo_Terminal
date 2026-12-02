@@ -7,7 +7,16 @@ def _estate_out(home, prefix="estate"):
     """庄园里的休息活动：按天轮换，别每天都躺卧室。"""
     import random as _random
     import time as _time
-    rng = _random.Random("%s:%d" % (prefix, _time.localtime().tm_yday))
+    try:                       # 「今天」跟插件时区走（容器是 UTC，localtime 会差 8 小时）
+        from .clock import now as _clock_now
+    except Exception:
+        try:
+            from clock import now as _clock_now
+        except Exception:
+            _clock_now = None
+    _day_of_year = (_time.localtime().tm_yday if _clock_now is None
+                    else _clock_now().timetuple().tm_yday)
+    rng = _random.Random("%s:%d" % (prefix, _day_of_year))
     return rng.choice([
         ("在泳池边坐着，两只脚泡在水里，看院子里的灯", home + "·泳池边", "pool"),
         ("在影音室挑了一部老片，看到一半就开始打瞌睡", home + "·影音室", "home"),

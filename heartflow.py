@@ -361,8 +361,20 @@ class Heartflow:
 
     KEY = "heartflow"
 
-    def __init__(self, db):
+    def __init__(self, db, clock=None):
         self.db = db
+        # 时区和终端一致：容器是 UTC，直接 datetime.now() 会让「此刻的基线」
+        # 和「今天」都差 8 小时（H019）。插件构造时会把 _clock_now 传进来。
+        self._clock = clock
+
+    def _now(self):
+        if callable(self._clock):
+            try:
+                return self._clock()
+            except Exception:
+                pass
+        import datetime as _dt
+        return _dt.datetime.now()
 
     # ---------- 存取 ----------
 
@@ -593,10 +605,10 @@ class Heartflow:
         用日期做种子，所以同一天的基线是稳定的（不会每 5 分钟跳一次），
         但每天不一样——她有自己的心情起落，不是被聊天决定。
         """
-        import datetime as _dt
+        now = self._now()
         if hour is None:
             try:
-                hour = int(_dt.datetime.now().hour)
+                hour = int(now.hour)
             except Exception:
                 hour = 12
         hour = max(0, min(24, int(hour)))
@@ -611,7 +623,7 @@ class Heartflow:
                 base = v0 + (v1 - v0) * ratio
                 break
         try:
-            seed = int(_dt.datetime.now().strftime("%Y%m%d"))
+            seed = int(now.strftime("%Y%m%d"))
         except Exception:
             seed = 0
         rng = random.Random(seed)
@@ -714,10 +726,6 @@ class Heartflow:
         penalty = max(0.0, heavy - 55.0) * 0.25
         raw = 0.6 * strong + 0.4 * average - penalty
         return clamp(raw) / 100.0
-
-    def compact_emotion(self) -> dict:
-        """返回新的五轴情绪状态；旧七情六欲只作为底层兼容数据。"""
-        return CompactEmotion.from_values(self.load())
 
     def compact_emotion(self) -> dict:
         """返回新的五轴情绪状态；旧维度仅用于兼容事件与历史数据。"""

@@ -544,7 +544,7 @@ class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, Repl
         self.feelings = None
         if HeartflowCore is not None:
             try:
-                self.feelings = HeartflowCore(self.db)
+                self.feelings = HeartflowCore(self.db, clock=_clock_now)
             except Exception as exc:
                 logger.warning("[amo] 心流数值核心初始化失败: %s" % exc)
         self.sleep = None
