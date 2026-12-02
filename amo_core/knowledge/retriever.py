@@ -107,8 +107,10 @@ class Retriever:
             raise ValidationError("不认识的筛选键：%s" % ", ".join(sorted(unknown)))
         where, params = self.service._build_where(query, filters, name, grants)
         text = str(query or "").strip()
-        # FTS5 trigram 至少要 3 个字符；更短的走 LIKE（否则永远搜不到「猫」）
-        if len(text) >= 3 and not filters.get("like_only"):
+        # FTS5 trigram 至少要 3 个字符；更短的词走 LIKE（否则永远搜不到「猫」）
+        terms = [item for item in text.split() if item]
+        long_enough = bool(terms) and all(len(item) >= 3 for item in terms)
+        if long_enough and not filters.get("like_only"):
             rows, total = self.repo.search_fts(text, where, params,
                                                limit=max(1, int(limit)), offset=int(offset))
             mode = "fts"

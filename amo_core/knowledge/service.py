@@ -16,6 +16,7 @@ P2 的边界：
 from __future__ import annotations
 
 import dataclasses
+import re
 import json
 import sqlite3
 
@@ -699,11 +700,13 @@ class KnowledgeService:
         clauses, params = [], []
         text = str(query or "").strip()
         if text:
-            like = "%" + str(text).replace("\\", "\\\\").replace("%", "\\%") \
-                .replace("_", "\\_") + "%"
-            clauses.append("(title LIKE ? ESCAPE '\\' OR summary LIKE ? ESCAPE '\\' "
-                           "OR content LIKE ? ESCAPE '\\' OR topic LIKE ? ESCAPE '\\')")
-            params.extend([like, like, like, like])
+            # 多个词分别 LIKE 再 AND：整串匹配会让「并发 写入」这种查询永远落空
+            for term in [item for item in re.split(r"\s+", text) if item]:
+                like = "%" + term.replace("\\", "\\\\").replace("%", "\\%") \
+                    .replace("_", "\\_") + "%"
+                clauses.append("(title LIKE ? ESCAPE '\\' OR summary LIKE ? ESCAPE '\\' "
+                               "OR content LIKE ? ESCAPE '\\' OR topic LIKE ? ESCAPE '\\')")
+                params.extend([like, like, like, like])
 
         scope_sql, scope_params = self.scope.visible_sql(caller, grants)
         if scope_sql:
