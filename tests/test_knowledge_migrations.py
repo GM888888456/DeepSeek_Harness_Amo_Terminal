@@ -139,6 +139,21 @@ class ApplyTest(MigrationCase):
         self.assertEqual(second.db.count("knowledge_entries"), 1)   # 旧数据不动
         self.assertEqual(second.db.count("schema_migrations"), len(CHAIN_NEXT))
 
+    def test_v1_database_upgrades_to_v2_with_fts_backfill(self):
+        """老库（只有 v1）升级到 v2：数据不动，FTS 自动回填。"""
+        first = self.ready(migrations=CHAIN[:1])          # 只跑 v1
+        entry = self.entry()
+        first.db.insert("knowledge_entries", entry.as_row())
+        self.assertEqual(first.schema_version, 1)
+        first.close()
+
+        upgraded = self.ready()                            # 完整链（含 v2）
+        self.assertEqual(upgraded.schema_version, HEAD)
+        self.assertEqual(upgraded.db.count("knowledge_entries"), 1)
+        self.assertEqual(int(upgraded.db.scalar(
+            "SELECT COUNT(*) FROM knowledge_fts", (), 0) or 0), 1)
+        self.assertEqual(upgraded.db.integrity_check(), "ok")
+
     def test_rolled_back_plugin_refuses_newer_db(self):
         manager = self.ready(migrations=CHAIN_NEXT)
         manager.db.insert("knowledge_entries", self.entry().as_row())
