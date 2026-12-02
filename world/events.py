@@ -230,12 +230,18 @@ def rollover(state, today, rng=None):
 
 
 def ensure_today(today, rng=None):
-    """读→必要时推进→存，返回 (state, changed)。"""
+    """读→必要时推进→存，返回 (state, changed)。
+
+    落盘失败不算「今天推进成功」：以前不管存没存上都回报 changed=True，
+    结果是同一天被反复抽出新事件、还一次次往记忆里写（W003）。
+    存不上就退回磁盘上的那一份，下一轮再试。
+    """
     state = load()
     if str(state.get("day") or "") == str(today):
         return state, False
     state = rollover(state, today, rng=rng)
-    save(state)
+    if not save(state):
+        return load(), False
     return state, True
 
 
