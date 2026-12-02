@@ -80,6 +80,8 @@ from .protection_guard import ProtectionGuard
 from .repository import KnowledgeRepository
 from .scope_guard import ScopeGrant, ScopeGuard
 from .service import KnowledgeService
+from .learning_engine import LearningEngine
+from .scheduler import LearningScheduler, RetryPolicy
 
 __all__ = [
     "DB_NAME",
@@ -99,6 +101,9 @@ __all__ = [
     "KnowledgeManager",
     "KnowledgeRepository",
     "KnowledgeService",
+    "LearningEngine",
+    "LearningScheduler",
+    "RetryPolicy",
     "KnowledgeError",
     "KnowledgeUnavailable",
     "NotFound",

@@ -62,6 +62,7 @@ class MemoryOpsMixin:
                 result = {"ok": False}
             if isinstance(result, dict) and result.get("ok"):
                 self._memory_committed(uid, content)
+                self._knowledge_observe(uid, content, kind, scope, group_id)
                 return True
             logger.warning(
                 "[amo] 记忆没写进去（%s）: %s" % ((result or {}).get("reason", "?"), str(content)[:40])
@@ -74,8 +75,28 @@ class MemoryOpsMixin:
                 result = False
             if result:
                 self._memory_committed(uid, content)
+                self._knowledge_observe(uid, content, kind, scope, group_id)
                 return True
         return False
+
+    def _knowledge_observe(self, uid, content, kind="fact", scope="private", group_id=""):
+        """AKC 旁路学习：把「可能有长期价值的知识」丢进知识库线程，立刻返回。
+
+        - 开关、规则筛（人物事实/太短/问题）、写入全部在 knowledge_bridge 里；
+        - 这里只负责「喊一声」，任何异常都吞掉——记忆已经写成功了，知识库不该反过来
+          影响聊天。
+        """
+        try:
+            from .knowledge_bridge import observe_memory
+            observe_memory(self, {
+                "content": content,
+                "kind": kind,
+                "uid": str(uid),
+                "scope": scope,
+                "group_id": str(group_id or ""),
+            })
+        except Exception as exc:
+            logger.debug("[amo] AKC 观察失败（忽略）: %s" % exc)
 
     async def _data_memory_recall(self, uid, text, limit=6, event=None):
         """从「记忆终端」（Astr_Amo_data）取回这个人的记忆。

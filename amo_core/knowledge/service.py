@@ -318,6 +318,157 @@ class KnowledgeService:
             "caller": name,
         }
 
+    # ── 写：来源与冲突（P3 用） ───────────────────────────────────
+    def attach_source(self, knowledge_id: str, source, *, caller: str | None = None,
+                      reason: str = "", now: int | None = None) -> dict:
+        """给已有知识再挂一个来源（近似重复时用）。
+
+        只加证据、不改正文，所以不触发保护级别拦截。
+        """
+        name = self._caller(caller)
+        stamp = self._now(now)
+        row = self._must_get(knowledge_id)
+        source_row = self._source_row(source, stamp)
+        if source_row is None:
+            raise ValidationError("attach_source 需要 source")
+        with self.db.transaction() as conn:
+            level = str(row.get("verification_level") or VerificationLevel.NONE.value)
+            bumped = self._bump_verification(row, level, source_row)
+            source_row["knowledge_id"] = row["id"]
+            self.repo.insert_source(source_row, conn=conn)
+            version = int(row["version"])
+            if bumped:
+                version += 1
+                self.repo.update_entry(row["id"], {
+                    "verification_level": bumped,
+                    "version": version,
+                    "updated_at": stamp,
+                }, conn=conn)
+                self.repo.insert_version({
+                    "id": new_id(stamp),
+                    "knowledge_id": row["id"],
+                    "version": version,
+                    "old_content": row["content"],
+                    "new_content": row["content"],
+                    "operation": KnowledgeOperation.UPDATE.value,
+                    "reason": str(reason or "补充来源")[:500],
+                    "source_id": source_row["id"],
+                    "changed_at": stamp,
+                    "metadata": json.dumps({"from": level, "to": bumped}, ensure_ascii=False),
+                }, conn=conn)
+            self.repo.insert_event({
+                "id": new_id(stamp),
+                "event_type": LearningEventType.DEDUPE.value,
+                "source_type": source_row.get("source_type"),
+                "source_id": source_row["id"],
+                "knowledge_id": row["id"],
+                "result": "attached",
+                "reason": str(reason or "近似重复，只补来源")[:500],
+                "created_at": stamp,
+                "duration_ms": 0,
+                "metadata": json.dumps({"caller": name}, ensure_ascii=False),
+            }, conn=conn)
+        return {"status": "attached", "id": row["id"], "version": version,
+                "source_id": source_row["id"],
+                "verification_level": bumped or level}
+
+    def report_conflict(self, knowledge_id: str, other_knowledge_id: str = "", *,
+                        conflict_type="value_conflict", detail: str = "",
+                        caller: str | None = None, now: int | None = None) -> dict:
+        """把一条知识标成 conflicted 并留档；**不碰**与之冲突的另一条。"""
+        name = self._caller(caller)
+        stamp = self._now(now)
+        row = self._must_get(knowledge_id)
+        kind = coerce(enums.KnowledgeConflictType, conflict_type, "conflict_type")
+        other = (self.repo.get_entry(str(other_knowledge_id))
+                 if str(other_knowledge_id or "").strip() else {})
+        conflict_id = new_id(stamp)
+        version = int(row["version"])
+        fields = {}
+        if row["status"] != KnowledgeStatus.CONFLICTED.value:
+            version += 1
+            fields = {
+                "status": KnowledgeStatus.CONFLICTED.value,
+                "version": version,
+                "updated_at": stamp,
+            }
+        with self.db.transaction() as conn:
+            self.repo.insert_conflict({
+                "id": conflict_id,
+                "knowledge_id": row["id"],
+                "other_knowledge_id": other.get("id"),
+                "conflict_type": kind.value,
+                "detail": str(detail or "")[:1000],
+                "status": "open",
+                "resolution": "",
+                "resolved_knowledge_id": None,
+                "created_at": stamp,
+                "resolved_at": None,
+                "metadata": json.dumps({"caller": name}, ensure_ascii=False),
+            }, conn=conn)
+            if other:
+                self.repo.insert_relation({
+                    "id": new_id(stamp),
+                    "source_knowledge_id": row["id"],
+                    "target_knowledge_id": other["id"],
+                    "relation_type": enums.KnowledgeRelationType.CONTRADICTS.value,
+                    "confidence": 0.5,
+                    "created_at": stamp,
+                }, conn=conn)
+            if fields:
+                self.repo.update_entry(row["id"], fields, conn=conn)
+                self.repo.insert_version({
+                    "id": new_id(stamp),
+                    "knowledge_id": row["id"],
+                    "version": version,
+                    "old_content": row["content"],
+                    "new_content": row["content"],
+                    "operation": KnowledgeOperation.UPDATE.value,
+                    "reason": str(detail or "检测到冲突")[:500],
+                    "source_id": row.get("source_id"),
+                    "changed_at": stamp,
+                    "metadata": json.dumps({"status": "conflicted"}, ensure_ascii=False),
+                }, conn=conn)
+            self.repo.insert_event({
+                "id": new_id(stamp),
+                "event_type": LearningEventType.CONFLICT.value,
+                "source_type": row.get("source_type"),
+                "source_id": row.get("source_id"),
+                "knowledge_id": row["id"],
+                "result": "conflict",
+                "reason": str(detail or "")[:500],
+                "created_at": stamp,
+                "duration_ms": 0,
+                "metadata": json.dumps({"conflict_id": conflict_id}, ensure_ascii=False),
+            }, conn=conn)
+        return {"status": "conflict", "id": row["id"], "version": version,
+                "conflict_id": conflict_id, "other": other.get("id", "")}
+
+    def record_event(self, event_type, *, knowledge_id: str = "", source_type: str = "",
+                     source_id: str = "", result: str = "", reason: str = "",
+                     metadata=None, caller: str | None = None, now: int | None = None) -> str:
+        """写一条学习事件（引擎的 skip/fail 用）。"""
+        stamp = self._now(now)
+        kind = coerce(LearningEventType, event_type, "event_type")
+        event_id = new_id(stamp)
+        source_kind = (coerce(KnowledgeSourceType, source_type, "source_type").value
+                       if str(source_type or "").strip() else None)
+        self.repo.insert_event({
+            "id": event_id,
+            "event_type": kind.value,
+            "source_type": source_kind,
+            "source_id": str(source_id or "") or None,
+            "knowledge_id": str(knowledge_id or "") or None,
+            "result": str(result or "")[:64],
+            "reason": str(reason or "")[:500],
+            "created_at": stamp,
+            "duration_ms": 0,
+            "metadata": json.dumps(dict(metadata or {}, caller=self._caller(caller)),
+                                   ensure_ascii=False),
+        })
+        return event_id
+
+
     # ── 读 ────────────────────────────────────────────────────────
     def get(self, knowledge_id: str, *, caller: str | None = None, grants=None,
             log: bool = True) -> dict:

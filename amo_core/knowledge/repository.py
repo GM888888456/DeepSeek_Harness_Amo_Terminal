@@ -220,6 +220,51 @@ class KnowledgeRepository:
             "GROUP BY %s ORDER BY total DESC" % (column, column))
         return {str(row["key"]): int(row["total"]) for row in rows}
 
+    # ── 冲突 ──────────────────────────────────────────────────────
+    def insert_conflict(self, row: dict, conn=None) -> None:
+        columns = list(row.keys())
+        sql = "INSERT INTO knowledge_conflicts (%s) VALUES (%s)" % (
+            ", ".join(columns), ", ".join("?" for _ in columns))
+        self._write(conn, sql, tuple(row[column] for column in columns))
+
+    def get_conflict(self, conflict_id: str) -> dict:
+        row = self.db.fetchone("SELECT * FROM knowledge_conflicts WHERE id = ?", (conflict_id,))
+        return self._plain(row)
+
+    def open_conflicts(self, limit: int = 20) -> list:
+        rows = self.db.fetchall(
+            "SELECT * FROM knowledge_conflicts WHERE status = 'open' "
+            "ORDER BY created_at DESC LIMIT ?", (int(limit),))
+        return [self._plain(row) for row in rows]
+
+    # ── 学习任务（重试用） ────────────────────────────────────────
+    def insert_task(self, row: dict, conn=None) -> None:
+        columns = list(row.keys())
+        sql = "INSERT INTO learning_tasks (%s) VALUES (%s)" % (
+            ", ".join(columns), ", ".join("?" for _ in columns))
+        self._write(conn, sql, tuple(row[column] for column in columns))
+
+    def claim_tasks(self, limit: int = 5) -> list:
+        """取出可重试的任务：待处理，或失败但还有次数。"""
+        rows = self.db.fetchall(
+            "SELECT * FROM learning_tasks WHERE status IN ('pending', 'failed') "
+            "AND attempts < max_attempts ORDER BY priority DESC, created_at ASC LIMIT ?",
+            (int(limit),))
+        return [self._plain(row) for row in rows]
+
+    def update_task(self, task_id: str, fields: dict, conn=None) -> None:
+        if not fields:
+            return
+        allowed = ("status", "progress", "attempts", "last_error", "updated_at",
+                   "started_at", "finished_at", "metadata")
+        columns = [column for column in fields if column in allowed]
+        if not columns:
+            return
+        assignments = ", ".join("%s = ?" % column for column in columns)
+        self._write(conn, "UPDATE learning_tasks SET %s WHERE id = ?" % assignments,
+                    tuple(fields[column] for column in columns) + (task_id,))
+
+
     # ── 内部 ──────────────────────────────────────────────────────
     def _write(self, conn, sql: str, params: tuple) -> None:
         if conn is not None:
