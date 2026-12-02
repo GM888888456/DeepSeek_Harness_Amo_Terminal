@@ -23,6 +23,8 @@ from .qzone.feed_reader import FeedReader
 from .qzone.like_manager import LikeManager
 from .qzone.privacy_filter import PrivacyFilter
 from .qzone.qzone_adapter import QZoneAdapter
+from .scheduler.social_decision import SocialDecision
+from .scheduler.social_scheduler import SocialScheduler
 from .storage.identity_repository import IdentityRepository
 from .storage.social_db import SocialDB
 from .storage.social_repository import SocialRepository
@@ -64,6 +66,9 @@ class SocialCore:
         self.comments = CommentManager(self.qzone, self.social_repo,
                                        account_id_provider=lambda: self.self_uid,
                                        privacy=self.privacy)
+        # 决策只回答「要不要」；执行、预算、判重、隐私都在 scheduler 里
+        self.decision = SocialDecision(self._llm_call)
+        self.scheduler = SocialScheduler(self)
 
     # ---------- 配置（插件不在也给默认值，方便宿主机测试） ----------
     def _call(self, name, key, default):
@@ -215,6 +220,76 @@ class SocialCore:
         # 两个混在一起会让「你是谁」那行自相矛盾。
         return result
 
+    async def _llm_call(self, kind, system, prompt) -> str:
+        llm = getattr(self.plugin, "llm", None)
+        if llm is None or not callable(getattr(llm, "chat_raw", None)):
+            return ""
+        umo = str(getattr(self.plugin, "_last_umo", "") or "")
+        return await llm.chat_raw(umo, system, prompt, kind=kind)
+
+    def _tz(self):
+        name = str(getattr(self.plugin, "timezone_name", "") or "")
+        if not name:
+            return None
+        try:
+            from zoneinfo import ZoneInfo
+            return ZoneInfo(name)
+        except Exception:
+            return None
+
+    def day_start_ts(self) -> float:
+        """她所在时区的今天 0 点（容器常跑 UTC，不能直接减 86400）。"""
+        try:
+            from datetime import datetime, timezone as _dt_timezone
+            zone = self._tz()
+            # 拿不到插件时区就显式用 UTC，不用服务器本地时间（容器常跑 UTC）
+            now = datetime.now(zone) if zone else datetime.now(_dt_timezone.utc)
+            return now.replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+        except Exception:
+            return time.time() - 86400
+
+    def today_key(self) -> str:
+        try:
+            from datetime import datetime, timezone as _dt_timezone
+            zone = self._tz()
+            now = datetime.now(zone) if zone else datetime.now(_dt_timezone.utc)
+            return now.strftime("%Y-%m-%d")
+        except Exception:
+            return time.strftime("%Y-%m-%d")
+
+    def life_lines(self) -> list[str]:
+        """给决策模型的生活切片：只给事实，不给人格长文。"""
+        lines: list[str] = []
+        state = getattr(self.plugin, "state", None)
+        if state is None:
+            return lines
+        try:
+            snap = state.snapshot() or {}
+            activity = snap.get("activity") or {}
+            text = str(activity.get("activity") or "").strip()
+            place = str(activity.get("place") or "").strip()
+            if text:
+                lines.append("正在：%s%s" % (text, ("（%s）" % place) if place else ""))
+            if snap.get("datetime_text"):
+                lines.append("现在：%s" % snap.get("datetime_text"))
+            if snap.get("weather_text"):
+                lines.append("天气：%s" % snap.get("weather_text"))
+        except Exception as exc:
+            logger.debug("[social] 取状态切片失败: %s", exc)
+        try:
+            mood = str(state.mental_text() or "").strip()
+            if mood:
+                lines.append("心情：%s" % mood)
+        except Exception:
+            pass
+        try:
+            diary = str(self.plugin.db.kv_get("last_diary_line", "") or "").strip()
+            if diary:
+                lines.append("最近写的：%s" % diary[:80])
+        except Exception:
+            pass
+        return lines[:6]
+
     def _privacy_words(self) -> list[str]:
         raw = self.cfg_str("social_privacy_extra_words", "")
         return [item.strip() for item in str(raw or "").replace("，", ",").split(",")
@@ -247,6 +322,12 @@ class SocialCore:
                     self._last_feed_poll = time.time()
                 else:
                     self._last_feed_poll = time.time() - interval + 300
+        if self.cfg_bool("social_scheduler_enabled", True):
+            try:
+                result["social"] = await self.scheduler.tick()
+            except Exception as exc:
+                logger.warning("[social] 社交调度失败: %s", exc)
+                result["social"] = {"error": str(exc)}
         return result
 
     def snapshot(self) -> dict[str, Any]:

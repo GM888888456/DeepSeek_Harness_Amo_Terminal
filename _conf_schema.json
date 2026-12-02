@@ -1513,5 +1513,107 @@
     "description": "语音音量（0.1-2.0）",
     "hint": "1.0 为正常音量。",
     "default": 1
+  },
+  "social_enabled": {
+    "type": "bool",
+    "description": "启用社交身份与 QQ 空间",
+    "hint": "总开关。关掉后身份对账、受话别名、空间读写都不跑，聊天不受影响。",
+    "default": true
+  },
+  "social_identity_sync_minutes": {
+    "type": "int",
+    "description": "身份对账间隔（分钟）",
+    "hint": "多久核对一次 QQ 昵称/人格名。改名、pending 恢复都靠它。",
+    "default": 30
+  },
+  "social_user_rename": {
+    "type": "bool",
+    "description": "允许他/管理员在聊天里让她改名",
+    "hint": "只在恋人/管理员明确说「改名叫X / 把你名字改成X」时触发，后台执行。",
+    "default": true
+  },
+  "social_feed_poll_enabled": {
+    "type": "bool",
+    "description": "轮询 QQ 空间动态（只读）",
+    "hint": "只把好友动态缓存下来判重，不会自动点赞/评论。",
+    "default": true
+  },
+  "social_feed_poll_minutes": {
+    "type": "int",
+    "description": "空间动态轮询间隔（分钟）",
+    "hint": "失败会在 5 分钟后重试。",
+    "default": 20
+  },
+  "social_scheduler_enabled": {
+    "type": "bool",
+    "description": "启用自主社交调度",
+    "hint": "挂在现有心跳里，不新增调度器；关掉后只会对账/缓存。",
+    "default": true
+  },
+  "social_autopost_enabled": {
+    "type": "bool",
+    "description": "允许她自主发说说",
+    "hint": "由模型决定要不要发，预算和隐私是硬约束。",
+    "default": true
+  },
+  "social_post_daily_max": {
+    "type": "int",
+    "description": "每天最多发几条说说",
+    "hint": "默认 1 条。",
+    "default": 1
+  },
+  "social_post_min_interval_hours": {
+    "type": "int",
+    "description": "两条说说的最小间隔（小时）",
+    "hint": "跨天也算，避免半夜连着发。",
+    "default": 6
+  },
+  "social_post_check_minutes": {
+    "type": "int",
+    "description": "多久考虑一次要不要发说说（分钟）",
+    "hint": "每次会调用一次小判断（几百 token），嫌费可以调大。",
+    "default": 180
+  },
+  "social_interact_enabled": {
+    "type": "bool",
+    "description": "允许她给好友动态点赞/评论",
+    "hint": "只处理新出现的动态，自己的说说跳过，每条只处理一次。",
+    "default": true
+  },
+  "social_interact_check_minutes": {
+    "type": "int",
+    "description": "多久看一次好友动态（分钟）",
+    "hint": "默认 60 分钟。",
+    "default": 60
+  },
+  "social_like_daily_max": {
+    "type": "int",
+    "description": "每天最多点赞几条",
+    "hint": "默认 3 条。",
+    "default": 3
+  },
+  "social_comment_daily_max": {
+    "type": "int",
+    "description": "每天最多评论几条",
+    "hint": "默认 2 条。",
+    "default": 2
+  },
+  "social_nickname_autonomy": {
+    "type": "bool",
+    "description": "允许她自己决定改 QQ 昵称",
+    "hint": "有 45 天下限、合法性校验、改完回读确认。",
+    "default": true
+  },
+  "social_nickname_min_days": {
+    "type": "int",
+    "description": "两次自主改名至少隔多少天",
+    "hint": "默认 45 天。",
+    "default": 45
+  },
+  "social_privacy_extra_words": {
+    "type": "string",
+    "description": "发说说额外禁发的词（逗号分隔）",
+    "hint": "内置已拦链接、长数字、金额、住址、私聊来源，这里再加你不想公开的词。",
+    "default": ""
   }
 }
