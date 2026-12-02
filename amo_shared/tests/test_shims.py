@@ -1,17 +1,27 @@
 # -*- coding: utf-8 -*-
 """公共模块入口（shim）回归测试。
 
-跑法：
+跑法（插件根目录不再写死）：
 
-    cd /data/astrbot/plugins/DeepSeek_Harness_Amo_Terminal/amo_shared
-    python3 tests/test_shims.py          # 或 python3 -m unittest discover tests
+    cd …/DeepSeek_Harness_Amo_Terminal/amo_shared
+    python3 -m pytest tests/test_shims.py
+    AMO_PLUGINS=/data/astrbot/plugins python3 -m pytest tests/test_shims.py
 
 覆盖：
 
-1. 五个插件里的入口都能加载，并且拿到的是**同一份**公共实现（同一个类对象）；
-2. `Chain` 行为不变：trace 号、steps、ok、summary、失败打 warning；
+1. 各插件里**实际存在**的入口都能加载，并且拿到的是同一份公共实现（同一个类对象）；
+2. ``Chain`` 行为不变：trace 号、steps、ok、summary、失败打 warning；
 3. 记忆层的入口仍然是「成功步骤打 debug」；
-4. 终端插件缺失 / 公共实现过旧 / 公共实现缺接口 → 降级成最小实现，导入不抛异常。
+4. 终端插件缺失 / 公共实现过旧 / 公共实现缺接口 → 降级成最小实现，导入不抛异常；
+5. 入口矩阵与仓库真实文件一致（少一个、多一个都报错）。
+
+2026-12-02（AKC P0.5 基线修复）：
+
+- 原来这里写死「五个插件都有 chain / link / config_watch」，但 Image 插件
+  2026-11-28 起就不再用这三个入口（连 ``sp/`` 下的副本一起删了，代码里没有引用），
+  于是测试长期红 12 条。这 12 条噪音会把真正的导入问题盖住。
+- 现在改成**显式矩阵**：矩阵声明「谁该有哪个入口」，``EntryMatrixTest`` 校验
+  文件与矩阵是否对得上——删了入口不同步矩阵会红，偷偷加回一份手改副本也会红。
 """
 
 from __future__ import annotations
@@ -24,9 +34,66 @@ import sys
 import tempfile
 import unittest
 
-PLUGINS = os.environ.get("AMO_PLUGINS", "/data/astrbot/plugins")
 TERMINAL = "DeepSeek_Harness_Amo_Terminal"
+LEGACY_ROOT = "/data/astrbot/plugins"
 _LOADED = 0
+
+
+def _plugins_root():
+    """插件根目录：环境变量 > 按本文件位置推 > 老路径兜底。
+
+    amo_shared/tests/test_shims.py → tests → amo_shared → 终端插件目录 → plugins
+    """
+    env = str(os.environ.get("AMO_PLUGINS") or "").strip()
+    if env:
+        return env
+    here = os.path.dirname(os.path.abspath(__file__))
+    derived = os.path.dirname(os.path.dirname(os.path.dirname(here)))
+    if os.path.isdir(os.path.join(derived, TERMINAL)):
+        return derived
+    return LEGACY_ROOT
+
+
+PLUGINS = _plugins_root()
+
+ALL_PLUGINS = (
+    TERMINAL,
+    "DeepSeek_Harness_Amo_Finance",
+    "DeepSeek_Harness_Amo_Image",
+    "DeepSeek_Harness_Amo_Market",
+    "DeepSeek_Harness_Amo_Medical",
+)
+
+#: (插件目录, 子目录) —— 每个入口的真实落点。子目录为空串表示插件根目录。
+#: Image 只有 config_guard：chain / link / config_watch 在 2026-11-28 已删除且无引用，
+#: 恢复它们等于把死文件放回仓库，所以这里按真实状态声明。
+CHAIN_ENTRIES = (
+    (TERMINAL, ""),
+    ("DeepSeek_Harness_Amo_Finance", ""),
+    ("DeepSeek_Harness_Amo_Market", ""),
+    ("DeepSeek_Harness_Amo_Medical", ""),
+    (TERMINAL, "mem"),
+)
+LINK_ENTRIES = (
+    ("DeepSeek_Harness_Amo_Finance", ""),
+    ("DeepSeek_Harness_Amo_Market", ""),
+    ("DeepSeek_Harness_Amo_Medical", ""),
+    (TERMINAL, "mem"),
+)
+CONFIG_GUARD_ENTRIES = tuple((plugin, "") for plugin in ALL_PLUGINS) + ((TERMINAL, "mem"),)
+CONFIG_WATCH_ENTRIES = (
+    ("DeepSeek_Harness_Amo_Finance", ""),
+    ("DeepSeek_Harness_Amo_Market", ""),
+    ("DeepSeek_Harness_Amo_Medical", ""),
+    (TERMINAL, "mem"),
+)
+
+SHIM_FILES = ("chain.py", "link.py", "config_guard.py", "config_watch.py")
+SHIM_DIRS = ("", "mem", "sp")
+
+
+def entry_path(plugin, sub, filename):
+    return os.path.join(PLUGINS, plugin, sub, filename) if sub else os.path.join(PLUGINS, plugin, filename)
 
 
 def load(path, name=None):
@@ -67,38 +134,66 @@ class FakeLog:
         return self._record(level)
 
 
+class EntryMatrixTest(unittest.TestCase):
+    """入口矩阵：谁该有哪个 shim，文件就得对得上。"""
+
+    def test_plugins_root_is_real(self):
+        self.assertTrue(os.path.isdir(PLUGINS), "插件根目录不存在：%s" % PLUGINS)
+        missing = [p for p in ALL_PLUGINS if not os.path.isdir(os.path.join(PLUGINS, p))]
+        self.assertEqual(missing, [],
+                         "插件根目录 %s 下缺少 %s（容器内可用 AMO_PLUGINS 指定）"
+                         % (PLUGINS, "、".join(missing)))
+
+    def test_matrix_matches_repo(self):
+        expected = set()
+        for entries, filename in ((CHAIN_ENTRIES, "chain.py"),
+                                  (LINK_ENTRIES, "link.py"),
+                                  (CONFIG_GUARD_ENTRIES, "config_guard.py"),
+                                  (CONFIG_WATCH_ENTRIES, "config_watch.py")):
+            for plugin, sub in entries:
+                expected.add((plugin, sub, filename))
+        actual = set()
+        for plugin in ALL_PLUGINS:
+            for sub in SHIM_DIRS:
+                for filename in SHIM_FILES:
+                    if os.path.isfile(entry_path(plugin, sub, filename)):
+                        actual.add((plugin, sub, filename))
+        self.assertEqual(sorted(actual - expected), [],
+                         "仓库里有矩阵没声明的入口：要么是手改的副本，要么删了没同步矩阵")
+        self.assertEqual(sorted(expected - actual), [],
+                         "矩阵声明了但文件不存在")
+
+
 class SharedTest(unittest.TestCase):
     def setUp(self):
         self.terminal = load(os.path.join(PLUGINS, TERMINAL, "chain.py"))
-        self.image = load(os.path.join(PLUGINS, "DeepSeek_Harness_Amo_Image", "chain.py"))
         self.finance = load(os.path.join(PLUGINS, "DeepSeek_Harness_Amo_Finance", "chain.py"))
         self.market = load(os.path.join(PLUGINS, "DeepSeek_Harness_Amo_Market", "chain.py"))
         self.medical = load(os.path.join(PLUGINS, "DeepSeek_Harness_Amo_Medical", "chain.py"))
-        self.sp = load(os.path.join(PLUGINS, "DeepSeek_Harness_Amo_Image", "sp", "sp_chain.py"))
         self.mem = load(os.path.join(PLUGINS, TERMINAL, "mem", "mem_chain.py"))
+        self.modules = (("terminal", self.terminal), ("finance", self.finance),
+                        ("market", self.market), ("medical", self.medical),
+                        ("mem", self.mem))
 
     def test_all_use_shared_implementation(self):
-        for name, module in (("terminal", self.terminal), ("image", self.image),
-                             ("finance", self.finance), ("market", self.market),
-                             ("medical", self.medical), ("sp", self.sp)):
+        for name, module in self.modules:
             self.assertEqual(getattr(module, "SHIM_SOURCE", ""), "shared", name)
-        # 同一个类对象：任何一处 isinstance 判断都不会因为「另一份拷贝」而失效
-        self.assertIs(self.terminal.Chain, self.image.Chain)
-        self.assertIs(self.image.Chain, self.finance.Chain)
-        self.assertIs(self.finance.Chain, self.market.Chain)
-        self.assertIs(self.market.Chain, self.medical.Chain)
-        self.assertIs(self.medical.Chain, self.sp.Chain)
+        # 同一个类对象：任何一处 isinstance 判断都不会因为「另一份拷贝」而失效。
+        # mem 是例外：mem_chain.py 故意把 Chain 子类化，把成功步骤的默认级别压到 debug，
+        # 所以它必须「是子类、但不是同一个对象」——见 test_memory_layer_keeps_debug_level。
+        for name, module in self.modules[1:-1]:
+            self.assertIs(module.Chain, self.terminal.Chain, name)
 
     def test_memory_layer_keeps_debug_level(self):
-        self.assertTrue(issubclass(self.mem.Chain, self.image.Chain))
-        self.assertIsNot(self.mem.Chain, self.image.Chain)
+        self.assertTrue(issubclass(self.mem.Chain, self.terminal.Chain))
+        self.assertIsNot(self.mem.Chain, self.terminal.Chain)
         log = FakeLog()
         self.mem.Chain("mem.test", logger=log).step("read")
         self.assertEqual([level for level, _ in log.lines], ["debug"])
 
     def test_chain_behaviour_unchanged(self):
         log = FakeLog()
-        chain = self.image.Chain("medical.treat", event_id="abc123", logger=log)
+        chain = self.finance.Chain("medical.treat", event_id="abc123", logger=log)
         chain.step("quote", cost=200, plan="门诊")
         chain.step("pay", ok=False, detail="余额不足", balance=10)
         chain.done(executed=False)
@@ -125,7 +220,8 @@ class FallbackTest(unittest.TestCase):
         self.root = tempfile.mkdtemp(prefix="amo-shim-")
         self.addCleanup(shutil.rmtree, self.root, True)
         os.makedirs(os.path.join(self.root, "DeepSeek_Harness_Amo_Image"))
-        shutil.copy2(os.path.join(PLUGINS, "DeepSeek_Harness_Amo_Image", "chain.py"),
+        # 入口模板从还在用 chain 的插件里拷（Image 自己已经没有 chain.py）
+        shutil.copy2(os.path.join(PLUGINS, "DeepSeek_Harness_Amo_Finance", "chain.py"),
                      os.path.join(self.root, "DeepSeek_Harness_Amo_Image", "chain.py"))
 
     def _write_shared(self, body):
@@ -173,13 +269,11 @@ class FakeConfig(dict):
 class ConfigWatchTest(unittest.TestCase):
     """config_watch 的入口：同一份实现，行为照旧（mtime 变了才并进来）。"""
 
-    def _module(self, plugin):
-        return load(os.path.join(PLUGINS, plugin, "config_watch.py"))
+    def _module(self, plugin, sub=""):
+        return load(entry_path(plugin, sub, "config_watch.py"))
 
     def test_all_use_shared_implementation(self):
-        modules = [self._module(p) for p in (
-            "DeepSeek_Harness_Amo_Image", "DeepSeek_Harness_Amo_Finance",
-            "DeepSeek_Harness_Amo_Market", "DeepSeek_Harness_Amo_Medical")]
+        modules = [self._module(plugin, sub) for plugin, sub in CONFIG_WATCH_ENTRIES]
         for module in modules:
             self.assertEqual(module.SHIM_SOURCE, "shared")
         for module in modules[1:]:
@@ -212,7 +306,7 @@ class ConfigWatchFallbackTest(unittest.TestCase):
         self.addCleanup(shutil.rmtree, root, True)
         plugin = os.path.join(root, "DeepSeek_Harness_Amo_Image")
         os.makedirs(plugin)
-        shutil.copy2(os.path.join(PLUGINS, "DeepSeek_Harness_Amo_Image", "config_watch.py"),
+        shutil.copy2(os.path.join(PLUGINS, "DeepSeek_Harness_Amo_Finance", "config_watch.py"),
                      os.path.join(plugin, "config_watch.py"))
         module = load(os.path.join(plugin, "config_watch.py"))
         self.assertEqual(module.SHIM_SOURCE, "fallback")
@@ -236,9 +330,7 @@ class FakeSavedConfig(dict):
 class ConfigGuardTest(unittest.TestCase):
     """config_guard：同一份实现 + 配置自愈行为不变。"""
 
-    PLUGINS_WITH_GUARD = ("DeepSeek_Harness_Amo_Terminal", "DeepSeek_Harness_Amo_Image",
-                          "DeepSeek_Harness_Amo_Finance", "DeepSeek_Harness_Amo_Market",
-                          "DeepSeek_Harness_Amo_Medical")
+    PLUGINS_WITH_GUARD = tuple(plugin for plugin, _ in CONFIG_GUARD_ENTRIES)
 
     def _module(self, plugin):
         return load(os.path.join(PLUGINS, plugin, "config_guard.py"))
@@ -318,16 +410,11 @@ class LinkTest(unittest.TestCase):
     PANEL_KEYS = ("terminal_connected", "terminal_name", "terminal_version",
                   "data_connected", "bot_id", "last_heartbeat", "error")
 
-    def _module(self, plugin, *extra):
-        return load(os.path.join(PLUGINS, plugin, *extra, "link.py"))
+    def _module(self, plugin, sub=""):
+        return load(entry_path(plugin, sub, "link.py"))
 
     def test_all_use_shared_implementation(self):
-        modules = [self._module("DeepSeek_Harness_Amo_Image"),
-                   self._module("DeepSeek_Harness_Amo_Image", "sp"),
-                   self._module("DeepSeek_Harness_Amo_Finance"),
-                   self._module("DeepSeek_Harness_Amo_Market"),
-                   self._module("DeepSeek_Harness_Amo_Medical"),
-                   self._module("DeepSeek_Harness_Amo_Terminal", "mem")]
+        modules = [self._module(plugin, sub) for plugin, sub in LINK_ENTRIES]
         for module in modules:
             self.assertEqual(module.SHIM_SOURCE, "shared")
         for module in modules[1:]:
@@ -368,7 +455,7 @@ class LinkFallbackTest(unittest.TestCase):
         self.addCleanup(shutil.rmtree, root, True)
         plugin = os.path.join(root, "DeepSeek_Harness_Amo_Image")
         os.makedirs(plugin)
-        shutil.copy2(os.path.join(PLUGINS, "DeepSeek_Harness_Amo_Image", "link.py"),
+        shutil.copy2(os.path.join(PLUGINS, "DeepSeek_Harness_Amo_Market", "link.py"),
                      os.path.join(plugin, "link.py"))
         module = load(os.path.join(plugin, "link.py"))
         self.assertEqual(module.SHIM_SOURCE, "fallback")
