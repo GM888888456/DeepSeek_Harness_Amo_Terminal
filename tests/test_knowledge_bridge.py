@@ -50,8 +50,16 @@ class BridgeCase(unittest.TestCase):
 
 
 class SwitchTest(BridgeCase):
-    def test_disabled_when_host_has_no_such_key(self):
+    def test_on_by_default_when_key_is_missing(self):
+        """开关默认开：宿主没配过这一项也应该学（配置项默认值就是 true）。"""
         bridge = self.bridge(plugin=FakePlugin(None))
+        self.assertTrue(bridge.enabled())
+        self.assertTrue(bridge.observe({"content": WAL}))
+        self.assertTrue(bridge.flush(5.0))
+        self.assertEqual(bridge.counters["added"], 1)
+
+    def test_explicit_disable_stops_writes(self):
+        bridge = self.bridge(plugin=FakePlugin(False))
         self.assertFalse(bridge.enabled())
         self.assertFalse(bridge.observe({"content": WAL}))
         self.assertFalse(os.path.exists(self.data_dir()))

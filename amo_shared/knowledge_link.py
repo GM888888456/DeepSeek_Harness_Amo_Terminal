@@ -124,9 +124,13 @@ def _enabled(plugin) -> bool:
     if str(os.environ.get("AMO_KNOWLEDGE") or "") == "1":
         return True
     try:
-        value = plugin.cfg_bool("enable_knowledge_module", None)
+        # 默认开：模块只能写自己的作用域，不会污染全局；关的时候用配置或环境变量。
+        value = plugin.cfg_bool("enable_knowledge_module", True)
     except Exception:
-        value = None
+        # 没有配置系统的宿主（单测、非插件环境）：不擅自建库
+        return str(os.environ.get("AMO_KNOWLEDGE") or "") == "1"
+    if value is None:
+        value = True
     return bool(value)
 
 

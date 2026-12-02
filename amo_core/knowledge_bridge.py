@@ -73,15 +73,15 @@ class KnowledgeBridge:
             return False
         if str(os.environ.get("AMO_KNOWLEDGE_DISABLE") or "") == "1":
             return False
-        value = None
         try:
-            value = self.plugin.cfg_bool("enable_knowledge_learn", None)
+            # 默认开：_conf_schema.json 里 enable_knowledge_learn 的默认值就是 true，
+            # 宿主没配过这一项时 cfg_bool 会返回这里的默认值。
+            value = self.plugin.cfg_bool("enable_knowledge_learn", True)
         except Exception:
-            value = None
+            # 没有配置系统的宿主（单测、非插件环境）：不擅自建库，除非显式 AMO_KNOWLEDGE=1
+            return str(os.environ.get("AMO_KNOWLEDGE") or "") == "1"
         if value is None:
-            # 配置项不存在时不擅自启用（P5 会把默认值写进 _conf_schema.json）；
-            # 想先手动验证就 AMO_KNOWLEDGE=1。
-            value = str(os.environ.get("AMO_KNOWLEDGE") or "") == "1"
+            value = True
         return bool(value)
 
     # ── 对外 ──────────────────────────────────────────────────────
