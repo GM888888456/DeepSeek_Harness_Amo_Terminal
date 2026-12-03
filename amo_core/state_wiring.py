@@ -22,9 +22,16 @@ except Exception:  # pragma: no cover
     logger = logging.getLogger("amo.state")
 
 from .behavior import BehaviorMemory, Opportunity, OpportunityBus, judge
+from .behavior import providers, signals as signals_mod
 from .state import Event, StateEngine, StateStore
 from .state import transition
 from .state.domains import conversation as conversation_domain
+
+try:
+    from .timeutil import quiet_now
+except Exception:  # pragma: no cover
+    def quiet_now(_spec):
+        return False
 
 try:
     from .state.event import (
@@ -53,6 +60,62 @@ def _threshold(plugin) -> float:
         return max(0.0, min(1.0, float(plugin.cfg_float("behavior_judge_threshold", 0.5))))
     except Exception:
         return 0.5
+
+
+def signals(plugin) -> dict:
+    """最近一次算出来的行为信号（可能为空）。"""
+    engine = engine_of(plugin)
+    if engine is None:
+        return {}
+    sig = engine.state.behavior.get("signals")
+    return dict(sig) if isinstance(sig, dict) else {}
+
+
+def refresh_signals(plugin, snap=None) -> dict:
+    """把九维/心流/生理/对话/日程算成 willingness/timing 这些数，写进状态树。"""
+    engine = engine_of(plugin)
+    if engine is None:
+        return {}
+    st = getattr(plugin, "state", None)
+    if snap is None and st is not None:
+        try:
+            snap = st.snapshot()
+        except Exception:
+            snap = None
+    snap = snap or {}
+    activity = snap.get("activity") or {}
+    behavior = activity.get("behavior") if isinstance(activity, dict) else {}
+    try:
+        inner = plugin._inner_state() or {}
+    except Exception:
+        inner = {}
+    try:
+        urge = float(plugin.feelings.voice_urge())
+    except Exception:
+        urge = 0.5
+    try:
+        quiet = bool(quiet_now(plugin.cfg_str("quiet_hours", "23:30-07:30")))
+    except Exception:
+        quiet = False
+    asleep = bool((engine.state.behavior or {}).get("asleep"))
+    if not asleep:
+        try:
+            asleep = bool(plugin._sleeping_now())
+        except Exception:
+            asleep = False
+    conv = conversation_domain.busy(engine.state.conversation, _now())
+    sig = signals_mod.compute(
+        inner=inner, voice_urge=urge,
+        physiology=snap.get("physiology") or {},
+        conversation=conv,
+        category=str(activity.get("category") or ""),
+        behavior=behavior if isinstance(behavior, dict) else {},
+        quiet=quiet, asleep=asleep, now=_now(),
+    )
+    engine.state.behavior["signals"] = sig
+    if engine.store is not None:
+        engine.store.mark_dirty()
+    return sig
 
 
 def _hold_seconds(plugin) -> float:
@@ -86,6 +149,7 @@ def setup(plugin):
     plugin.amo_opportunities = OpportunityBus(clock=time.time)
     try:
         sync_world(plugin, force=True)
+        refresh_signals(plugin)
         conv = conversation_domain.busy(engine.state.conversation, _now())
         logger.info(
             "[amo] 统一状态已就绪（schema=%s，对话=%s）"
@@ -124,6 +188,10 @@ def sync_world(plugin, *, force: bool = False) -> None:
         inner = {}
     if isinstance(inner, dict) and inner:
         engine.emit(EMOTION_CHANGED, inner=inner, mood=str(getattr(state, "mood", "") or ""))
+    try:
+        refresh_signals(plugin, snap=snap)
+    except Exception as exc:
+        logger.debug("[amo] 行为信号刷新失败: %s" % exc)
 
 
 def note_user(plugin, event, text) -> None:
@@ -163,6 +231,20 @@ def note_user(plugin, event, text) -> None:
                      group=not private, snap=snap, profile=profile)
     # 他说话 → 正在进行的非对话行为被打断（不是两个系统同时跑）
     _interrupt_if_needed(plugin, engine, umo)
+    try:
+        refresh_signals(plugin, snap=snap)
+    except Exception:
+        pass
+    # 观察（不执行）：这条消息在裁决器眼里是什么——对话/延续谁赢，留证据给日志和面板
+    try:
+        items = [providers.reply(umo=umo, uid=uid)]
+        info = conversation_domain.live(engine.state.conversation, umo, _now(), window=180.0)
+        if info.get("status") in transition.LIVE:
+            items.append(providers.continuation(umo=umo, uid=uid))
+        decision = adjudicate(plugin, items)
+        logger.debug("[amo] 对话裁决：%s" % decision.explain())
+    except Exception as exc:
+        logger.debug("[amo] 对话裁决失败: %s" % exc)
 
 
 def _interrupt_if_needed(plugin, engine, umo="") -> None:
@@ -186,6 +268,7 @@ def sleep_changed(plugin, asleep, *, umo="") -> None:
         return
     try:
         engine.sleep(bool(asleep), umo=str(umo or ""))
+        refresh_signals(plugin)
     except Exception as exc:
         logger.debug("[amo] 统一状态（睡眠）失败: %s" % exc)
 
@@ -256,6 +339,18 @@ def opportunity(kind, *, score=0.6, source="", umo="", uid="", reason="",
     )
 
 
+def ritual_opportunity(kind, **kwargs) -> Opportunity:
+    return providers.ritual(kind, **kwargs)
+
+
+def proactive_opportunity(**kwargs) -> Opportunity:
+    return providers.proactive(**kwargs)
+
+
+def scene_opportunity(kind, **kwargs) -> Opportunity:
+    return providers.scene(kind, **kwargs)
+
+
 def adjudicate(plugin, items, **kwargs):
     """机会进池 → 单点裁决。返回 Decision（``.ok`` / ``.kind`` / ``.explain()``）。"""
     engine = engine_of(plugin)
@@ -296,6 +391,8 @@ def snapshot(plugin, umo="") -> dict:
         return {}
 
 
-__all__ = ["setup", "sync_world", "note_user", "note_bot", "sleep_changed", "start_action",
+__all__ = ["setup", "sync_world", "note_user", "note_bot", "sleep_changed", "signals",
+           "refresh_signals", "ritual_opportunity", "proactive_opportunity",
+           "scene_opportunity", "start_action",
            "record_action", "busy", "busy_reason", "opportunity", "adjudicate",
            "snapshot", "engine_of"]

@@ -1286,9 +1286,8 @@ class TickerMixin:
                         from . import state_wiring as _sw_rt
                     except ImportError:
                         from amo_core import state_wiring as _sw_rt  # type: ignore
-                    _dec = _sw_rt.adjudicate(self, [_sw_rt.opportunity(
-                        "ritual:" + kind, score=0.85, source="ritual",
-                        umo=targets[0], uid=uid, reason="时间窗口",
+                    _dec = _sw_rt.adjudicate(self, [_sw_rt.ritual_opportunity(
+                        kind, umo=targets[0], uid=uid,
                     )], quiet=quiet_now(self.cfg_str("quiet_hours", "23:30-07:30")),
                         asleep=self._sleeping_now())
                     if not _dec.ok:
@@ -1698,10 +1697,9 @@ class TickerMixin:
                 from . import state_wiring as _sw_op
             except ImportError:
                 from amo_core import state_wiring as _sw_op  # type: ignore
-            # 场景里的 "chat" 是主动开话头，按第 5 层判；不映射会掉进第 2 层。
-            _judge_kind = "proactive:scene" if kind == "chat" else kind
-            _dec = _sw_op.adjudicate(self, [_sw_op.opportunity(
-                _judge_kind, score=0.7, source="opportunity", reason="场景机会",
+            # 场景里的 "chat" 是主动开话头（第 5 层），映射在 providers 里统一做
+            _dec = _sw_op.adjudicate(self, [_sw_op.scene_opportunity(
+                kind, stage=stage,
             )], asleep=self._sleeping_now(),
                 behavior=(stage.get("behavior") or {}))
             _allow = bool(_dec.ok)
@@ -1877,15 +1875,21 @@ class TickerMixin:
                         from . import state_wiring as _sw_pa
                     except ImportError:
                         from amo_core import state_wiring as _sw_pa  # type: ignore
-                    _willing = 0.6
+                    # 意愿来自 signals（九维 + 心流 + 时机），不是现拍脑袋
+                    _sig = {}
                     try:
-                        _willing = float(self.feelings.voice_urge())
+                        _sig = _sw_pa.signals(self) or {}
                     except Exception:
-                        _willing = 0.6
-                    _dec = _sw_pa.adjudicate(self, [_sw_pa.opportunity(
-                        "proactive", score=_willing, source="proactive",
-                        umo=target_umo, uid=uid, reason="她自己的主动性",
-                        payload={"willingness": _willing},
+                        _sig = {}
+                    _willing = _sig.get("willingness")
+                    if _willing is None:
+                        try:
+                            _willing = float(self.feelings.voice_urge())
+                        except Exception:
+                            _willing = 0.6
+                    _dec = _sw_pa.adjudicate(self, [_sw_pa.proactive_opportunity(
+                        umo=target_umo, uid=uid, willingness=_willing,
+                        energy=_sig.get("energy"),
                     )], quiet=quiet, asleep=self._sleeping_now(),
                         behavior=(snap.get("activity") or {}).get("behavior"))
                     if not _dec.ok:

@@ -127,7 +127,8 @@ def _emotion(state, name, default=0.5) -> float:
 
 def _components(state, opp: Opportunity, *, now, busy, memory: BehaviorMemory,
                 quiet: bool, asleep: bool, behavior: dict | None,
-                higher_tier: bool) -> dict:
+                higher_tier: bool, signals: dict | None = None) -> dict:
+    signals = signals or {}
     kind = opp.kind
     tier = opp.tier
     payload = opp.payload or {}
@@ -140,8 +141,12 @@ def _components(state, opp: Opportunity, *, now, busy, memory: BehaviorMemory,
         emotional = _clamp(0.65 * (1.0 - _emotion(state, "security"))
                            + 0.35 * (1.0 - _emotion(state, "pleasure")))
     elif kind.startswith("proactive") or kind in ("continue", "chat"):
-        emotional = _clamp(_emotion(state, "affiliation") * 0.8
-                           + _emotion(state, "attachment") * 0.2)
+        # 心流降级之后只剩数字：social_need 就是「她现在有多想跟人说话」
+        if "social_need" in signals:
+            emotional = _clamp(signals.get("social_need"))
+        else:
+            emotional = _clamp(_emotion(state, "affiliation") * 0.8
+                               + _emotion(state, "attachment") * 0.2)
     elif kind.startswith("ritual"):
         emotional = _clamp(_emotion(state, "attachment") * 0.7
                            + _emotion(state, "affiliation") * 0.3)
@@ -166,9 +171,12 @@ def _components(state, opp: Opportunity, *, now, busy, memory: BehaviorMemory,
         continuity = 1.0 if tier <= priority.TIER_CONTINUE else 0.35
     elif status == transition.CLOSING:
         continuity = 0.8 if tier <= priority.TIER_CARE else 0.2
+    if tier <= priority.TIER_CONTINUE and "continuity" in signals:
+        continuity = max(continuity, _clamp(signals.get("continuity")))
 
-    # spontaneity：她自己的主动性（心流/九维）
-    spontaneity = _clamp(payload.get("willingness", _emotion(state, "agency", 0.58)))
+    # spontaneity：她自己的主动性（心流/九维 → signals.willingness）
+    spontaneity = _clamp(payload.get(
+        "willingness", signals.get("willingness", _emotion(state, "agency", 0.58))))
 
     # interruption：只有非对话类行为才被压
     interruption = 0.0
@@ -183,7 +191,7 @@ def _components(state, opp: Opportunity, *, now, busy, memory: BehaviorMemory,
     conflict = 1.0 if higher_tier else 0.0
 
     # fatigue
-    energy = _clamp(payload.get("energy", 0.6))
+    energy = _clamp(payload.get("energy", signals.get("energy", 0.6)))
     fatigue = _clamp((0.45 - energy) / 0.45) if energy < 0.45 else 0.0
 
     # context_mismatch
@@ -199,6 +207,10 @@ def _components(state, opp: Opportunity, *, now, busy, memory: BehaviorMemory,
             mismatch = 1.0
         elif kind == "social" and behavior.get("social") is False:
             mismatch = 1.0
+    # 时机不好（静音/睡觉/上班/精力见底）也算场景不对，但只软压非对话行为
+    timing = signals.get("timing")
+    if timing is not None and tier >= priority.TIER_PROACTIVE:
+        mismatch = max(mismatch, _clamp((1.0 - _clamp(timing)) * 0.8))
 
     return {
         "relevance": relevant,
@@ -222,6 +234,10 @@ def judge(state, opportunities, *, now=None, memory: BehaviorMemory | None = Non
     now = float(now if now is not None else time.time())
     memory = memory or BehaviorMemory(state.behavior)
     items = [item for item in (opportunities or ()) if isinstance(item, Opportunity)]
+    signals = (state.behavior or {}).get("signals") or {}
+    if isinstance(signals, dict) and signals:
+        asleep = bool(asleep or signals.get("asleep"))
+        quiet = bool(quiet or signals.get("quiet"))
     busy = conversation_domain.busy(state.conversation, now, window=window)
     status = busy.get("status") or transition.IDLE
 
@@ -263,7 +279,7 @@ def judge(state, opportunities, *, now=None, memory: BehaviorMemory | None = Non
 
         comps = _components(state, opp, now=now, busy=busy, memory=memory,
                             quiet=quiet, asleep=asleep, behavior=behavior,
-                            higher_tier=opp.tier > max_tier)
+                            higher_tier=opp.tier > max_tier, signals=signals)
         score = priority.TIER_BASE.get(opp.tier, 0.4)
         for name, value in comps.items():
             weight = WEIGHTS.get(name, 0.0)

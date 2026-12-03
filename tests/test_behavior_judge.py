@@ -17,6 +17,8 @@ if ROOT not in sys.path:
 
 from amo_core.behavior import BehaviorMemory, Opportunity, OpportunityBus, judge  # noqa: E402
 from amo_core.behavior import priority  # noqa: E402
+from amo_core.behavior import providers as P  # noqa: E402
+from amo_core.behavior import signals as S  # noqa: E402
 from amo_core.state import AmoState  # noqa: E402
 from amo_core.state.domains import conversation as C  # noqa: E402
 from amo_core.state.domains import emotion as E  # noqa: E402
@@ -126,6 +128,77 @@ class JudgeTest(unittest.TestCase):
         self.assertFalse(dec.ok)
 
 
+class SignalTest(unittest.TestCase):
+    def test_quiet_and_asleep_kill_timing(self):
+        sig = S.compute(quiet=True)
+        self.assertLessEqual(sig["timing"], 0.15)
+        self.assertFalse(sig["available"])
+        sig = S.compute(asleep=True)
+        self.assertEqual(sig["timing"], 0.0)
+        self.assertEqual(sig["willingness"], 0.0)
+
+    def test_flowing_raises_continuity(self):
+        low = S.compute(conversation={"status": "idle", "age": 100000})
+        high = S.compute(conversation={"status": "flowing", "age": 5})
+        self.assertLess(low["continuity"], high["continuity"])
+        self.assertEqual(high["continuity"], 1.0)
+
+    def test_work_lowers_timing(self):
+        self.assertLess(S.compute(category="work")["timing"],
+                        S.compute(category="rest")["timing"])
+
+    def test_energy_feeds_fatigue(self):
+        tired = S.compute(physiology={"energy": 10})
+        fresh = S.compute(physiology={"energy": 90})
+        self.assertLess(tired["energy"], fresh["energy"])
+        self.assertLess(tired["timing"], fresh["timing"])
+
+    def test_summary(self):
+        self.assertIn("主动", S.summary(S.compute()))
+
+
+class ProviderTest(unittest.TestCase):
+    def test_kinds_and_tiers(self):
+        self.assertEqual(P.reply(umo=UMO).tier, priority.TIER_REPLY)
+        self.assertEqual(P.continuation(umo=UMO).tier, priority.TIER_CONTINUE)
+        self.assertEqual(P.care(umo=UMO).tier, priority.TIER_CARE)
+        self.assertEqual(P.proactive(umo=UMO).tier, priority.TIER_PROACTIVE)
+        self.assertEqual(P.ritual("goodnight", umo=UMO).tier, priority.TIER_RITUAL)
+        self.assertEqual(P.scene("photo", stage={}).tier, priority.TIER_RANDOM)
+        self.assertEqual(P.scene("chat", stage={}).kind, "proactive:scene")
+        self.assertEqual(P.scene("chat", stage={}).tier, priority.TIER_PROACTIVE)
+
+    def test_scene_carries_place(self):
+        opp = P.scene("photo", stage={"place": "家", "activity": "窝着"})
+        self.assertEqual(opp.payload.get("place"), "家")
+
+
+class SignalJudgeTest(unittest.TestCase):
+    def test_judge_reads_stored_signals(self):
+        state = make_state()
+        state.behavior["signals"] = {"willingness": 0.11, "social_need": 0.22,
+                                     "timing": 0.9, "energy": 0.9, "continuity": 0.2,
+                                     "quiet": False, "asleep": False}
+        dec = judge(state, [Opportunity("proactive:scene", score=0.8, umo=UMO)], now=T0)
+        comps = dec.ranked[0].components
+        self.assertAlmostEqual(comps["spontaneity"], 0.11, places=3)
+        self.assertAlmostEqual(comps["emotional_drive"], 0.22, places=3)
+
+    def test_signals_quiet_is_a_hard_reject(self):
+        state = make_state()
+        state.behavior["signals"] = {"quiet": True, "asleep": False, "timing": 0.15}
+        dec = judge(state, [Opportunity("proactive", score=0.9, umo=UMO)], now=T0)
+        self.assertFalse(dec.ok)
+        self.assertIn("静音", dec.explain())
+
+    def test_bad_timing_lowers_score(self):
+        state = make_state()
+        good = judge(state, [Opportunity("photo", score=0.8, umo=UMO)], now=T0)
+        state.behavior["signals"] = {"timing": 0.2, "energy": 0.8}
+        bad = judge(state, [Opportunity("photo", score=0.8, umo=UMO)], now=T0)
+        self.assertLess(bad.ranked[0].score, good.ranked[0].score)
+
+
 class FakeDB:
     def __init__(self):
         self.kv = {}
@@ -168,7 +241,7 @@ class FakePlugin:
         self.amo_state = None
         self._amo_world_sync_at = 0.0
         self.cfg = {"unified_state": True, "conversation_hold_minutes": 10,
-                    "behavior_judge_threshold": 0.5}
+                    "behavior_judge_threshold": 0.5, "quiet_hours": ""}
 
     def cfg_bool(self, key, default=False):
         return bool(self.cfg.get(key, default))
@@ -191,6 +264,9 @@ class FakePlugin:
     def _inner_state(self):
         return {"pleasure": 0.6, "affiliation": 0.7, "attachment": 0.6,
                 "security": 0.6, "exploration": 0.5, "agency": 0.6}
+
+    def _sleeping_now(self):
+        return False
 
 
 class WiringTest(unittest.TestCase):
@@ -229,6 +305,11 @@ class WiringTest(unittest.TestCase):
             wiring.opportunity("ritual:goodnight", score=0.9, umo=UMO)])
         # 失败不写行为记忆 → 不应被冷却挡住
         self.assertTrue(dec.ok)
+
+    def test_setup_computes_signals(self):
+        sig = wiring.signals(self.plugin)
+        self.assertIn("willingness", sig)
+        self.assertIn("timing", sig)
 
     def test_sleep_blocks_scene_opportunity(self):
         wiring.sleep_changed(self.plugin, True, umo=UMO)
