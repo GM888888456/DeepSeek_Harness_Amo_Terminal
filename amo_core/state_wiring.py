@@ -195,11 +195,13 @@ def sync_world(plugin, *, force: bool = False) -> None:
     except Exception:
         asleep_now = None
     if asleep_now is not None:
-        prev = bool((engine.state.behavior or {}).get("asleep"))
-        if prev != asleep_now:
+        prev = (engine.state.behavior or {}).get("asleep")
+        # 第一次对账（prev 是 None）也写一次：状态树里不许出现「不知道睡没睡」
+        if prev is None or bool(prev) != asleep_now:
             engine.sleep(asleep_now, umo="")
             logger.debug("[amo] 睡眠状态对账：%s → %s"
-                         % ("睡着" if prev else "醒着", "睡着" if asleep_now else "醒着"))
+                         % ("未知" if prev is None else ("睡着" if prev else "醒着"),
+                            "睡着" if asleep_now else "醒着"))
     try:
         refresh_signals(plugin, snap=snap)
     except Exception as exc:
