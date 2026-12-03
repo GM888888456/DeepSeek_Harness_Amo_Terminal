@@ -1402,12 +1402,6 @@
     "default": true,
     "hint": "关掉后群里不响应生图。"
   },
-  "require_at_in_group": {
-    "type": "bool",
-    "description": "群里必须 @ 才响应",
-    "default": true,
-    "hint": "群聊必须真正 @ 机器人才响应（唤醒词不算）；默认开启，避免陌生人刷图。"
-  },
   "quote_in_group": {
     "type": "bool",
     "description": "群里引用原消息",

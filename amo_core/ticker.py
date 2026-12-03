@@ -687,6 +687,9 @@ class TickerMixin:
         if now_ts() - to_float(getattr(self, "_last_office_tick", 0), 0) > 600:
             self._last_office_tick = now_ts()
             self._spawn(self._auto_office_tick())
+        if now_ts() - to_float(getattr(self, "_last_social_event_sync", 0), 0) > 1800:
+            self._last_social_event_sync = now_ts()
+            self._spawn(self._sync_social_events())
         if now_ts() - to_float(getattr(self, "_last_diary_check", 0), 0) > 300:
             self._last_diary_check = now_ts()
             self._spawn(self._maybe_daily_diary())

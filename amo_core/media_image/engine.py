@@ -245,7 +245,7 @@ WEB_EDITABLE = (
     "provider", "api_base", "api_key", "model", "size", "n", "quality", "style",
     "timeout", "request_style", "negative_prompt", "aspect_ratio", "chat_modalities",
     "custom_url", "custom_body", "custom_response_path",
-    "enable", "allow_private", "allow_group", "require_at_in_group", "quote_in_group",
+    "enable", "allow_private", "allow_group", "quote_in_group",
     "cooldown_seconds", "private_daily_limit", "group_daily_limit", "safe_mode",
     "blocked_reply", "reply_prefix", "error_reply",
     "character_appearance", "character_hairstyle", "character_outfits",
@@ -255,7 +255,7 @@ WEB_EDITABLE = (
     "use_memory_context", "memory_context_limit",
 )
 WEB_BOOL_KEYS = frozenset({
-    "enable", "allow_private", "allow_group", "require_at_in_group", "quote_in_group",
+    "enable", "allow_private", "allow_group", "quote_in_group",
     "safe_mode", "lock_scene_to_schedule", "use_memory_context", "chat_modalities",
 })
 WEB_INT_KEYS = frozenset({
@@ -2624,7 +2624,7 @@ class AmoImageEngine:
             "timeout", "request_style", "negative_prompt", "aspect_ratio", "chat_modalities",
             "custom_url", "custom_body", "custom_response_path",
             "character_appearance", "use_memory_context", "memory_context_limit",
-            "allow_private", "allow_group", "require_at_in_group", "quote_in_group",
+            "allow_private", "allow_group", "quote_in_group",
             "keywords", "photo_keywords", "photo_default_prompt", "cooldown_seconds",
             "private_daily_limit", "group_daily_limit",
             "safe_mode", "blocked_reply", "reply_prefix", "error_reply", "batch_max",

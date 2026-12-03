@@ -89,3 +89,43 @@ def test_unknown_name_keeps_at_text():
     chain = guard._chain_from_text(None, "@查无此人 嗯", {})
     assert chain[0].text.startswith("@查无此人")
     assert not any(type(comp).__name__ == "At" for comp in chain)
+
+
+def test_drive_claim_with_shi():
+    """2026-12-03 用户截图：「我是自己开的车啊」——三条正则全没命中。"""
+    guard = Guard()
+    for text in ("我是自己开的车啊", "我自己开的车", "我这就开车过去",
+                 "我今天开车来的", "我一路开过来的", "我开车不看手机"):
+        fixed = guard._guard_self_location(text, "路上")
+        assert "老周" in fixed, (text, fixed)
+        assert "我" not in fixed.replace("老周", ""), (text, fixed)
+
+
+def test_someone_else_driving_is_left_alone():
+    guard = Guard()
+    for text in ("我坐老周开的车", "他开车来接我", "我妈开车来接我",
+                 "我不会开车", "我不开车", "我不想开车"):
+        assert guard._guard_self_location(text, "路上") == text, text
+
+
+def test_driver_absent_sentence_is_dropped():
+    guard = Guard()
+    act = {"activity": "出门去贵安看机房，园区外环在修路", "place": "路上",
+           "category": "commute", "note": "老周开车，路上约 150 分钟"}
+    out = guard._guard_driver_fact("老周开着车啊\n\n老周今天休息，没跟我来", act)
+    assert "老周" in out
+    assert "休息" not in out and "没跟我来" not in out
+    # 日程没写老周时一个字都不许动
+    other = {"activity": "在家休息", "place": "家", "category": "rest"}
+    assert guard._guard_driver_fact("老周今天休息", other) == "老周今天休息"
+
+
+def test_segments_prewrite_tail_before_sleeping():
+    """2026-12-03 重复发送的回归：被打断时框架只会发 result.chain，
+    所以在开睡之前就必须把「还没发的那一段」写回去。"""
+    import pathlib
+    src = pathlib.Path(__file__).resolve().parents[1].joinpath("main.py").read_text(encoding="utf-8")
+    body = src[src.index("async def _split_multiline_reply"):]
+    body = body[:body.index("@filter.on_decorating_result()")]
+    assert "_early.chain" in body
+    assert body.index("_early.chain") < body.index("await asyncio.sleep(wait)")

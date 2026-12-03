@@ -278,7 +278,12 @@ class ReplyMixin:
         )
         if reply:
             reply = self._trim_reply(reply)
-            reply = self._guard_self_location(reply, (snap.get("activity") or {}).get("place"))
+            _act = snap.get("activity") or {}
+            reply = self._guard_self_location(reply, _act.get("place"))
+            try:
+                reply = self._guard_driver_fact(reply, _act)
+            except Exception:
+                pass
         return reply
 
     async def _incoming_self_lines(self, req) -> str:

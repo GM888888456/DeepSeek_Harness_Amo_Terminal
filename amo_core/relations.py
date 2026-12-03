@@ -465,20 +465,14 @@ class RelationsMixin:
         persona = None
         if manager is not None:
             try:
-                conversation_persona_id = None
-                cm = getattr(self.context, "conversation_manager", None)
-                if cm is not None:
-                    cid = await cm.get_curr_conversation_id(key)
-                    if cid:
-                        conv = await cm.get_conversation(key, cid)
-                        conversation_persona_id = getattr(conv, "persona_id", None)
+                # 2026-12-03：AstrBot 4.30 的签名是
+                # resolve_selected_persona(*, umo, platform_name) -> (id, persona, implicit)，
+                # 旧代码还按四件套 + conversation_persona_id 调，每条消息都抛一次
+                # 「unexpected keyword argument」再退回默认人格。
                 platform_name = key.split(":", 1)[0] if ":" in key else ""
-                _, persona, _, _ = await manager.resolve_selected_persona(
-                    umo=key,
-                    conversation_persona_id=conversation_persona_id,
-                    platform_name=platform_name,
-                    provider_settings={},
-                )
+                _resolved = await manager.resolve_selected_persona(
+                    umo=key, platform_name=platform_name)
+                persona = _resolved[1] if isinstance(_resolved, (tuple, list)) else _resolved
             except Exception as exc:
                 logger.debug("[amo] 解析当前人格失败: %s" % exc)
             if persona is None:

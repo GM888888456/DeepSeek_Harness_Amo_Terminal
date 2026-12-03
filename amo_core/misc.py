@@ -1166,14 +1166,33 @@ class MiscMixin:
         value = str(text or "")
         # 2026-12-01（用户口径）：日程写着老周开车，她却说「我在开车」「我亲自开」。
         # 她不会开车，这句话只能改成老周；开门窗不算。
+        # 2026-12-03（用户截图「我是自己开的车啊」）：上一版只认「我在开车」
+        # 「我开的车」「我亲自开」三种紧挨着的写法，中间夹一个「是」就整句漏过去，
+        # 三条正则一条都没命中。改成按「我 …(自己/亲自)? 开 … 车」整段认：
+        # 不跨句、不跨标点；中间夹着老周/司机/他/她/家里人时不动——那是在说别人的车。
+        _CLAUSE = r"[^，。！？、；：\n]"
+        _NOT_OTHER = (r"(?!" + _CLAUSE + r"{0,6}"
+                      r"(?:老周|司机|别人|他们|她们|他|她|同事|经理|朋友|爸|妈|叔|姨|哥|姐))"
+                      + _CLAUSE + r"{0,6}?")
+        # 「我不会开车」「我不开车」「我不想开车」都是实话，一个字都不能动：
+        # 只拦紧贴在「开」前面的否定词（「我开车不看手机」后面的那个「不」不算）。
+        _NO_NEG = r"(?<!不)(?<!没)(?<!别)(?<!不会)(?<!没学会)(?<!不想)"
+        value = re.sub(r"车(?:是|就是)?我开(?:的)?", "车是老周开的", value)
         value = re.sub(
-            r"我(?:正|还|也|刚|一直)?(?:在|要|得)?(?:自己)?(?:亲自)?开车"
-            r"(?!窗|门|锁|出|进)",
+            r"我" + _NOT_OTHER + r"(?:自己|亲自|本人)?" + _NO_NEG
+            + r"开(?:着|了)?的?车(?!窗|门|锁|出|进)",
             "老周开着车", value,
         )
-        value = re.sub(r"我(?:自己)?(?:亲自)?开(?:的)?车(?!窗|门|锁)", "老周开的车", value)
-        # 「我亲自开」这种连「车」字都省了的说法（开窗/开心/开玩笑不算）
-        value = re.sub(r"我(?:亲自|自己)开(?!心|玩笑|会|始|启|学|店|门|窗|锁)", "老周开", value)
+        # 不带「车」字的：「我一路开过来的」
+        value = re.sub(
+            r"我" + _NOT_OTHER + _NO_NEG + r"开(?:着|了)?(?:车)?过来(?:的)?",
+            "老周开着车过来", value,
+        )
+        # 「我是自己开的」「我亲自开」这种连「车」字都省了的说法（开窗/开心/开玩笑不算）
+        value = re.sub(
+            r"我" + _NOT_OTHER + r"(?:自己|亲自|本人)" + _NO_NEG
+            + r"开(?!心|玩笑|会|始|启|学|店|门|窗|锁|车)", "老周开", value,
+        )
         place = self._short_place(place)
         if not value or not place:
             return value
@@ -1189,6 +1208,32 @@ class MiscMixin:
                 "我在" + place, value,
             )
         return value
+
+    def _guard_driver_fact(self, text, activity):
+        """日程写着老周在开车时，不许她说「老周今天休息、没跟我来」。
+
+        2026-12-03 截图：出口刚把「我是自己开的车」改成「老周开着车」，
+        下一句又接「老周今天休息，没跟我来」——两句自己打架，也跟日程打架。
+        谁开车是日程定的硬事实，冲突的那一整句直接不发（硬改成「老周开着车」
+        只会更像胡话）。
+        """
+        value = str(text or "")
+        act = activity if isinstance(activity, dict) else {}
+        blob = "%s %s %s" % (act.get("activity") or "", act.get("place") or "",
+                             act.get("note") or "")
+        if "老周" not in blob and "司机" not in blob:
+            return value
+        if str(act.get("category") or "") != "commute" and not any(
+                w in blob for w in ("开车", "车里", "车上", "路上")):
+            return value
+        pat = re.compile(
+            r"(?:老周|司机)[^。！？!?\n]{0,12}"
+            r"(?:休息|放假|没来|不来|不在|请假|出差|没跟|没上班|还没起|在家待着)")
+        parts = [p for p in re.split(r"(?<=[。！？!?\n])", value) if p.strip()]
+        kept = [p for p in parts if not pat.search(p)]
+        if len(kept) == len(parts):
+            return value
+        return "".join(kept).strip() or "老周开着车，我在后排呢"
 
     def _lean_parts(self, parts):
         """精简模式：合并重复禁令、去掉多余解释；full 模式原样保留。"""

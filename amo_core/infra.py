@@ -111,7 +111,7 @@ class InfraMixin:
                     "character_appearance", "core_appearance", "self_face_max_distance",
                     "self_face_archive_max", "character_gender", "camera_mode",
                     "character_persona", "use_memory_context", "memory_context_limit",
-                    "allow_private", "allow_group", "require_at_in_group", "quote_in_group",
+                    "allow_private", "allow_group", "quote_in_group",
                     "keywords", "cooldown_seconds", "safe_mode", "blocked_reply",
                     "private_daily_limit", "group_daily_limit", "reply_prefix", "error_reply",
                     "request_style", "photo_keywords", "photo_default_prompt",
