@@ -52,7 +52,7 @@ class LearningEngine:
     def consider(self, item, *, source=None, scope_type: str = "private",
                  scope_id: str = "", caller: str | None = None,
                  status: str = KnowledgeStatus.UNVERIFIED.value,
-                 category: str = "") -> dict:
+                 category: str = "", screener: str = "") -> dict:
         data = item if isinstance(item, dict) else {"content": item}
         text = extractor.normalize(data.get("content"))
         source = source if source is not None else data.get("source")
@@ -62,7 +62,8 @@ class LearningEngine:
         scope_type = str(data.get("scope_type") or scope_type or "private")
         scope_id = str(data.get("scope_id") or scope_id or "")
 
-        reason = classifier.reject_reason(text, source_type, self.min_chars)
+        # screener 只影响「规则筛用哪套闸门」，落库的 source_type 仍是真实来源
+        reason = classifier.reject_reason(text, screener or source_type, self.min_chars)
         if reason:
             return self._skip(reason, text, source_type, caller)
 

@@ -46,7 +46,10 @@ _OPEN = {"proactive": True, "photo": True, "social": True, "available": True}
 _BEHAVIOR = {
     "sleep": _QUIET,
     "work": _BUSY,
-    "commute": _BUSY,
+    # 2026-12-04（用户口径）：老周开车，她坐后排——手是空的，能聊天、能发说说、
+    # 也能顺手自拍一张。以前按「忙」处理，主动/拍照/说说全 False，路上大半天
+    # 一点动静都没有（面板上就是「她现在不怎么活跃」）。
+    "commute": _OPEN,
     "exercise": {"proactive": False, "photo": True, "social": False, "available": True},
     "meal": _OPEN,
     "rest": _OPEN,

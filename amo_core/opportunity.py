@@ -35,7 +35,8 @@ KINDS = (KIND_PHOTO, KIND_CHAT, KIND_SOCIAL, KIND_QUIET)
 #: 场景（category）→ 机会权重
 BASE_WEIGHTS = {
     "work":     {KIND_CHAT: 0.10, KIND_PHOTO: 0.02, KIND_SOCIAL: 0.02, KIND_QUIET: 0.86},
-    "commute":  {KIND_CHAT: 0.08, KIND_PHOTO: 0.00, KIND_SOCIAL: 0.00, KIND_QUIET: 0.92},
+    # 车里/路上：手空着，聊天和说说都正常；自拍有点晃，概率压低
+    "commute":  {KIND_CHAT: 0.34, KIND_PHOTO: 0.10, KIND_SOCIAL: 0.16, KIND_QUIET: 0.40},
     "meal":     {KIND_CHAT: 0.30, KIND_PHOTO: 0.28, KIND_SOCIAL: 0.17, KIND_QUIET: 0.25},
     "rest":     {KIND_CHAT: 0.32, KIND_PHOTO: 0.24, KIND_SOCIAL: 0.14, KIND_QUIET: 0.30},
     "life":     {KIND_CHAT: 0.30, KIND_PHOTO: 0.26, KIND_SOCIAL: 0.16, KIND_QUIET: 0.28},
@@ -48,6 +49,8 @@ BASE_WEIGHTS = {
 
 #: 场景类型（zone）优先于 category：咖啡店/景区/家里/办公室各有各的节奏
 ZONE_WEIGHTS = {
+    # 路上：先看 zone。她坐在后排，不是不能说话
+    "road":    {KIND_CHAT: 0.34, KIND_PHOTO: 0.10, KIND_SOCIAL: 0.16, KIND_QUIET: 0.40},
     "cafe":    {KIND_CHAT: 0.32, KIND_PHOTO: 0.34, KIND_SOCIAL: 0.18, KIND_QUIET: 0.16},
     "scenic":  {KIND_CHAT: 0.18, KIND_PHOTO: 0.40, KIND_SOCIAL: 0.22, KIND_QUIET: 0.20},
     "home":    {KIND_CHAT: 0.34, KIND_PHOTO: 0.24, KIND_SOCIAL: 0.14, KIND_QUIET: 0.28},
@@ -57,7 +60,7 @@ ZONE_WEIGHTS = {
 
 #: 平均多久想一次事（分钟）；越闲越密
 MEAN_FACTOR = {
-    "work": 1.8, "commute": 2.0, "meal": 0.8, "rest": 0.9, "life": 1.0,
+    "work": 1.8, "commute": 1.1, "meal": 0.8, "rest": 0.9, "life": 1.0,
     "play": 0.8, "social": 0.9, "exercise": 1.4, "sleep": 4.0, "other": 1.2,
 }
 

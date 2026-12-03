@@ -40,6 +40,12 @@ _PERSON_RE = re.compile("|".join(re.escape(word) for word in _PERSON_DOMAIN))
 #: 这些来源是「资料」而不是「聊天」，人物闸门放宽（其余仍然拦）
 MATERIAL_SOURCES = ("tool", "document", "web", "code_repository", "external_api",
                     "task_result", "user_confirmed")
+#: 2026-12-04：聊天原文入口。它只收「看起来像知识」的句子，所以人物闸门按资料
+#: 来源处理（人称 + 私事领域词同时出现才拦），否则「我觉得 SQLite 的 WAL…」
+#: 这类句子永远进不了知识库——两天只学到两条餐饮记录就是这么来的。
+CHAT_KNOWLEDGE_SOURCES = ("chat_message",)
+#: 放宽来源（人物闸门 = has_self and has_domain）
+RELAXED_SOURCES = MATERIAL_SOURCES + CHAT_KNOWLEDGE_SOURCES
 
 _QUESTION_RE = re.compile(r"(吗|呢|么|？|\?)\s*$")
 _FILLER_RE = re.compile(r"^(哈+|嘿+|嗯+|哦+|在吗|在不在|早|早安|晚安|午安|好家伙|草|笑死)+[。！!…]*$")
@@ -90,7 +96,7 @@ def is_person_fact(text: str, source_type: str = "") -> bool:
         return False
     has_self = any(word in body for word in _SELF)
     has_domain = bool(_PERSON_RE.search(body))
-    if str(source_type or "") in MATERIAL_SOURCES:
+    if str(source_type or "") in RELAXED_SOURCES:
         return has_self and has_domain
     if has_self and has_domain:
         return True
@@ -107,7 +113,7 @@ def looks_like_knowledge(text: str) -> bool:
     if _TECH_HINT.search(body):
         return True
     # 没有术语也应允许「陈述句」：字数够、有判断词、不像寒暄
-    if len(body) >= 24 and re.search(r"(是|指|属于|包括|分为|意味着|叫做|简称|原理|原因)", body):
+    if len(body) >= 16 and re.search(r"(是|指|属于|包括|分为|意味着|叫做|简称|原理|原因)", body):
         return True
     return False
 

@@ -2000,6 +2000,18 @@ class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, Repl
                 self.state.affect_on_message(event, raw_text)
             except Exception as _aff_exc:
                 logger.debug("[amo] 心相摄入失败: %s" % _aff_exc)
+            # 2026-12-04：原文里像知识/技术的句子也进知识库（只入队，不阻塞聊天）
+            try:
+                try:
+                    _k_scope, _k_group = self._memory_scope(event)
+                except Exception:
+                    _k_scope, _k_group = "private", ""
+                self._knowledge_observe_text(
+                    str(self._canonical_uid(event) or ""), raw_text,
+                    scope=_k_scope, group_id=_k_group,
+                )
+            except Exception as _k_exc:
+                logger.debug("[amo] AKC 原文观察失败: %s" % _k_exc)
             try:
                 self._drives_on_message(raw_text)
                 try:

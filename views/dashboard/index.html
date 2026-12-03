@@ -223,9 +223,8 @@
     .theme-btn.active { color: var(--pink); border-color: var(--pink); }
     .status-shell { display: flex; flex-direction: column; }
     .status-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 6px; }
-    /* 2026-12-04：九维内在状态一张主图；群聊注意层 + 日程驱动两张并排 */
-    .radar-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; margin-top: 8px; }
-    .radar-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin-top: 6px; }
+    /* 2026-12-04：九维内在状态 + 群聊注意层 + 日程驱动，三张并排 */
+    .radar-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin-top: 8px; }
     .radar-cell { min-width: 0; text-align: center; }
     .radar-cell canvas { width: 100%; height: auto; display: block; touch-action: manipulation; }
     .radar-cap { margin-top: 2px; font-size: 11px; letter-spacing: .02em; }
@@ -508,11 +507,9 @@
         </div>
         <div class="radar-grid">
           <div class="radar-cell">
-            <canvas id="radarInner" width="360" height="360"></canvas>
+            <canvas id="radarInner" width="300" height="300"></canvas>
             <div class="sub radar-cap" id="radarInnerCap">内在状态 · 九维</div>
           </div>
-        </div>
-        <div class="radar-pair">
           <div class="radar-cell">
             <canvas id="radarAttention" width="300" height="300"></canvas>
             <div class="sub radar-cap" id="radarAttentionCap">群聊注意层</div>

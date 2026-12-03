@@ -79,7 +79,8 @@ class MemoryOpsMixin:
                 return True
         return False
 
-    def _knowledge_observe(self, uid, content, kind="fact", scope="private", group_id=""):
+    def _knowledge_observe(self, uid, content, kind="fact", scope="private", group_id="",
+                           screener=""):
         """AKC 旁路学习：把「可能有长期价值的知识」丢进知识库线程，立刻返回。
 
         - 开关、规则筛（人物事实/太短/问题）、写入全部在 knowledge_bridge 里；
@@ -94,9 +95,33 @@ class MemoryOpsMixin:
                 "uid": str(uid),
                 "scope": scope,
                 "group_id": str(group_id or ""),
+                "screener": str(screener or ""),
             })
         except Exception as exc:
             logger.debug("[amo] AKC 观察失败（忽略）: %s" % exc)
+
+    def _knowledge_observe_text(self, uid, text, scope="private", group_id=""):
+        """聊天原文里「像知识」的句子也收一份进 AKC。
+
+        2026-12-04（用户：装了一两天什么都没学）：以前知识库只吃
+        ``extract_facts`` 的产出——「他上班」「他计划二月回去参加相亲节目」——
+        这些按设计全是人物事实，规则筛一律拒，所以两天只写进去 2 条餐饮记录。
+        这里补上「原文」入口：只有像知识/技术的句子才进队列，人物事实仍然被筛掉。
+        """
+        body = str(text or "").strip()
+        if not (12 <= len(body) <= 400):
+            return
+        try:
+            try:
+                from .knowledge.classifier import is_question, looks_like_knowledge
+            except ImportError:
+                from knowledge.classifier import is_question, looks_like_knowledge  # type: ignore
+            if is_question(body) or not looks_like_knowledge(body):
+                return
+        except Exception:
+            return
+        self._knowledge_observe(uid, body, "message", scope, group_id,
+                                screener="chat_message")
 
     async def _data_memory_recall(self, uid, text, limit=6, event=None):
         """从「记忆终端」（Astr_Amo_data）取回这个人的记忆。

@@ -174,7 +174,8 @@ class KnowledgeBridge:
                 "origin_id": "",
                 "name": str(item.get("kind") or "")[:40],
                 "excerpt": str(item.get("content") or "")[:500],
-            }, scope_type=scope_type, scope_id=scope_id, caller="terminal")
+            }, scope_type=scope_type, scope_id=scope_id, caller="terminal",
+                screener=str(item.get("screener") or ""))
             self.counters["processed"] += 1
             key = str(result.get("status") or "failed")
             if key in self.counters:
