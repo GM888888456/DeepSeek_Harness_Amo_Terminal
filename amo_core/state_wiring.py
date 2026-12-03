@@ -379,6 +379,26 @@ def opportunity(kind, *, score=0.6, source="", umo="", uid="", reason="",
     )
 
 
+def prompt_note(plugin) -> str:
+    """actual 和日程对不上时，给模型一句实话。
+
+    她熬夜到凌晨，日程那一格还写着「睡觉」——以前提示词只给日程，模型会当成事实
+    说出口（「我都睡了」）。这里只在不一致时补一句，平常一个字都不占。
+    """
+    engine = engine_of(plugin)
+    if engine is None:
+        return ""
+    activity = engine.state.activity or {}
+    div = activity.get("divergence")
+    if not isinstance(div, dict):
+        return ""
+    expected = str(div.get("expected") or "")
+    actual = str(div.get("actual") or "")
+    if actual == "awake" and expected == "sleep":
+        return "【现在】日程那一格写的是「睡觉」，其实你还没睡。别自称在睡，也别问他怎么还醒着。"
+    return ""
+
+
 def effective_behavior(plugin, snap=None) -> dict:
     """这一格「允不允许被打扰」：以实际状态修正日程的期望。
 
@@ -457,6 +477,7 @@ def snapshot(plugin, umo="") -> dict:
 
 
 __all__ = ["setup", "sync_world", "note_user", "note_bot", "sleep_changed", "signals",
+           "prompt_note",
            "recent_action_for",
            "effective_behavior",
            "refresh_signals", "ritual_opportunity", "proactive_opportunity",

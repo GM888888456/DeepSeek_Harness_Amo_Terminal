@@ -344,6 +344,16 @@ class WiringTest(unittest.TestCase):
         self.assertFalse(behavior["proactive"])
         self.assertFalse(behavior["available"])
 
+    def test_prompt_note_only_when_diverging(self):
+        plugin = FakePlugin()
+        wiring.setup(plugin)
+        self.assertEqual(wiring.prompt_note(plugin), "")
+        engine = wiring.engine_of(plugin)
+        engine.state.activity["divergence"] = {"expected": "sleep", "actual": "awake"}
+        self.assertIn("还没睡", wiring.prompt_note(plugin))
+        engine.state.activity["divergence"] = {"expected": "work", "actual": "sleep"}
+        self.assertEqual(wiring.prompt_note(plugin), "")
+
     def test_recent_action_for_umos(self):
         wiring.record_action(self.plugin, "proactive", umo=UMO, ok=True)
         self.assertTrue(wiring.recent_action_for(self.plugin, UMO, seconds=3600))

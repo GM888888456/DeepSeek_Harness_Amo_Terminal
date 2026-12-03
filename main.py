@@ -3205,6 +3205,18 @@ class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, Repl
             context_text = await self._dynamic_context(event)
             if _cs_block:
                 context_text = context_text + '\n' + _cs_block
+            # 2026-12-04 统一状态：日程说睡觉、人其实醒着时，给模型一句实话。
+            # 提示词里的「现在」读的是日程，不补这句她会把「日程在睡觉」当事实说出口。
+            try:
+                try:
+                    from .amo_core import state_wiring as _sw_prompt
+                except ImportError:
+                    from amo_core import state_wiring as _sw_prompt  # type: ignore
+                _state_note = _sw_prompt.prompt_note(self)
+                if _state_note:
+                    context_text = context_text + '\n' + _state_note
+            except Exception as _sw_exc:
+                logger.debug("[amo] 状态提示注入失败: %s" % _sw_exc)
             # 2026-12-02：他的近况是跨会话的（群里说过的话，私聊也得知道）。
             try:
                 try:

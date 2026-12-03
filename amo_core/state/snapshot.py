@@ -27,6 +27,7 @@ def snapshot(state, *, umo="", now=None, bus=None) -> dict:
                 (state.activity.get("expected") or {}).get("confidence") or 0.0), 3),
             "planned": (state.activity.get("planned") or {}).get("activity", ""),
             "actual": activity_domain.actual_label(state.activity),
+            "divergence": state.activity.get("divergence") or {},
             "source": state.activity.get("source") or "",
             "confidence": round(float(state.activity.get("confidence") or 0.0), 3),
         },
