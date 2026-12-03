@@ -8,11 +8,28 @@
 from __future__ import annotations
 
 import copy
+import hashlib
+import json
 import time
 
 from .model import AmoState
 
 KEY = "amo_state_v1"
+
+
+def _digest(data) -> str:
+    """状态内容指纹（不含 updated_at）。
+
+    心跳每 30 秒 sync 一次世界状态，但大部分时候内容一个字都没变；
+    没变就不该重写同一个 kv —— 不然一天白写几千次。
+    """
+    try:
+        payload = dict(data or {})
+        payload.pop("updated_at", None)
+        raw = json.dumps(payload, sort_keys=True, ensure_ascii=False, default=str)
+        return hashlib.sha1(raw.encode("utf-8")).hexdigest()
+    except Exception:
+        return ""
 
 
 class StateStore:
@@ -25,6 +42,7 @@ class StateStore:
         self.interval = max(0.0, float(interval or 0.0))
         self.logger = logger
         self._last_save = 0.0
+        self._last_digest = ""
         self._dirty = False
 
     def load(self) -> AmoState:
@@ -49,12 +67,18 @@ class StateStore:
             return False
         try:
             state.touch(now)
+            digest = _digest(state.data)
+            if not force and digest and digest == self._last_digest:
+                self._last_save = now
+                self._dirty = False
+                return False
             self._set(self.key, copy.deepcopy(state.data))
         except Exception as exc:
             if self.logger:
                 self.logger.debug("[state] 落盘失败: %s" % exc)
             return False
         self._last_save = now
+        self._last_digest = digest
         self._dirty = False
         return True
 

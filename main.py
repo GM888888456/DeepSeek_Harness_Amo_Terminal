@@ -942,6 +942,13 @@ class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, Repl
                 self.state.save()
             except Exception:
                 pass
+        # 统一状态：退出前强制落一次（平时 20 秒节流，最后一段对话不能只留在内存里）
+        try:
+            engine = getattr(self, "amo_state", None)
+            if engine is not None:
+                engine.save(force=True)
+        except Exception:
+            pass
         # 不在这里关闭数据库：AstrBot 重载插件时旧实例注册的 Web API
         # 可能仍被调用，关闭连接会导致 "Cannot operate on a closed database"。
         # 连接由进程退出时回收；AmoDB.conn 也会在需要时自动重连。

@@ -159,6 +159,16 @@ class StoreTest(unittest.TestCase):
         self.assertEqual(loaded.world["place"], "")
         self.assertEqual(loaded.get("schema"), 1)
 
+    def test_unchanged_state_is_not_rewritten(self):
+        kv = _KV()
+        store = StateStore(kv.get, kv.set, clock=lambda: T0, interval=0)
+        state = AmoState(now=T0)
+        self.assertTrue(store.save(state))
+        self.assertFalse(store.save(state))          # 内容没变 → 不重写
+        C.note_user(state.conversation, UMO, now=T0, uid="42", text="在吗")
+        self.assertTrue(store.save(state))           # 内容变了 → 写
+        self.assertTrue(store.save(state, force=True))  # 强制（退出时）→ 写
+
     def test_kv_failure_does_not_raise(self):
         def boom(_key, _default=None):
             raise RuntimeError("db down")
