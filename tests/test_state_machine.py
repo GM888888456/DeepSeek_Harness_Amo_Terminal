@@ -202,6 +202,25 @@ class WorldDomainTest(unittest.TestCase):
         A.sync(act, {"activity": {"activity": "上班", "category": "work", "confidence": 0.82}}, T0)
         self.assertAlmostEqual(act["confidence"], 0.82)
 
+    def test_expected_is_not_actual(self):
+        act = AmoState().activity
+        snap = {"activity": {"activity": "睡觉", "category": "sleep", "confidence": 0.7,
+                             "behavior": {"available": False}}}
+        A.sync(act, snap, T0)
+        self.assertEqual(act["expected"]["label"], "睡觉")
+        self.assertFalse(act["expected"]["available"])
+        self.assertEqual(act["actual"]["label"], "睡觉")
+        # 他一句话过来：expected 不变，actual 变「在跟他聊天」
+        A.sync(act, snap, T0 + 60, "flowing")
+        self.assertEqual(act["expected"]["label"], "睡觉")
+        self.assertEqual(act["actual"]["label"], "在跟他聊天")
+
+    def test_sleep_event_without_umo_keeps_rooms_clean(self):
+        eng = StateEngine(AmoState(), clock=lambda: T0)
+        eng.sleep(True)
+        self.assertTrue(eng.state.behavior["asleep"])
+        self.assertEqual(len(C.rooms(eng.state.conversation)), 0)
+
 
 if __name__ == "__main__":
     unittest.main()

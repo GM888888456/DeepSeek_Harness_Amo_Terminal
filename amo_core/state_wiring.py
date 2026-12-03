@@ -188,6 +188,18 @@ def sync_world(plugin, *, force: bool = False) -> None:
         inner = {}
     if isinstance(inner, dict) and inner:
         engine.emit(EMOTION_CHANGED, inner=inner, mood=str(getattr(state, "mood", "") or ""))
+    # 睡着 / 醒来：以前只有「他让我去睡」和早上自然醒才写事件，晚上自动入睡
+    # 永远不记，状态树里的 asleep 一直是 None。每 30 秒对一次账。
+    try:
+        asleep_now = bool(plugin._sleeping_now())
+    except Exception:
+        asleep_now = None
+    if asleep_now is not None:
+        prev = bool((engine.state.behavior or {}).get("asleep"))
+        if prev != asleep_now:
+            engine.sleep(asleep_now, umo="")
+            logger.debug("[amo] 睡眠状态对账：%s → %s"
+                         % ("睡着" if prev else "醒着", "睡着" if asleep_now else "醒着"))
     try:
         refresh_signals(plugin, snap=snap)
     except Exception as exc:

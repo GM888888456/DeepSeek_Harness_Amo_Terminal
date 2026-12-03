@@ -96,8 +96,9 @@ def reduce(state, event, *, clock=None) -> list[E.Event]:
     elif kind == E.SLEEP_CHANGED:
         state.behavior["asleep"] = bool(event.get("asleep"))
         state.behavior["asleep_at"] = now
-        if event.get("asleep"):
-            conversation_domain.note_bot(state.conversation, str(event.get("umo") or ""), now=now)
+        umo = str(event.get("umo") or "")
+        if event.get("asleep") and umo:
+            conversation_domain.note_bot(state.conversation, umo, now=now)
 
     elif kind == E.ACTION_STARTED:
         behavior_domain.enter(state.behavior, str(event.get("action") or ""),

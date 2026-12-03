@@ -22,6 +22,9 @@ def snapshot(state, *, umo="", now=None, bus=None) -> dict:
         "updated_at": round(float(state.get("updated_at") or 0.0), 3),
         "world": dict(state.world),
         "activity": {
+            "expected": (state.activity.get("expected") or {}).get("label", ""),
+            "expected_confidence": round(float(
+                (state.activity.get("expected") or {}).get("confidence") or 0.0), 3),
             "planned": (state.activity.get("planned") or {}).get("activity", ""),
             "actual": activity_domain.actual_label(state.activity),
             "source": state.activity.get("source") or "",

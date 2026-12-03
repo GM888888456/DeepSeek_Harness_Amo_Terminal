@@ -21,6 +21,18 @@ def sync(activity, snap, now=0.0, conversation_status: str = "") -> dict:
     snap = snap or {}
     planned = dict(snap.get("activity") or {})
     activity["planned"] = planned
+    # P2：日程只说明「按生活规律，她现在大概率在做什么」，不说明「必须做什么」。
+    # expected 是这份日程的**期望**（带可信度与这一格允不允许被打扰），
+    # actual 才是她真正的现在——两者不相等时，永远以 actual 为准。
+    behavior = planned.get("behavior") if isinstance(planned.get("behavior"), dict) else {}
+    activity["expected"] = {
+        "kind": str(planned.get("category") or ""),
+        "label": str(planned.get("activity") or ""),
+        "zone": str(planned.get("zone") or ""),
+        "confidence": _f(planned.get("confidence"), 0.6),
+        "available": bool(behavior.get("available", True)),
+        "source": "schedule",
+    }
     activity["at"] = _f(now)
     if conversation_status in transition.LIVE or conversation_status == transition.CLOSING:
         activity["actual"] = {

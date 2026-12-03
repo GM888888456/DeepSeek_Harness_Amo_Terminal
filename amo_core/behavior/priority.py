@@ -49,7 +49,7 @@ TIER_LABEL = {
     TIER_RANDOM: "随机",
 }
 
-#: 同类行为的冷却（秒）。以前这些散在各模块里，现在只在这里声明。
+#: BehaviorMemory 管的冷却（秒）：这些行为「做成没做成」它能看见（record_action）。
 COOLDOWNS = {
     "reply": 0,
     "continue": 0,
@@ -59,11 +59,16 @@ COOLDOWNS = {
     "ritual:lunch": 86400,
     "ritual:goodnight": 86400,
     "ritual": 1800,
-    "photo": 5400,
-    "social": 21600,
     "wander": 7200,
     "meal": 1800,
     "rest": 3600,
+}
+
+#: 这些冷却**不归** BehaviorMemory：额度/间隔和执行侧自己的账本绑在一起
+#: （照片额度、说说每日条数）。两边都判会互相打架，所以只留一个地方。
+EXTERNAL_COOLDOWNS = {
+    "photo": "_image_share_quota + scene_photo_min_gap_minutes",
+    "social": "social_scheduler 自己的每日额度",
 }
 
 #: 同一种动作在这么短时间内重复，算「复读」

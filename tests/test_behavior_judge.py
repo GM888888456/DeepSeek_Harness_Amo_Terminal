@@ -47,6 +47,13 @@ class TierTest(unittest.TestCase):
         self.assertEqual(priority.tier_of("meal"), priority.TIER_LIFE)
         self.assertEqual(priority.tier_of("photo"), priority.TIER_RANDOM)
 
+    def test_photo_and_social_cooldowns_are_external(self):
+        # 照片/说说的冷却由执行侧账本管（额度/间隔），BehaviorMemory 不重复判
+        self.assertEqual(priority.cooldown_of("photo"), 0)
+        self.assertEqual(priority.cooldown_of("social"), 0)
+        self.assertIn("photo", priority.EXTERNAL_COOLDOWNS)
+        self.assertIn("social", priority.EXTERNAL_COOLDOWNS)
+
     def test_chat_is_proactive_not_continue(self):
         # 场景引擎的 chat 是主动开话头；判成第 2 层会绕过「他正在说话」的硬边界
         self.assertEqual(priority.tier_of("chat"), priority.TIER_PROACTIVE)
@@ -305,6 +312,17 @@ class WiringTest(unittest.TestCase):
             wiring.opportunity("ritual:goodnight", score=0.9, umo=UMO)])
         # 失败不写行为记忆 → 不应被冷却挡住
         self.assertTrue(dec.ok)
+
+    def test_sync_world_reconciles_asleep(self):
+        plugin = FakePlugin()
+        wiring.setup(plugin)
+        plugin._sleeping_now = lambda: True
+        wiring.sync_world(plugin, force=True)
+        self.assertTrue(wiring.engine_of(plugin).state.behavior["asleep"])
+        self.assertEqual(wiring.signals(plugin)["timing"], 0.0)
+        plugin._sleeping_now = lambda: False
+        wiring.sync_world(plugin, force=True)
+        self.assertFalse(bool(wiring.engine_of(plugin).state.behavior["asleep"]))
 
     def test_setup_computes_signals(self):
         sig = wiring.signals(self.plugin)
