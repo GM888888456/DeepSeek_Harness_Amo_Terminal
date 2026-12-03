@@ -661,6 +661,23 @@ class TickerMixin:
         if now_ts() - to_float(getattr(self, "_last_social_tick", 0), 0) > 60:
             self._last_social_tick = now_ts()
             self._spawn(self._social_tick())
+        # 2026-12-03：断线补偿。OneBot 反向 WS 断开的那几十秒，QQ 收到的消息
+        # 不会补发（11:43 那条「群里有几个低等鱼」就是这么丢的）。每 15 秒探一次，
+        # 连回来时把断线窗口里叫她、且 5 分钟以内的消息重新投进管线。
+        if now_ts() - to_float(getattr(self, "_last_reconnect_probe", 0), 0) > 15:
+            self._last_reconnect_probe = now_ts()
+            try:
+                watcher = getattr(self, "_reconnect_watcher", None)
+                if watcher is None:
+                    try:
+                        from .reconnect import ReconnectWatcher
+                    except Exception:
+                        from amo_core.reconnect import ReconnectWatcher  # type: ignore
+                    watcher = ReconnectWatcher(logger)
+                    self._reconnect_watcher = watcher
+                self._spawn(watcher.tick(self))
+            except Exception as exc:
+                logger.debug("[amo] 断线补偿检查失败: %s" % exc)
         if now_ts() - to_float(getattr(self, "_last_his_digest", 0), 0) > 300:
             self._last_his_digest = now_ts()
             self._spawn(self._maybe_his_day_digest())
