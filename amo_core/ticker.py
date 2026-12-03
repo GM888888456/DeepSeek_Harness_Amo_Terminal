@@ -1458,6 +1458,9 @@ class TickerMixin:
         """这一格要不要自发拍一张。每格只掷一次骰子，机会/额度/冷却/情绪全过才拍。"""
         if not self.cfg_bool("scene_photo_enable", True):
             return
+        # 总开关：他把「主动分享照片」关了，分镜这条也不许绕过去
+        if not self.cfg_bool("image_share_enable", True):
+            return
         if not isinstance(stage, dict) or stage.get("photo_checked"):
             return
         try:
