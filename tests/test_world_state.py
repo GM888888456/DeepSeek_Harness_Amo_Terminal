@@ -121,25 +121,12 @@ class StageTest(unittest.TestCase):
         self.assertEqual(stage["place"], "公司")
         self.assertEqual(stage["hairstyle"], W.decorate(WORK, "2026-12-04")["hairstyle"])
         self.assertIn("photo", stage["opportunities"])
-        self.assertFalse(stage["photo_checked"])
+        self.assertEqual(stage["end"], "12:00")
+        self.assertEqual(stage["opp"], {})
 
-    def test_photo_roll_needs_opportunity(self):
-        work = W.new_stage(WORK, "2026-12-04", 0)
-        self.assertFalse(W.photo_roll(work, roll=0.0, now=10 ** 6, prob=1.0))
-        meal = W.new_stage(MEAL, "2026-12-04", 0)
-        self.assertTrue(W.photo_roll(meal, roll=0.1, now=10 ** 6, prob=0.5))
-
-    def test_photo_roll_respects_gap_quota_quiet(self):
-        meal = W.new_stage(MEAL, "2026-12-04", 0)
-        self.assertFalse(W.photo_roll(meal, roll=0.0, now=1000, last_photo_ts=900,
-                                      min_gap=600, prob=1.0))
-        self.assertFalse(W.photo_roll(meal, roll=0.0, now=10 ** 6, quota_ok=False, prob=1.0))
-        self.assertFalse(W.photo_roll(meal, roll=0.0, now=10 ** 6, quiet=True, prob=1.0))
-
-    def test_photo_roll_probability(self):
-        meal = W.new_stage(MEAL, "2026-12-04", 0)
-        self.assertFalse(W.photo_roll(meal, roll=0.9, now=10 ** 6, prob=0.3))
-        self.assertTrue(W.photo_roll(meal, roll=0.2, now=10 ** 6, prob=0.3))
+    def test_stage_keeps_scene_end(self):
+        stage = W.new_stage(dict(WORK, end="12:00"), "2026-12-04", 0)
+        self.assertEqual(stage["end"], "12:00")
 
 
 class OpportunityTest(unittest.TestCase):

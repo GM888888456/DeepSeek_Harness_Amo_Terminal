@@ -1436,10 +1436,10 @@ class TickerMixin:
             return
 
     async def _scene_tick(self) -> None:
-        """日程 → 当前场景 → 分镜机会。
+        """日程 → 当前场景 → 机会引擎。
 
         2026-12-04（用户口径）：分镜不是「几点执行拍照任务」，而是「这一格可以发生
-        什么」。场景变了才记一条 SCENE_ACTIVE；机会只标注，不保证执行。
+        什么」。场景变了才记一条 SCENE_ACTIVE，由机会引擎随机排下一次机会。
         """
         if not self.cfg_bool("scene_stage_enable", True):
             return
@@ -1467,33 +1467,190 @@ class TickerMixin:
                 logger.debug("[amo] 场景切换：%s（%s）·机会 %s"
                              % (prev.get("activity") or "?", prev.get("place") or "?",
                                 prev.get("opportunities")))
-            await self._maybe_scene_photo(prev)
+            await self._opportunity_tick(prev)
         except Exception as exc:
             logger.debug("[amo] 分镜推进失败: %s" % exc)
 
-    async def _maybe_scene_photo(self, stage) -> None:
-        """这一格要不要自发拍一张。每格只掷一次骰子，机会/额度/冷却/情绪全过才拍。"""
+    # ---------- 机会引擎（2026-12-04） ----------
+    def _scene_remaining_minutes(self, stage) -> float:
+        """这一格还剩多少分钟；解析不出来按 90 分钟算。"""
+        end = str((stage or {}).get("end") or "").strip()
+        if not end:
+            return 90.0
+        try:
+            end_min = parse_hhmm(end)
+            now_min = minutes_now()
+            if end_min <= now_min:      # 跨午夜
+                end_min += 24 * 60
+            return max(0.0, float(end_min - now_min))
+        except Exception:
+            return 90.0
+
+    def _plan_opportunity(self, stage, now, count=0) -> dict:
+        """排下一次机会：先掷类型，再掷间隔；这一格放不下就不排。"""
+        try:
+            try:
+                from .opportunity import pick_kind, gap_seconds, mean_minutes
+            except ImportError:
+                from amo_core.opportunity import pick_kind, gap_seconds, mean_minutes  # type: ignore
+            max_per_scene = max(0, self.cfg_int("opportunity_max_per_scene", 4))
+            remaining = self._scene_remaining_minutes(stage)
+            if count >= max_per_scene or remaining <= 10:
+                return {"kind": "", "next_ts": 0.0, "count": count, "closed": True}
+            kind = pick_kind(stage, random.random())
+            gap = gap_seconds(
+                random.random(),
+                mean=mean_minutes(stage, self.cfg_float("opportunity_mean_minutes", 45.0)),
+                min_minutes=self.cfg_int("opportunity_min_minutes", 8),
+                max_minutes=self.cfg_int("opportunity_max_minutes", 120),
+                remaining_minutes=remaining,
+            )
+            if gap is None:
+                return {"kind": "", "next_ts": 0.0, "count": count, "closed": True}
+            return {"kind": kind, "next_ts": float(now) + float(gap),
+                    "count": count, "planned_at": float(now)}
+        except Exception as exc:
+            logger.debug("[amo] 排机会失败: %s" % exc)
+            return {"kind": "", "next_ts": 0.0, "count": count, "closed": True}
+
+    def _opportunity_context(self, stage, kind, now) -> dict:
+        """判定器要的当下状态：最近拍过/主动过/他说过话、额度、精力、静音。"""
+        def _since(value):
+            try:
+                stamp = float(value or 0)
+            except (TypeError, ValueError):
+                return None
+            return (float(now) - stamp) if stamp > 0 else None
+
+        umo = ""
+        try:
+            umo = self._first_private_umo() or ""
+        except Exception:
+            umo = ""
+        uid = ""
+        try:
+            uid = str(self._primary_uid() or "")
+        except Exception:
+            uid = ""
+        profile = {}
+        try:
+            profile = (self.db.get_profile(uid) or {}) if uid else {}
+        except Exception:
+            profile = {}
+        energy = 0.6
+        try:
+            rel = self.state.feel_rel() or {}
+            energy = max(0.0, min(1.0, 1.0 - float(rel.get("fatigue") or 40.0) / 100.0))
+        except Exception:
+            energy = 0.6
+        daily_chat = 0
+        try:
+            if str(profile.get("proactive_day") or "") == today_str():
+                daily_chat = int(profile.get("proactive_count") or 0)
+        except Exception:
+            daily_chat = 0
+        daily_photo = 0
+        try:
+            allowed, used = self._image_share_quota(now, private=True)
+            daily_photo = int(used or 0) if allowed else 10 ** 6
+        except Exception:
+            daily_photo = 0
+        since_chat = None
+        try:
+            if umo and self._recent_bot_initiated(umo, 3600):
+                since_chat = 0.0
+        except Exception:
+            since_chat = None
+        return {
+            "roll": random.random(),
+            "since_photo": _since(self.db.kv_get("image_share_last", 0)),
+            "since_chat": since_chat,
+            "since_social": None,
+            "daily_photo": daily_photo,
+            "daily_chat": daily_chat,
+            "daily_social": 0,
+            "max_photo": 10 ** 6,
+            "max_chat": max(0, self.cfg_int("proactive_daily_max", 3)),
+            "max_social": max(0, self.cfg_int("social_post_daily_max", 1)),
+            "since_his_msg": _since(self.db.kv_get("last_his_msg_ts", 0)),
+            "quiet": quiet_now(self.cfg_str("quiet_hours", "23:30-07:30")),
+            "sleeping": bool(self._sleeping_now()),
+            "energy": energy,
+            "photo_prob": max(0.0, min(1.0, self.cfg_float("scene_photo_prob", 0.28))),
+        }
+
+    async def _execute_opportunity(self, stage, kind) -> None:
+        if kind == "photo":
+            await self._run_photo_opportunity(stage)
+        elif kind == "chat":
+            try:
+                await self._maybe_proactive()
+            except Exception as exc:
+                logger.debug("[amo] 机会（聊天）执行失败: %s" % exc)
+        elif kind == "social":
+            try:
+                await self._social_tick()
+            except Exception as exc:
+                logger.debug("[amo] 机会（社交）执行失败: %s" % exc)
+
+    async def _opportunity_tick(self, stage) -> None:
+        """到点了吗：到了就判定一次，做完放弃都排下一次。"""
+        if not self.cfg_bool("opportunity_enable", True):
+            return
+        if not isinstance(stage, dict) or not stage:
+            return
+        try:
+            try:
+                from .opportunity import judge as _judge
+            except ImportError:
+                from amo_core.opportunity import judge as _judge  # type: ignore
+        except Exception:
+            return
+        now = now_ts()
+        stage = dict(stage)
+        opp = stage.get("opp") if isinstance(stage.get("opp"), dict) else {}
+        if opp.get("closed"):
+            return
+        if not opp.get("kind"):
+            opp = self._plan_opportunity(stage, now, int(opp.get("count") or 0))
+            stage["opp"] = opp
+            try:
+                self.db.kv_set("scene_stage", stage)
+            except Exception:
+                pass
+            if opp.get("kind"):
+                logger.debug("[amo] 下一次机会：%s（约 %d 分钟后）"
+                             % (opp.get("kind"),
+                                max(1, int((float(opp.get("next_ts") or 0) - now) / 60))))
+            return
+        if now < float(opp.get("next_ts") or 0):
+            return
+        kind = str(opp.get("kind") or "")
+        result = _judge(kind, **self._opportunity_context(stage, kind, now))
+        if result.get("act"):
+            logger.info("[amo] 机会到点：%s（%s）" % (kind, result.get("why")))
+            await self._execute_opportunity(stage, kind)
+        else:
+            logger.debug("[amo] 机会放弃：%s（%s）" % (kind, result.get("why")))
+        count = int(opp.get("count") or 0) + 1
+        stage["opp"] = self._plan_opportunity(stage, now, count)
+        try:
+            self.db.kv_set("scene_stage", stage)
+        except Exception:
+            pass
+        nxt = stage["opp"]
+        if nxt.get("kind"):
+            logger.debug("[amo] 下一次机会：%s（约 %d 分钟后）"
+                         % (nxt.get("kind"),
+                            max(1, int((float(nxt.get("next_ts") or 0) - now) / 60))))
+
+    async def _run_photo_opportunity(self, stage) -> None:
+        """真的拍一张：只发私聊主人；额度/冷却/情绪在这里再确认一遍。"""
         if not self.cfg_bool("scene_photo_enable", True):
             return
         # 总开关：他把「主动分享照片」关了，分镜这条也不许绕过去
         if not self.cfg_bool("image_share_enable", True):
             return
-        if not isinstance(stage, dict) or stage.get("photo_checked"):
-            return
-        try:
-            try:
-                from .world_state import photo_roll
-            except ImportError:
-                from amo_core.world_state import photo_roll  # type: ignore
-        except Exception:
-            return
-        # 先记「这一格看过了」，省得每次心跳都来问一遍
-        stage = dict(stage)
-        stage["photo_checked"] = True
-        try:
-            self.db.kv_set("scene_stage", stage)
-        except Exception:
-            pass
         if self.llm is None:
             return
         if quiet_now(self.cfg_str("quiet_hours", "23:30-07:30")):
@@ -1518,18 +1675,16 @@ class TickerMixin:
             return
         try:
             last = to_float(self.db.kv_get("image_share_last", 0), 0)
+            gap = max(0, self.cfg_int("scene_photo_min_gap_minutes", 90)) * 60
+            if gap and last and now - last < gap:
+                return
         except Exception:
-            last = 0.0
+            pass
         try:
             if self._his_gloomy_now(umo):
                 return
         except Exception:
             pass
-        prob = max(0.0, min(1.0, self.cfg_float("scene_photo_prob", 0.28)))
-        min_gap = max(0, self.cfg_int("scene_photo_min_gap_minutes", 90)) * 60
-        if not photo_roll(stage, roll=random.random(), now=now, last_photo_ts=last,
-                          min_gap=min_gap, quota_ok=allowed, quiet=False, prob=prob):
-            return
         # 台词先让她自己说一句（「刚好坐下来，拍张给你」），不是系统播报
         line = ""
         try:
@@ -1561,8 +1716,6 @@ class TickerMixin:
             "used": used,
             "prefix": line,
         }
-        logger.info("[amo] 分镜机会：%s（%s），拍一张（概率 %.2f）"
-                    % (scene.get("activity") or "?", scene.get("place") or "?", prob))
         await self._share_image_task(decision)
 
     async def _maybe_proactive(self):

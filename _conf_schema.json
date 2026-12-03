@@ -387,6 +387,42 @@
     "hint": "同群多久允许「主动觉得有意思」看一眼；0 = 关闭。默认 600",
     "default": 600
   },
+  "group_attention_window_random": {
+    "type": "float",
+    "description": "关注窗口随机幅度",
+    "hint": "0=固定 180 秒；0.5=每次开窗/续期在 90~270 秒之间现掷一个（默认 0.5）",
+    "default": 0.5
+  },
+  "opportunity_enable": {
+    "type": "bool",
+    "description": "机会引擎",
+    "hint": "日程只说明身处什么环境；什么时候想拍照/想聊天/想发说说由它随机产生机会",
+    "default": true
+  },
+  "opportunity_mean_minutes": {
+    "type": "int",
+    "description": "机会平均间隔（分钟）",
+    "hint": "实际是指数分布，不是固定间隔；不同场景会再乘系数（开会更久、吃饭更勤）",
+    "default": 45
+  },
+  "opportunity_min_minutes": {
+    "type": "int",
+    "description": "机会最小间隔（分钟）",
+    "hint": "两次机会至少隔这么久；默认 8",
+    "default": 8
+  },
+  "opportunity_max_minutes": {
+    "type": "int",
+    "description": "机会最大间隔（分钟）",
+    "hint": "两次机会最多隔这么久；默认 120",
+    "default": 120
+  },
+  "opportunity_max_per_scene": {
+    "type": "int",
+    "description": "每格最多几次机会",
+    "hint": "防止长场景里机会堆太多；默认 4",
+    "default": 4
+  },
   "scene_stage_enable": {
     "type": "bool",
     "description": "日程分镜（SCENE_ACTIVE）",

@@ -28,6 +28,7 @@ Amo 的注意力层，放在 Audience Gate 后面、主模型前面：
 
 from __future__ import annotations
 
+import random
 import re
 import time
 
@@ -158,8 +159,12 @@ class GroupAttention:
 
     def __init__(self, *, window=DEFAULT_WINDOW, recent_ttl=DEFAULT_RECENT_TTL,
                  peek_gap=DEFAULT_PEEK_GAP, max_buffer=MAX_BUFFER,
-                 max_thread=MAX_THREAD, clock=None):
+                 max_thread=MAX_THREAD, clock=None, window_jitter=0.0, rng=None):
         self.window = max(30.0, float(window or DEFAULT_WINDOW))
+        # 2026-12-04：关注窗口不再固定 N 秒，每次开窗/续期现掷一个时长，
+        # 免得群里出现「精准 3 分钟后突然失忆」的机械感。
+        self.window_jitter = max(0.0, min(0.9, float(window_jitter or 0)))
+        self._rng = rng or random
         self.recent_ttl = max(60.0, float(recent_ttl or DEFAULT_RECENT_TTL))
         self.peek_gap = max(0.0, float(peek_gap or 0))
         self.max_buffer = max(4, int(max_buffer or MAX_BUFFER))
@@ -209,9 +214,21 @@ class GroupAttention:
             room["buffer"] = room["buffer"][-3:]
         return True
 
+    def _draw_window(self) -> float:
+        """这一次关注窗口多长：以 window 为均值上下浮动，夹在 45~900 秒。"""
+        if self.window_jitter <= 0:
+            return self.window
+        low = max(0.2, 1.0 - self.window_jitter)
+        high = 1.0 + self.window_jitter
+        try:
+            factor = float(self._rng.uniform(low, high))
+        except Exception:
+            factor = 1.0
+        return max(45.0, min(900.0, self.window * factor))
+
     def _open(self, room: dict, text: str, who: str, kind: str, now: float) -> None:
         room["state"] = ATTENTIVE
-        room["until"] = now + self.window
+        room["until"] = now + self._draw_window()
         room["last_valid_ts"] = now
         room["trigger"] = {"text": short(text, 80), "who": str(who or ""), "kind": kind, "ts": now}
         self._anchor(room, text)
@@ -305,7 +322,7 @@ class GroupAttention:
             if is_spam or junk or targets_other or not substantive:
                 return self._result(room, now, skip_llm=True, reason="窗口内无关/刷屏")
             if self._relevant(room, body, uid):
-                room["until"] = now + self.window
+                room["until"] = now + self._draw_window()
                 room["last_valid_ts"] = now
                 self._anchor(room, body)
                 self._thread(room, "user", who, body, now)
@@ -338,7 +355,7 @@ class GroupAttention:
         if room["state"] != ATTENTIVE:
             anchor = room.get("last_msg") or body
             self._open(room, anchor, room.get("last_who") or "", TRIGGER_TOPIC, now)
-        room["until"] = now + self.window
+        room["until"] = now + self._draw_window()
         room["last_valid_ts"] = now
         self._anchor(room, body)   # 她自己的话也是话题锚点
         names = []
@@ -440,8 +457,8 @@ class GroupAttention:
                 "last": (str(room.get("last_who") or "") + "：" + str(room.get("last_msg") or ""))[:80],
                 "preview": len(room.get("buffer") or []),
             })
-        return {"window": int(self.window), "rooms": rooms,
-                "recent": self.recent_lines(now=now, limit=3)}
+        return {"window": int(self.window), "window_random": self.window_jitter,
+                "rooms": rooms, "recent": self.recent_lines(now=now, limit=3)}
 
     def export_recent(self) -> dict:
         return {"version": 1, "items": dict(self._recent)}
@@ -491,7 +508,12 @@ def setup(plugin) -> None:
         peek_gap = float(plugin.cfg_int("group_attention_peek_gap", 600) or 0)
     except Exception:
         peek_gap = DEFAULT_PEEK_GAP
-    plugin.attention = GroupAttention(window=window, peek_gap=peek_gap)
+    try:
+        jitter = float(plugin.cfg_float("group_attention_window_random", 0.5) or 0)
+    except Exception:
+        jitter = 0.5
+    plugin.attention = GroupAttention(window=window, peek_gap=peek_gap,
+                                      window_jitter=jitter)
     try:
         plugin.attention.import_recent(plugin.db.kv_get("group_attention_recent", {}) or {})
     except Exception:

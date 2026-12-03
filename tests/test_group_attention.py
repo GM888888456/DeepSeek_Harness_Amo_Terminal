@@ -146,6 +146,34 @@ class WindowTest(unittest.TestCase):
         self.assertFalse(row["skip_llm"])
 
 
+class JitterTest(unittest.TestCase):
+    class Rng:
+        def __init__(self, value):
+            self.value = value
+
+        def uniform(self, low, high):
+            return high if self.value >= 1.0 else low
+
+    def test_window_is_random_around_base(self):
+        short = G.GroupAttention(window=180, window_jitter=0.5, rng=self.Rng(0.0))
+        row = short.observe(UMO, "阿墨在吗", who="老王", uid="u1", mentions_me=True)
+        self.assertLessEqual(row["window_left"], 92)
+        long = G.GroupAttention(window=180, window_jitter=0.5, rng=self.Rng(1.0))
+        row = long.observe(UMO, "阿墨在吗", who="老王", uid="u1", mentions_me=True)
+        self.assertGreaterEqual(row["window_left"], 268)
+
+    def test_fixed_when_jitter_off(self):
+        att = G.GroupAttention(window=180, window_jitter=0.0)
+        row = att.observe(UMO, "阿墨在吗", who="老王", uid="u1", mentions_me=True)
+        self.assertEqual(row["window_left"], 180)
+
+    def test_extension_redraws_window(self):
+        att = G.GroupAttention(window=180, window_jitter=0.5, rng=self.Rng(1.0))
+        att.observe(UMO, "阿墨你说去重庆怎么样", who="老王", uid="u1", mentions_me=True)
+        row = att.observe(UMO, "重庆火锅我也想吃", who="老王", uid="u1")
+        self.assertGreaterEqual(row["window_left"], 268)
+
+
 class PeekTest(unittest.TestCase):
     def test_peek_is_rate_limited(self):
         att, clock = make(peek_gap=600)
