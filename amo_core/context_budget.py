@@ -176,7 +176,7 @@ class ContextBudget:
         ):
             if any(item.startswith(prefix) for prefix in prefixes):
                 return name
-        # 人格正文没有【】前缀（「姓名：沈晓沫…」）→ 常驻层
+        # 人格正文没有【】前缀（「姓名：沈心沫…」）→ 常驻层
         return "task" if item.startswith("【") else "core"
 
     def _remaining(self, layer):

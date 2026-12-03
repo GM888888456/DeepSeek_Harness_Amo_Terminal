@@ -30,6 +30,18 @@ TYPE_TITLE = [
 ]
 
 
+def _self_name(fallback: str = "她") -> str:
+    """名字从共享身份档案读（人格改名自动写），别在导出器里写死。"""
+    path = os.path.join(os.path.dirname(os.path.dirname(ROOT)), "plugin_data", "amo_identity.json")
+    try:
+        import json
+        with open(path, encoding="utf-8") as stream:
+            data = json.load(stream)
+        return str(data.get("name") or "").strip() or fallback
+    except Exception:
+        return fallback
+
+
 def _load_entries():
     import json
     rows = []
@@ -51,7 +63,7 @@ def build():
     out = io.StringIO()
     w = out.write
 
-    w("# 沈晓沫 · 世界观总览\n\n")
+    w("# %s · 世界观总览\n\n" % _self_name())
     w("> 自动生成，别手工改这份文件——改 `world/entries/*.json`、`world/events.py`、`story/lineage.py` 后重跑 `python3 -m world.export`。\n\n")
 
     rows = _load_entries()

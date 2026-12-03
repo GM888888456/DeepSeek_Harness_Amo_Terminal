@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-我想永远陪着你 / 我想永远陪着你-终端 5.4.2
+我想永远陪着你 / 智慧幻方：终端 5.4.2
 一个尽量“像人”的 AstrBot 智械人类核心：
 生理期 / 九维心情 / 世界观与日程 / 天气 / 健康 / 群聊插话阈值 /
 私聊判定 / 主动私聊 / 长期记忆与遗忘 / 防抖 / 引用回复（怎么说是守护的事）
@@ -520,6 +520,16 @@ class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, Repl
                 text = str(item or "").strip()
                 if text and text not in self.bot_aliases:
                     self.bot_aliases.append(text)
+        # 名单是运行时状态：重启后先按上次记住的名字灌一遍，别让「她的名字」校验空着
+        try:
+            try:
+                from .identity_sync import seed_runtime_names as _seed_names
+            except ImportError:  # pragma: no cover
+                from identity_sync import seed_runtime_names as _seed_names  # type: ignore
+            if str(getattr(self, "bot_name", "") or "").strip():
+                _seed_names(self, self.bot_name, list(getattr(self, "bot_aliases", []) or []))
+        except Exception as exc:
+            logger.debug("[amo] 初始化自称名单失败: %s" % exc)
         self.state = None
         self.llm = LLMService(self)
         self.gate = ReplyGate(self)
@@ -604,7 +614,7 @@ class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, Repl
         self._loop_task = None
         self._config_mtime = 0.0
         self._register_web_apis()
-        logger.debug("[amo] 我想永远陪着你-终端 %s loaded; stale web routes purged" % PLUGIN_VERSION)
+        logger.debug("[amo] 智慧幻方：终端 %s loaded; stale web routes purged" % PLUGIN_VERSION)
         self._boot_task = self._spawn(self._ensure_ready())
 
     @filter.llm_tool(name="amo_take_photo")
@@ -622,6 +632,29 @@ class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, Repl
         plugin = self._image_plugin()
         if plugin is None:
             return "照片功能当前没有加载成功，请直接用文字回复，不要假装已经发出照片。"
+
+        # 2026-12-04（用户口径「加」）：她都睡下了，这轮不许拍，只回一句困话。
+        try:
+            try:
+                from .amo_core.photo_gate import sleep_photo_blocked as _sleep_photo
+            except ImportError:
+                from amo_core.photo_gate import sleep_photo_blocked as _sleep_photo  # type: ignore
+            try:
+                _act = str((self.state.current_activity() or {}).get("activity") or "")
+            except Exception:
+                _act = ""
+            _why = _sleep_photo(
+                getattr(event, "message_str", "") or "",
+                sleeping=bool(self._sleeping_now()),
+                activity_text=_act,
+            )
+            if _why:
+                logger.info("[amo] 深夜不拍（%s）：工具拒绝出图" % _why)
+                return ("她现在%s，这轮不要拍照、也不要说已经拍好或正在拍。"
+                        "只用一句困话回他（比如太困了明天再拍）；"
+                        "他要是说“就拍一张/非看不可”这种再考虑。" % _why)
+        except Exception as exc:
+            logger.debug("[amo] 深夜拍照判定失败: %s" % exc)
 
         umo = str(getattr(event, "unified_msg_origin", "") or "")
         uid = str(self._canonical_uid(event) or "")
@@ -857,6 +890,10 @@ class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, Repl
 
 
     async def initialize(self):
+        try:
+            logger.warning("[对话] 日志已切到「只显示对话」模式")
+        except Exception:
+            pass
         await self._ensure_ready()
         # 启动就把「他」的称呼灌好：日程/日记生成可能比第一条消息还早，
         # 不灌的话「阿墨」这种具体人名拦不住（通用称呼「老公/主人/他」不用灌）。
@@ -1780,6 +1817,46 @@ class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, Repl
 
     @filter.event_message_type(filter.EventMessageType.ALL)
     async def on_message(self, event: AstrMessageEvent):
+        """消息入口：日志里只留「他：…」，这一轮没发出去就补一行「（不回）」。"""
+        _dl_raw = str(getattr(event, "message_str", "") or "").strip()
+        try:
+            _dl_show = (bool(event.is_private_chat())
+                        or bool(getattr(event, "amo_sender_is_lover", False))
+                        or bool(getattr(event, "is_at_or_wake_command", False)))
+        except Exception:
+            _dl_show = True
+        if not _dl_show:
+            return await self._on_message_impl(event)
+        try:
+            try:
+                from .amo_core.dialog_log import heard as _dl_heard
+            except Exception:
+                from amo_core.dialog_log import heard as _dl_heard  # type: ignore
+            _dl_heard(_dl_raw)
+        except Exception:
+            pass
+        try:
+            await self._on_message_impl(event)
+        finally:
+            try:
+                if _dl_raw:
+                    async def _dl_late_check():
+                        try:
+                            await asyncio.sleep(90)
+                            if event.get_extra("amo_said"):
+                                return
+                            try:
+                                from .amo_core.dialog_log import silent as _dl_silent
+                            except Exception:
+                                from amo_core.dialog_log import silent as _dl_silent  # type: ignore
+                            _dl_silent(_dl_raw)
+                        except Exception:
+                            pass
+                    asyncio.get_running_loop().create_task(_dl_late_check())
+            except Exception:
+                pass
+
+    async def _on_message_impl(self, event: AstrMessageEvent):
         try:
             # TIMING_PROBE 2026-11-23：耗时埋点起点
             try:
@@ -1891,6 +1968,16 @@ class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, Repl
             try:
                 _uid = self._canonical_uid(event)
                 _profile = self.db.get_profile(_uid) or {}
+                # 2026-12-02：他的近况跨会话落库（群里说的「我吃了」也算），
+                # 主动消息/回复都读这份，别再问他已经做过的事。
+                try:
+                    try:
+                        from .amo_core.he_context import note as _hc_note
+                    except Exception:
+                        from amo_core.he_context import note as _hc_note  # type: ignore
+                    _hc_note(self.db, _uid, raw_text, umo=event.unified_msg_origin)
+                except Exception as _hc_exc:
+                    logger.debug("[amo] 近况记账失败: %s" % _hc_exc)
                 event.amo_sender_is_lover = str(_profile.get("relation") or "") == "相恋"
                 if event.amo_sender_is_lover:
                     self._learn_lover_names(_uid, raw_text, event)
@@ -1911,6 +1998,25 @@ class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, Repl
                     pass
             except Exception as _drv_exc:
                 logger.debug("[amo] 驱动更新失败: %s" % _drv_exc)
+            # 2026-12-04：群里互赞/求三连/秒回这类广告，不点她名就当没看见，不进主模型。
+            # 私聊、@/点名她的、恋人本人发的一律放行（那三种哪怕长得像广告也得回）。
+            try:
+                if (self.cfg_bool("group_spam_filter", True) and not event.is_private_chat()
+                        and not _reaction_only
+                        and not getattr(event, "amo_sender_is_lover", False)
+                        and not bool(getattr(event, "is_at_or_wake_command", False))):
+                    try:
+                        from .amo_core.group_spam import looks_like_spam as _looks_spam
+                    except ImportError:
+                        from amo_core.group_spam import looks_like_spam as _looks_spam  # type: ignore
+                    _spam_why = _looks_spam(raw_text)
+                    if _spam_why:
+                        event.should_call_llm(True)
+                        event.is_at_or_wake_command = False
+                        logger.debug("[amo] 群广告不接（%s）：%s"
+                                     % (_spam_why, (raw_text or "")[:40]))
+            except Exception as _spam_exc:
+                logger.debug("[amo] 广告过滤失败: %s" % _spam_exc)
             # AGENT_DECIDES 2026-11-24（用户口径：删除心流，完全交给 Agent）：
             # 不再由心流判定要不要回——每条群消息都进主模型，由她自己写 SPEAK 1/0。
             # 这里只负责把「该唤醒了」这个事实告诉框架，不做任何打分。
@@ -2415,13 +2521,40 @@ class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, Repl
     # ---------- LLM 注入 ----------
     @staticmethod
     def _short_place(place):
-        """把「东莞·商场·餐厅」这种内部写法缩成口语里的「餐厅」。"""
-        value = str(place or "").strip()
-        if "·" in value:
-            value = value.split("·")[-1].strip() or value
-        return value or "家"
+        """把内部地点写法缩成口语：餐厅就是「餐厅」，自家楼盘一律说「家」。
+
+        2026-12-03：日程写的是「云顶山庄·沈家庄园」，以前按「·」取最后一段，
+        于是她说「我在沈家庄园睡觉呢」——楼盘名不是地名，家里就说在家。
+        """
+        try:
+            from .amo_core.place_label import speak_place
+        except ImportError:
+            from amo_core.place_label import speak_place  # type: ignore
+        return speak_place(place)
 
 
+
+    def _place_scrub(self, text):
+        """出口把自家的楼盘名洗成「家」：不许把「沈家庄园」当地名说出来。"""
+        body = str(text or "")
+        if not body:
+            return body
+        try:
+            place = str((self.state.current_activity() or {}).get("place") or "")
+        except Exception:
+            return body
+        try:
+            from .amo_core.place_label import speak_place
+        except ImportError:
+            from amo_core.place_label import speak_place  # type: ignore
+        if not place or speak_place(place) != "家":
+            return body
+        for token in dict.fromkeys([place, place.split("·")[-1]]):
+            token = str(token or "").strip()
+            if len(token) >= 2 and token in body:
+                body = body.replace(token, "家")
+                logger.debug("[amo] 地点口语化：%s → 家" % token)
+        return body
 
     # lean 模式的压缩表：键必须和 context.py 里现在真正在用的标签一致
     # （2026-11-21 晚：原来写的是【角色边界】【引用规则】【地点写法】，那批标签早改名了，
@@ -2963,6 +3096,17 @@ class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, Repl
             context_text = await self._dynamic_context(event)
             if _cs_block:
                 context_text = context_text + '\n' + _cs_block
+            # 2026-12-02：他的近况是跨会话的（群里说过的话，私聊也得知道）。
+            try:
+                try:
+                    from .amo_core.he_context import render as _hc_render
+                except Exception:
+                    from amo_core.he_context import render as _hc_render  # type: ignore
+                _hc_text = _hc_render(self.db, self._canonical_uid(event))
+                if _hc_text:
+                    context_text = context_text + '\n' + _hc_text
+            except Exception as _hc_exc:
+                logger.debug('[amo] 近况注入失败: %s' % _hc_exc)
             # 只走官方推荐的 extra_user_content_parts（临时 part）注入。
             # 绝不能改 req.system_prompt：那里放每轮都变的内容会打散系统提示词前缀，
             # 破坏模型侧缓存（成本涨 7-20 倍），上架审核也会因此被拒。
@@ -3430,10 +3574,10 @@ class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, Repl
                                     if abs(_delta) >= 0.01:
                                         if _delta < 0:
                                             _fin.charge(abs(_delta), reason="集团经营：%s %s" % (_a, _t),
-                                                        payee="中国计算智脑集团")
+                                                        payee="智慧幻方科技集团")
                                         else:
                                             _fin.income(_delta, reason="集团经营回款：%s %s" % (_a, _t),
-                                                        source="中国计算智脑集团")
+                                                        source="智慧幻方科技集团")
                                 logger.info("[amo] 按她的意思办了：%s %s → %s"
                                             % (_a, _t, _r.get("msg") or "ok"))
                             except Exception as _e:
@@ -3544,7 +3688,7 @@ class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, Repl
     async def _split_multiline_reply(self, event, text):
         """分段发送：**一句一句地**发，每句都按它自己的字数等一遍。
 
-        2026-11-21（她说晓沫已经开始被人怀疑是 bot）：
+        2026-11-21（她说小沫已经开始被人怀疑是 bot）：
         第 1 段发出去 → 按第 2 段自己的字数算打字时间 + 一段基础停顿 → 发第 2 段
         → 再算第 3 段…… 不再把剩下的句子连着甩出去，也不再把每段都卡同一个
         8 秒上限（固定间隔最像机器）。
@@ -4134,6 +4278,7 @@ class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, Repl
                             text[:40]))
                     text = polish_generic(text)
                     text = self._call_name_scrub(text)
+                    text = self._place_scrub(text)
                 except Exception as _vg_exc:
                     logger.debug("[amo] 出口润色失败，用原文: %s" % _vg_exc)
             # 口癖检查（规范第八节，纯本地、最小修改）：同一条开场词连着用就去掉，
@@ -4355,6 +4500,15 @@ class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, Repl
             ):
                 result.chain = []
                 return
+            try:
+                try:
+                    from .amo_core.dialog_log import said as _dl_said
+                except Exception:
+                    from amo_core.dialog_log import said as _dl_said  # type: ignore
+                _dl_said(text)
+                event.set_extra("amo_said", True)
+            except Exception:
+                pass
             self._remember_sent_reply(event, text)
             return
         except Exception as exc:
@@ -4886,7 +5040,7 @@ class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, Repl
             debt_ratio = min(95.0, max(0.0, debt / (asset_base + debt) * 100.0))
             collateral_cover = max(1.2, collateral_amount / amount if collateral_amount else receivable / amount if amount else 1.2)
             res = bl.apply_loan(
-                bank_dir, "中国计算智脑集团", amount, months, "流动资金贷款",
+                bank_dir, "智慧幻方科技集团", amount, months, "流动资金贷款",
                 debt_ratio, collateral_cover,
                 collateral_type=collateral_type,
                 collateral_amount=collateral_amount,

@@ -108,6 +108,15 @@ async def after_external_send(plugin, event, text: str) -> None:
     if not text.strip():
         return
     try:
+        try:
+            from .amo_core.dialog_log import said as _dl_said
+        except Exception:
+            from amo_core.dialog_log import said as _dl_said  # type: ignore
+        _dl_said(text)
+        event.set_extra("amo_said", True)
+    except Exception:
+        pass
+    try:
         await set_typing(event, False)
     except Exception:
         pass

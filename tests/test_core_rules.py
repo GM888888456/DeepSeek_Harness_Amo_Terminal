@@ -52,7 +52,7 @@ class CoreRulesTest(unittest.TestCase):
             self.assertEqual(text.count(rule), 1, "规则重复注入: %s" % key)
 
     def test_no_duplicate_sentences(self):
-        parts = CR.core_parts(name="沈晓沫", call_name="阿墨", pet_names="老婆")
+        parts = CR.core_parts(name="沈心沫", call_name="阿墨", pet_names="老婆")
         seen = set()
         for part in parts:
             for sentence in part.replace("。", "\n").split("\n"):
@@ -94,7 +94,7 @@ class SingleSourceTest(unittest.TestCase):
 
     def test_reply_has_no_local_rules(self):
         text = read("amo_core/reply.py")
-        for word in self.BANNED + ("身份优先级", "【规则】你就是沈晓沫"):
+        for word in self.BANNED + ("身份优先级", "【规则】你就是沈心沫"):
             self.assertNotIn(word, text, "reply.py 又写了一份规则: %s" % word)
         self.assertIn("core_parts(", text)
 

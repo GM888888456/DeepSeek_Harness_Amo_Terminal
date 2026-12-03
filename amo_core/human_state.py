@@ -1635,7 +1635,7 @@ class HumanState:
             logger.debug("[amo] 按话改日程失败: %s" % exc)
 
     def _work_place_name(self) -> str:
-        """世界观里的单位短名：中国计算智脑集团（贵阳） → 中国计算智脑集团·公司。"""
+        """世界观里的单位短名：智慧幻方科技集团（贵阳） → 智慧幻方科技集团·集团。"""
         try:
             raw = str((self.worldview or {}).get("workplace") or "")
         except Exception:
@@ -1644,7 +1644,7 @@ class HumanState:
         if not raw:
             return ""
         name = re.split(r"[（(]", raw)[0].strip()[:12]
-        return (name + "·公司") if name else ""
+        return (name + "·集团") if name else ""
 
     async def _maybe_fix_workday(self, umo, text: str) -> bool:
         """她说今天要上班/公司叫她：休息日骨架改成上班日，日程和穿搭一起重排。

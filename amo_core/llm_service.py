@@ -201,11 +201,16 @@ class LLMService:
                     from .persona_core import build_persona
                 except ImportError:
                     from persona_core import build_persona  # type: ignore
-                prompt = build_persona(extra)
+                prompt = build_persona(
+                    extra,
+                    getattr(self.p, "bot_name", ""),
+                    getattr(self.p, "bot_aliases", []),
+                )
             except Exception:
+                _me = str(getattr(self.p, "bot_name", "") or "").strip() or "她"
                 prompt = (
-                    "你叫沈晓沫。你是中国计算智脑集团总裁，墨辞烟是你的丈夫，"
-                    "你有自己的生活、事业、情绪和判断。以第一人称自然交流，"
+                    "你叫%s。你是智慧幻方科技集团总裁，墨辞烟是你的丈夫，" % _me
+                    + "你有自己的生活、事业、情绪和判断。以第一人称自然交流，"
                     "不要把自己理解为AI助手或正在扮演角色；不知道的不编。"
                 )
         self._persona_cache[key] = (now_ts(), prompt)
@@ -515,6 +520,18 @@ class LLMService:
                 system = system + "\n" + _state_text
         except Exception:
             pass
+        # 2026-12-02：他的近况（群里说过的话也算）必须进主动消息，
+        # 否则刚在群里说「吃了」、这边还在问「要不要吃饭」。
+        try:
+            try:
+                from .he_context import render as _hc_render
+            except Exception:
+                from amo_core.he_context import render as _hc_render  # type: ignore
+            _hc_text = _hc_render(self.p.db, uid)
+            if _hc_text:
+                system = system + "\n" + _hc_text
+        except Exception as _hc_exc:
+            logger.debug("[amo] 主动消息注入近况失败: %s" % _hc_exc)
         try:
             his_lines = self.p._his_state_lines(umo)
         except Exception:
@@ -544,7 +561,7 @@ class LLMService:
                 system = system + (
                     "\n【旅游中】你现在一个人在 " + str(trip["city"]) + " 旅游"
                     + ("，今天去了" + spot if spot else "")
-                    + "。主动跟他分享今天看到的、吃到的、天气；别报公司/上班，也别编景点。"
+                    + "。主动跟他分享今天看到的、吃到的、天气；别报集团/上班，也别编景点。"
                 )
         except Exception:
             pass
@@ -597,6 +614,109 @@ class LLMService:
             return retry
         logger.debug("[amo] 主动消息和最近的发言重复，跳过本次：%s" % str(text or retry or "")[:60])
         return ""
+
+    async def decide_proactive(self, umo, profile, snap):
+        """她自己决定：现在要不要找他、说点什么。
+
+        2026-12-02 用户口径：主动问候不能再是「到点必发 / 按日程硬发」，
+        也不一定问吃饭。返回 {"send", "kind", "text", "why"}；
+        任何异常都返回 send=False —— 宁可不发，也不发模板凑数。
+        """
+        name = str(profile.get("alias") or profile.get("name") or "他")
+        uid = str(profile.get("uid") or "")
+        now = _now()
+        weekday = "一二三四五六日"[now.weekday()]
+        activity = str((snap.get("activity") or {}).get("activity") or "待着")
+        place = str((snap.get("activity") or {}).get("place") or "")
+        try:
+            his_lines = self.p._his_state_lines(umo) or []
+        except Exception:
+            his_lines = []
+        try:
+            presence = self.p._his_presence_line(uid, umo) or ""
+        except Exception:
+            presence = ""
+        # 近聊必须走记忆库：插件本地 messages 表早就停在 11-09，
+        # 只看它的话，主动决策会以为「最近没说过话」。
+        try:
+            rows = await self.p._recent_by_uid(uid, 10, umo=umo)
+        except Exception:
+            rows = []
+        convo = []
+        for row in rows or []:
+            text = str(row.get("content") or "").strip()
+            if not text:
+                continue
+            who = "我" if str(row.get("role") or "") == "bot" else name
+            convo.append(who + "：" + text[:80])
+        try:
+            try:
+                from .he_context import render as _hc_render
+            except Exception:
+                from amo_core.he_context import render as _hc_render  # type: ignore
+            hc_text = _hc_render(self.p.db, uid)
+        except Exception:
+            hc_text = ""
+        last = {}
+        try:
+            last = self.p.db.kv_get("proactive_pending_" + uid, {}) or {}
+        except Exception:
+            last = {}
+        last_line = ""
+        if isinstance(last, dict) and last.get("text"):
+            gap = max(0, int((now_ts() - to_float(last.get("sent_at"), 0)) // 60))
+            last_line = "上一条是 %d 分钟前：「%s」；他%s。" % (
+                gap, str(last.get("text"))[:60],
+                "回过了" if to_float(profile.get("last_seen"), 0) > to_float(last.get("sent_at"), 0) else "还没回",
+            )
+        system = (
+            await self.persona(umo) + "\n\n"
+            + self.p.state.prompt_text(snap, with_activity=True) + "\n"
+            + self.p.state.tone_text(snap, str(profile.get("relation") or "普通")) + "\n"
+            "现在不是回复他，是你自己拿主意：要不要主动找他说话。\n"
+            "你是个活人，有自己的事和情绪：忙、累、没话找话、怕打扰他，都可以是「不找」的理由。\n"
+            "硬规则：\n"
+            "1. 只输出 JSON，不要解释、不要 Markdown。\n"
+            "2. send=false 很正常，不欠他一条消息；不用为了「每日问候」硬发。\n"
+            "3. 要发就 1~2 句，像突然想起他那样；别用「今天过得怎么样」这种模板。\n"
+            "4. 别问他刚说过已经做过的事（吃了没/醒了没/在干嘛），【他刚说过的话】优先于你的猜测。\n"
+            "5. 他上一句你还没回，先回他，别另起新话题。\n"
+        )
+        prompt = (
+            "现在是 %s 星期%s。你此刻在：%s%s。\n" % (
+                now.strftime("%Y-%m-%d %H:%M"), weekday, activity,
+                ("（%s）" % place) if place else "")
+            + ("\n".join(his_lines) + "\n" if his_lines else "")
+            + (presence + "\n" if presence else "")
+            + (hc_text + "\n" if hc_text else "")
+            + (("最近你们说过的：\n" + "\n".join(convo) + "\n") if convo else "你们最近还没说过话。\n")
+            + (last_line + "\n" if last_line else "")
+            + "自己判断：现在要不要找他？要就写你要发的那 1~2 句；不要就 false。\n"
+            '只输出 JSON：{"send": true/false, "kind": "greet|share|care|miss|ask|tease|comfort", '
+            '"text": "要发的话", "why": "一句话理由"}'
+        )
+        try:
+            raw = await self.chat_raw(umo, system, prompt, kind="judge")
+        except Exception as exc:
+            logger.debug("[amo] 主动决策调用失败: %s" % exc)
+            return {"send": False, "why": "调用失败"}
+        data = json_extract(raw)
+        if not isinstance(data, dict):
+            logger.debug("[amo] 主动决策没给出 JSON，按不找处理：%s" % str(raw)[:80])
+            return {"send": False, "why": "没有 JSON"}
+        text = str(data.get("text") or "").strip()
+        send = bool(data.get("send")) and len(text) >= 1
+        if str(data.get("send")).lower() in ("false", "0", "no"):
+            send = False
+        out = {
+            "send": send,
+            "kind": str(data.get("kind") or "greet")[:16],
+            "text": text[:220],
+            "why": str(data.get("why") or "")[:80],
+        }
+        logger.info("[amo] 主动决策：%s | %s | %s" % (
+            "找" if out["send"] else "不找", out["why"], out["text"][:40]))
+        return out
 
     async def extract_state_changes(self, umo, current_state, lines, today=""):
         """从最近聊天里抽「当前状态变化」；不是长期事实，也不是记忆追加。

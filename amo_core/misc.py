@@ -1042,6 +1042,15 @@ class MiscMixin:
             return False
         self._remember_sent_reply(event, text)
         try:
+            try:
+                from .dialog_log import said as _dl_said
+            except Exception:
+                from amo_core.dialog_log import said as _dl_said  # type: ignore
+            _dl_said(text)
+            event.set_extra("amo_said", True)
+        except Exception:
+            pass
+        try:
             self._last_reply_at[event.unified_msg_origin] = now_ts()
         except Exception:
             pass
@@ -1493,17 +1502,18 @@ class MiscMixin:
                 if not home_umo:
                     # 还没私聊过：不要退到全局会话，否则群聊的话会被当成他说的
                     continue
-                rows = await self._recent_by_uid(uid, 20, umo=home_umo)
+                # 2026-12-02：他在群里说的也算（以前只看私聊）。
+                # 群里说过「我已经吃饭了」，记忆里一个字都没有，她还会问要不要吃饭。
+                rows = await self._recent_by_uid(uid, 24, umo="")
                 lines = []
                 for row in rows:
                     row_umo = str(row.get("umo") or "").strip()
-                    if row_umo and row_umo != home_umo:
-                        continue
                     role = str(row.get("role") or "")
                     if role == "summary":
                         continue
                     who = "我" if role == "bot" else "他"
-                    lines.append("[" + who + "] " + str(row.get("content") or ""))
+                    where = "" if (not row_umo or row_umo == home_umo) else "（群里）"
+                    lines.append("[" + who + "] " + str(row.get("content") or "") + where)
                 if not lines:
                     continue
                 facts = await self.llm.extract_facts(
@@ -1673,7 +1683,7 @@ class MiscMixin:
         return [{"kind": r[0], "title": r[1], "text": r[2], "ts": r[3]} for r in rows]
 
     def _finance(self):
-        """找「我想永远陪着你-金融」实例；没装返回 None（只有这一个名字）。"""
+        """找「智慧幻方：银行」实例；没装返回 None（只有这一个名字）。"""
         try:
             meta = self.context.get_registered_star("DeepSeek_Harness_Amo_Finance")
         except Exception:

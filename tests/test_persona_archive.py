@@ -50,7 +50,7 @@ class ParseTest(unittest.TestCase):
         # 取值必须是原文片段，不许改写成散文
         self.assertIn("云顶山庄·沈家庄园", self.a.field("资产"))
         self.assertIn("宝马A8", self.a.field("资产"))
-        self.assertTrue(self.a.field("职业").startswith("中国计算智脑集团总裁"))
+        self.assertTrue(self.a.field("职业").startswith("智慧幻方科技集团总裁"))
         self.assertIn("墨辞烟", self.a.field("丈夫"))
         self.assertNotIn("普通女孩", self.a.field("职业"))
 
@@ -119,7 +119,7 @@ class ResidentCoreTest(unittest.TestCase):
     def test_core_is_short_and_has_key_facts(self):
         core = self.a.resident_core()
         self.assertLessEqual(len(core), PA.DEFAULT_RESIDENT_BUDGET)
-        for token in ("沈晓沫", "2001年5月20日", "总裁", "墨辞烟"):
+        for token in ("沈心沫", "2001年5月20日", "总裁", "墨辞烟"):
             self.assertIn(token, core)
         # 完整档案不许再进常驻核心
         for token in ("云顶山庄", "纪委", "傲娇"):

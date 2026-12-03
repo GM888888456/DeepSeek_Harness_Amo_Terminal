@@ -1187,6 +1187,9 @@ class TickerMixin:
     async def _maybe_rituals(self):
         if not self.cfg_bool("ritual_enabled", True):
             return
+        # 2026-12-02：默认不再有「到点必发的早/午/晚安」，让她自己决定。
+        if str(self.cfg_str("proactive_mode", "auto") or "auto").lower() != "schedule":
+            return
         now = now_ts()
         if now - to_float(getattr(self, "_last_ritual", 0), 0) < 60:
             return
@@ -1447,42 +1450,74 @@ class TickerMixin:
             if count >= daily_max:
                 continue
             relation = str(profile.get("relation") or "普通")
-            guaranteed = (
-                relation == "相恋"
-                and count == 0
-                and self.cfg_bool("proactive_daily_guarantee", True)
-                and _now().hour >= 8
-            )
-            if quiet and not guaranteed:
-                continue
-            if self._pending_still_blocking(profile.get("uid"), profile, now):
-                continue
+            # 2026-12-02：默认「她自己决定」。schedule = 旧版到点/按日程硬发。
+            auto_mode = str(self.cfg_str("proactive_mode", "auto") or "auto").lower() != "schedule"
             snap = self.state.snapshot()
             category = (snap.get("activity") or {}).get("category", "")
-            if category in ("sleep", "work", "study") and not guaranteed:
-                continue
-            forced = (
-                relation == "相恋"
-                and category in ("meal", "rest", "play", "commute")
-                and self._proactive_forced_allowed(profile, now)
-                and not self._forced_sent_this_hour(profile.get("uid"))
-            )
-            if not guaranteed and not forced and now - to_float(profile.get("last_proactive", 0)) < interval:
-                continue
-            if not guaranteed and not forced and random.random() > self.cfg_float("proactive_prob", 0.25):
-                continue
-            if not guaranteed and self.cfg_bool("proactive_schedule_only", True) and category not in ("meal", "rest", "play", "commute"):
-                continue
-            his_flags = self._his_state_flags(target_umo)
-            if his_flags.get("asleep") and not guaranteed:
-                logger.debug("[amo] 他说要睡了，这次不主动打扰：%s" % profile.get("name", ""))
-                continue
-            kind = self._choose_proactive_kind(profile, snap, category)
-            if his_flags.get("away") and kind in ("offwork", "commute"):
-                kind = "slack"
-            text = await self.llm.gen_proactive(
-                target_umo, profile, snap, kind
-            )
+            if auto_mode:
+                # 只保留「不能打扰」的硬边界：夜里、她在睡、上次还没回。
+                if quiet:
+                    continue
+                if category == "sleep":
+                    continue
+                if self._pending_still_blocking(profile.get("uid"), profile, now):
+                    continue
+                his_flags = self._his_state_flags(target_umo)
+                if his_flags.get("asleep"):
+                    logger.debug("[amo] 他说要睡了，这次不主动打扰：%s" % profile.get("name", ""))
+                    continue
+                decide_key = "proactive_decide_ts:" + str(profile.get("uid") or "")
+                gap_minutes = max(10, self.cfg_int("proactive_decide_minutes", 45))
+                if now - to_float(self.db.kv_get(decide_key, 0), 0) < gap_minutes * 60:
+                    continue
+                self.db.kv_set(decide_key, now)
+                decision = {}
+                try:
+                    decision = await self.llm.decide_proactive(target_umo, profile, snap)
+                except Exception as exc:
+                    logger.debug("[amo] 主动决策失败: %s" % exc)
+                if not isinstance(decision, dict) or not decision.get("send"):
+                    continue
+                text = str(decision.get("text") or "").strip()
+                kind = str(decision.get("kind") or "greet")
+                if not text:
+                    continue
+                logger.debug("[amo] 她自己决定找他（%s）：%s" % (kind, text[:40]))
+            else:
+                guaranteed = (
+                    relation == "相恋"
+                    and count == 0
+                    and self.cfg_bool("proactive_daily_guarantee", True)
+                    and _now().hour >= 8
+                )
+                if quiet and not guaranteed:
+                    continue
+                if self._pending_still_blocking(profile.get("uid"), profile, now):
+                    continue
+                if category in ("sleep", "work", "study") and not guaranteed:
+                    continue
+                forced = (
+                    relation == "相恋"
+                    and category in ("meal", "rest", "play", "commute")
+                    and self._proactive_forced_allowed(profile, now)
+                    and not self._forced_sent_this_hour(profile.get("uid"))
+                )
+                if not guaranteed and not forced and now - to_float(profile.get("last_proactive", 0)) < interval:
+                    continue
+                if not guaranteed and not forced and random.random() > self.cfg_float("proactive_prob", 0.25):
+                    continue
+                if not guaranteed and self.cfg_bool("proactive_schedule_only", True) and category not in ("meal", "rest", "play", "commute"):
+                    continue
+                his_flags = self._his_state_flags(target_umo)
+                if his_flags.get("asleep") and not guaranteed:
+                    logger.debug("[amo] 他说要睡了，这次不主动打扰：%s" % profile.get("name", ""))
+                    continue
+                kind = self._choose_proactive_kind(profile, snap, category)
+                if his_flags.get("away") and kind in ("offwork", "commute"):
+                    kind = "slack"
+                text = await self.llm.gen_proactive(
+                    target_umo, profile, snap, kind
+                )
             if not text:
                 continue
             if self.WAKE_ASK_RE.search(text) and self._his_presence_line(profile.get("uid"), target_umo):

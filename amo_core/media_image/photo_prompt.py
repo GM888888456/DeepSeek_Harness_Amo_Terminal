@@ -35,6 +35,28 @@ OTHER_BLOCK = (
     "半身、全身、近景、侧身、背影回头都可以；人物锁定不变"
 )
 
+#: 睡前/睡着/刚醒：这个时间人在床上，眼镜和发饰都摘了。
+#: 12-01 那份 IDENTITY_LOCK 写死「禁止摘掉眼镜」是白天方案，夜里必须换掉，
+#: 否则她半夜躺床上拍照还戴着镜框、头上还插着发饰。
+SLEEP_IDENTITY_LOCK = (
+    "【人物锁定】脸型、五官比例、肤色仍然和母图是同一个人；"
+    "但**她已经躺下了**：眼镜摘掉放在一边、发卡发饰耳环项链全摘了、"
+    "头发自然散开没有造型、素颜；"
+    "禁止画出眼镜、镜框、发饰、耳环、项链或任何配饰；"
+    "禁止换脸、重新设计五官、加美颜"
+)
+
+
+def is_sleep_talk(text, place=""):
+    """这句话/这个场景是不是睡前或睡着了。"""
+    body = str(text or "")
+    spot = str(place or "")
+    words = ("睡", "躺床", "床上", "被窝", "午睡", "刚醒", "赖床", "眯一会")
+    if any(word in body for word in words):
+        return True
+    return False
+
+
 DEFAULT_HAIRSTYLE = "自然披肩发"
 
 #: 没有日程时也不许空着（空着模型就会每张换一个）
@@ -80,7 +102,7 @@ def build_photo_prompt(scene="", outfit="", hairstyle="", photo_mode="normal",
 def assemble_photo_prompt(scene="", outfit="", hairstyle="", photo_mode="normal",
                           pose="", activity="", activity_place="", identity="",
                           gender="", persona="", lighting="", extra="",
-                          context_lines=None, no_prop=False):
+                          context_lines=None, no_prop=False, sleeping=False):
     """给引擎用的最终拼装：结构化字段 → 固定顺序的块。
 
     2026-12-01 用户方案第十二节：块顺序固定为
@@ -94,7 +116,11 @@ def assemble_photo_prompt(scene="", outfit="", hairstyle="", photo_mode="normal"
     parts.append(block("场景", scene))
     parts.append(block("服装", outfit + "（就穿这一套，不要改颜色、款式或加外套）"))
     parts.append(block("发型", hairstyle))
-    parts.append(str(identity or "").strip() or IDENTITY_LOCK)
+    if sleeping:
+        parts.append(SLEEP_IDENTITY_LOCK)
+        parts.append(block("此刻", "她已经躺下了，最多睁眼看一下，别摆拍、别坐起来化妆"))
+    else:
+        parts.append(str(identity or "").strip() or IDENTITY_LOCK)
     if str(gender or "").strip():
         parts.append(block("性别", gender))
     if str(persona or "").strip():
@@ -124,5 +150,5 @@ def assemble_photo_prompt(scene="", outfit="", hairstyle="", photo_mode="normal"
     return "\n".join(lines)
 
 
-__all__ = ["IDENTITY_LOCK", "POSE_BLOCK", "SELFIE_BLOCK", "OTHER_BLOCK",
+__all__ = ["IDENTITY_LOCK", "SLEEP_IDENTITY_LOCK", "is_sleep_talk", "POSE_BLOCK", "SELFIE_BLOCK", "OTHER_BLOCK",
            "DEFAULT_HAIRSTYLE", "build_photo_prompt", "assemble_photo_prompt"]

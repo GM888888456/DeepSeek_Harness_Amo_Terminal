@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """我想永远陪着你-记忆（Astr_Amo_data）。
 
-给「我想永远陪着你-终端」配套的轻量数据后端：记忆、画像、关系网、缓存。
+给「智慧幻方：终端」配套的轻量数据后端：记忆、画像、关系网、缓存。
 
 - 不做通用大而全的记忆服务，只服务 Amo；
 - 身份直接用平台 uid，不做哈希、不做五元组；
@@ -118,6 +118,17 @@ class MemoryAPI:
     @staticmethod
     def _bot(bot_id: str) -> str:
         return str(bot_id or DEFAULT_BOT_ID)
+
+    async def rename_bot(self, old_id: str, new_id: str, old_aliases=None, new_aliases=None) -> dict:
+        """人格改名：整库 bot_id 旧名→新名（见 DataStore.rename_bot）。"""
+        try:
+            return await asyncio.to_thread(
+                self._store.rename_bot, str(old_id or ""), str(new_id or ""),
+                list(old_aliases or []), list(new_aliases or []),
+            )
+        except Exception as exc:
+            logger.warning("[amo_data] 记忆库改名失败: %s" % exc)
+            return {"ok": False, "error": str(exc)}
 
     async def get_profile(self, bot_id: str, uid: str) -> dict:
         try:

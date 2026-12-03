@@ -89,3 +89,24 @@ def test_bare_talk_without_notme_is_kept():
     text, hits = strip_meta_monologue(src)
     assert text == src
     assert hits == []
+
+
+def test_no_reply_declaration_is_dropped():
+    # 2026-12-04 00:29 群里实发：她把「这轮不接」说成了正文
+    text, hits = strip_meta_monologue("我正在睡觉，不回应这条。")
+    assert text == ""
+    assert "不回宣言" in hits
+
+
+def test_no_reply_with_second_person_is_kept():
+    src = "你别回这条消息了"
+    text, hits = strip_meta_monologue(src)
+    assert text == src
+    assert hits == []
+
+
+def test_go_home_is_not_mistaken_for_no_reply():
+    src = "太晚了我就不回去了"
+    text, hits = strip_meta_monologue(src)
+    assert text == src
+    assert hits == []

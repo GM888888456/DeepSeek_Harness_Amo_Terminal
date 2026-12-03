@@ -19,14 +19,14 @@ from __future__ import annotations
 
 import re
 
-#: 行首角色词。长名字放前面，避免「晓沫」抢先匹配「晓辞沫」。
+#: 行首角色词。长名字放前面，避免「小沫」抢先匹配「晓辞沫」。
 _ROLE_WORDS = (
     "internal_monologue",
     "system_prompt",
     "assistant",
     "chatgpt",
     "developer",
-    "沈晓沫",
+    "沈心沫",
     "晓辞沫",
     "墨辞烟",
     "机器人",
@@ -38,10 +38,10 @@ _ROLE_WORDS = (
     "claude",
     "human",
     "system",
-    "晓沫",
+    "小沫",
     "沫沫",
     "沫酱",
-    "沫子",
+    "沫酱",
     "阿墨",
     "amo",
     "bot",
@@ -50,11 +50,34 @@ _ROLE_WORDS = (
     "ai",
 )
 
-_PREFIX_RE = re.compile(
-    r"^[ \t]*(?:\*\*)?[ \t]*(%s)[ \t]*(?:\*\*)?[ \t]*[:：][ \t]*"
-    % "|".join(re.escape(w) for w in _ROLE_WORDS),
-    re.I,
-)
+_DYNAMIC_WORDS = ()
+
+
+def _roles():
+    return tuple(dict.fromkeys(list(_ROLE_WORDS) + list(_DYNAMIC_WORDS)))
+
+
+def _build_prefix_re():
+    return re.compile(
+        r"^[ \t]*(?:\*\*)?[ \t]*(%s)[ \t]*(?:\*\*)?[ \t]*[:：][ \t]*"
+        % "|".join(re.escape(w) for w in _roles()),
+        re.I,
+    )
+
+
+_PREFIX_RE = _build_prefix_re()
+
+
+def set_self_names(names):
+    """人格改名后，把新名字/别名也当成行首角色词清掉（2026-12-02 自动跟随）。"""
+    global _DYNAMIC_WORDS, _PREFIX_RE
+    clean = []
+    for item in names or []:
+        text = str(item or "").strip()
+        if text and text not in clean:
+            clean.append(text)
+    _DYNAMIC_WORDS = tuple(clean)
+    _PREFIX_RE = _build_prefix_re()
 
 _USER_ROLES = {"user", "human", "用户", "对方", "提问者"}
 _SYSTEM_ROLES = {"system", "系统", "开发者", "developer", "instructions"}
@@ -97,4 +120,4 @@ def strip_role_prefixes(text):
     return out, {"prefixes": removed, "roles": roles, "dialogue": dialogue}
 
 
-__all__ = ["strip_role_prefixes"]
+__all__ = ["strip_role_prefixes", "set_self_names"]

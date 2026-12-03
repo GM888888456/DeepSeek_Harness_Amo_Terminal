@@ -94,6 +94,14 @@ class DataBridgeMixin:
         )
 
     def _data_bot_id(self):
+        # 改名时记忆库还没迁成功 → 先把 bot_id 钉在旧名上，别让新消息写进空命名空间；
+        # 迁成功后 identity_sync 会清掉这个 pin，之后自然用新名字。
+        try:
+            pin = str(self.db.kv_get("data_bot_id_pin", "") or "").strip()
+        except Exception:
+            pin = ""
+        if pin:
+            return pin
         return str(self.cfg_str("data_bot_id", "") or self.bot_name or "default")
 
     async def _data_call(self, name, *args, **kwargs):

@@ -45,8 +45,23 @@ except ImportError:  # pragma: no cover
 
 # 2026-11-27（用户口径：「老公」+「阿墨」两档）：她自己的名字，绝不能当成叫他的称呼。
 # 前四个是她本人，后三个是他叫她的词——两个方向都不能拿来当「她叫他」的称呼。
-_SELF_CALL_NAMES = ("沈晓沫", "晓沫酱", "晓沫", "沫沫", "沫酱", "沫子", "沈晓",
-                    "老婆", "憨憨", "老婆子")
+_SELF_CALL_NAMES = ("老婆", "憨憨", "老婆子")
+_DYNAMIC_SELF_CALL_NAMES = ()
+
+
+def set_self_names(names):
+    """人格改名后把新名字/别名并进「她自己」名单（2026-12-02 自动跟随）。"""
+    global _DYNAMIC_SELF_CALL_NAMES
+    clean = []
+    for item in names or []:
+        text = str(item or "").strip()
+        if text and text not in clean and text not in _SELF_CALL_NAMES:
+            clean.append(text)
+    _DYNAMIC_SELF_CALL_NAMES = tuple(clean)
+
+
+def self_call_names():
+    return _SELF_CALL_NAMES + _DYNAMIC_SELF_CALL_NAMES
 
 
 class ContextMixin:
@@ -122,7 +137,7 @@ class ContextMixin:
         if any(w in text for w in ("嘛", "吗", "呢", "哦", "啊", "吧", "啥", "什么", "怎么",
                                    "的", "了", "我", "你", "他", "她")):
             return False
-        if any(w in text for w in _SELF_CALL_NAMES):
+        if any(w in text for w in self_call_names()):
             return False
         return True
 
@@ -1165,10 +1180,12 @@ class ContextMixin:
         try:
             if event.get_extra("amo_speak_ask"):
                 parts.append(
-                    "【要不要开口】想接就正常说话，**不要写任何标记、也不要解释你的决定**；"
-                    "只有这轮不想开口时，才单独一行写 SPEAK 0（别的什么都不写）。"
-                    "接不接由你自己看：有意思、想接、跟你有关，就说；"
-                    "不感兴趣、插不上话、不想开口，就 SPEAK 0，不勉强。"
+                    "【要不要开口】你只会发出你写的正文：写了就一定会被发出去，不写才是不说话。"
+                    "**不要写任何标记、也不要解释你的决定**。"
+                    "不想开口就只写一行 SPEAK 0，别的什么都不写——在睡觉、犯困、忙、"
+                    "没兴趣、插不上话，都算不想开口。"
+                    "别在正文里声明你不回哪一条、不接哪句话。"
+                    "接不接由你自己看：有意思、想接、跟你有关，就正常说话；不勉强。"
                 )
         except Exception:
             pass

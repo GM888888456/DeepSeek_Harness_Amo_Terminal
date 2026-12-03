@@ -564,6 +564,27 @@ class DrawEngine:
         except Exception as _amo_exc:
             _note_swallowed("draw_engine.DrawEngine.wants_photo", _amo_exc)
             return False
+        # 2026-12-04（用户口径「加」）：她都睡下了就别拍（他明说要一张才例外）
+        try:
+            try:
+                from .amo_core.photo_gate import sleep_photo_blocked as _sleep_photo
+            except ImportError:
+                from amo_core.photo_gate import sleep_photo_blocked as _sleep_photo  # type: ignore
+            try:
+                _act = str((self.plugin.state.current_activity() or {}).get("activity") or "")
+            except Exception:
+                _act = ""
+            _why = _sleep_photo(
+                getattr(event, "message_str", "") or "",
+                sleeping=bool(self.plugin._sleeping_now()),
+                activity_text=_act,
+            )
+            if _why:
+                self._skip("深夜不拍（%s）" % _why)
+                logger.info("[amo] 深夜不拍（%s）：这条只回文字" % _why)
+                return False
+        except Exception as _amo_exc:
+            _note_swallowed("draw_engine.DrawEngine.wants_photo.sleep", _amo_exc)
         if self._mode() == "topic":
             return False
         text = str(getattr(event, "message_str", "") or "")

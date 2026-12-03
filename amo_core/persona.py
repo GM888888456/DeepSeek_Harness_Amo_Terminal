@@ -33,6 +33,19 @@ except Exception:  # pragma: no cover
 from .shared import *
 
 
+_PERSONA_NAME_LINE = re.compile(r"^[ \t]*(?:姓名|名字|本名)[ \t]*[:：][ \t]*(.+)$", re.M)
+_PERSONA_PAREN = re.compile(r"[（(]([^）)]*)[）)]")
+
+
+def _split_persona_aliases(text):
+    out = []
+    for item in re.split(r"[、,，;；/|]+", str(text or "")):
+        word = str(item).strip(" 「」“”\"'。.·-—")
+        if word and len(word) <= 12 and word not in out:
+            out.append(word)
+    return out
+
+
 def extract_persona_name(persona):
     """从 AstrBot Personality 的 name / system prompt 中取角色名。"""
     if not persona:
@@ -45,6 +58,15 @@ def extract_persona_name(persona):
     except Exception:
         name = str(getattr(persona, "name", "") or "").strip()
         prompt = str(getattr(persona, "prompt", "") or "")
+    match = _PERSONA_NAME_LINE.search(prompt)
+    if match:
+        line = str(match.group(1) or "").strip()
+        paren = _PERSONA_PAREN.search(line)
+        if paren:
+            line = line[:paren.start()].strip()
+        head = re.split(r"[，,；;、\s]+", line)[0].strip(" 「」“”\"'")
+        if head and 1 <= len(head) <= 16:
+            return head
     generic = {"default", "assistant", "系统默认", "默认", "bot", "ai"}
     if name and name.lower() not in generic and not re.fullmatch(r"[0-9a-fA-F-]{8,}", name):
         return name[:30]
@@ -69,7 +91,7 @@ def extract_persona_aliases(persona, name=""):
     """从人格文本里抠出「别名 / 昵称」那一行，返回能叫她的称呼列表。
 
     2026-11-20 用户口径：别名要用**人格里写的那一套**，不能只固定一个。
-    人格里是这样写的：``别名：晓沫；沫沫；沫酱；沫子``
+    人格里是这样写的：``别名：小沫；沫沫；沫酱；沫酱``
     """
     prompt = ""
     if persona:
@@ -91,6 +113,34 @@ def extract_persona_aliases(persona, name=""):
                 return out
     return out
 
+def parse_persona_identity(persona):
+    """人格正文优先：``姓名：X（别名、…）`` 是用户亲手写的真名，persona.name 只是 AstrBot 的旧标签。"""
+    prompt = ""
+    if persona:
+        try:
+            prompt = str(persona.get("prompt") or "")
+        except Exception:
+            prompt = str(getattr(persona, "prompt", "") or "")
+    name = ""
+    aliases = []
+    match = _PERSONA_NAME_LINE.search(prompt or "")
+    if match:
+        line = str(match.group(1) or "").strip()
+        paren = _PERSONA_PAREN.search(line)
+        if paren:
+            aliases = _split_persona_aliases(paren.group(1))
+            line = line[:paren.start()].strip()
+        head = re.split(r"[，,；;、\s]+", line)[0].strip(" 「」“”\"'")
+        if head and 1 <= len(head) <= 16:
+            name = head
+    if not name:
+        name = extract_persona_name(persona)
+    for item in extract_persona_aliases(persona, name):
+        if item != name and item not in aliases:
+            aliases.append(item)
+    aliases = [item for item in aliases if item and item != name]
+    return name, aliases
+
 
 class PersonaMixin:
 
@@ -102,7 +152,7 @@ class PersonaMixin:
         cached = self._persona_name_cache.get(key)
         if cached and now_ts() - cached[0] < 300:
             return cached[1]
-        name = extract_persona_name(await self._resolve_persona(umo))
+        name, _aliases = parse_persona_identity(await self._resolve_persona(umo))
         self._persona_name_cache[key] = (now_ts(), name)
         return name
 
@@ -110,8 +160,7 @@ class PersonaMixin:
         """返回 (名字, 别名列表)：别名取人格里「别名：…」那一行 + 配置里的 bot_aliases。"""
         use = self.cfg_bool("use_persona_name", True)
         persona = await self._resolve_persona(umo) if use else None
-        name = extract_persona_name(persona) if use else ""
-        aliases = extract_persona_aliases(persona, name) if use else []
+        name, aliases = parse_persona_identity(persona) if use else ("", [])
         for item in self.cfg_str("bot_aliases", "").split(","):
             item = str(item or "").strip()
             if item and item not in aliases:

@@ -498,12 +498,48 @@ class RelationsMixin:
             return
         if not name:
             return
-        changed = name != self.persona_name
+        try:
+            old_name = str(self.db.kv_get("bot_name_last", "") or "").strip()
+        except Exception:
+            old_name = ""
+        if not old_name:
+            old_name = str(getattr(self, "persona_name", "") or getattr(self, "bot_name", "") or "").strip()
+        try:
+            old_aliases = list(self.db.kv_get("bot_aliases_last", []) or [])
+        except Exception:
+            old_aliases = []
+        try:
+            from .identity_sync import retry_identity_migration, sync_identity
+        except ImportError:  # pragma: no cover
+            from identity_sync import retry_identity_migration, sync_identity  # type: ignore
+
+        # 上次记忆库没迁成功：先补迁，成功才放开 bot_id
+        try:
+            await retry_identity_migration(self, name)
+        except Exception as exc:
+            logger.debug("[amo] 记忆库补迁失败: %s" % exc)
+
+        name_changed = bool(old_name) and name != old_name
+        aliases_changed = bool(aliases) and list(aliases) != [str(a) for a in old_aliases]
+        if name_changed or aliases_changed:
+            try:
+                # 人格改名 → 记忆库命名空间、世界观缓存、世界词条、族谱、人格正文全部跟着改
+                await sync_identity(
+                    self,
+                    old_name if name_changed else "",
+                    name,
+                    old_aliases if name_changed else [],
+                    aliases,
+                    umo,
+                )
+            except Exception as exc:
+                logger.warning("[amo] 人格改名自动同步失败（不影响聊天）: %s" % exc)
+
         self.persona_name = name
         self.bot_name = name
         if aliases:
             # 别名以人格里写的那一套为准（2026-11-20 用户口径），不是写死一个短名
-            self.bot_aliases = aliases
+            self.bot_aliases = list(dict.fromkeys(str(a) for a in aliases if str(a).strip()))
         try:
             # 记住名字和别名：下次重启、人格还没解析出来时先用这个，别让她几秒钟里叫不出名字
             if str(self.db.kv_get("bot_name_last", "") or "") != name:
@@ -515,7 +551,7 @@ class RelationsMixin:
         # 世界观挂在 HumanState 上，不是插件实例；这里以前写成了 self.worldview，
         # 一旦人格名变化就会 AttributeError，整条消息处理直接中断。
         world = getattr(getattr(self, "state", None), "worldview", None)
-        if changed and isinstance(world, dict) and world.get("name") != name:
+        if isinstance(world, dict) and world.get("name") != name:
             world["name"] = name
             try:
                 self.db.kv_set("worldview", world)

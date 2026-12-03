@@ -231,7 +231,7 @@ class SyncMixin:
     async def _apply_runtime_config(self):
         self._admin_cache = {}
         # 配置里的 bot_name 是空的就别拿「陪伴」把她名字盖掉（2026-11-20）：
-        # 名字应该优先跟着人格走，否则「晓沫」这种叫法永远匹配不上。
+        # 名字应该优先跟着人格走，否则「小沫」这种叫法永远匹配不上。
         configured_name = str(self.cfg_str("bot_name", "") or "").strip()
         if configured_name:
             self.bot_name = configured_name

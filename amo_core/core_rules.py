@@ -10,7 +10,7 @@
 现在规则只在这里写一次，别的模块只能取：
 
     from .core_rules import core_parts
-    parts = core_parts(name="沈晓沫", call_name="阿墨", pet_names="老婆")
+    parts = core_parts(name="沈心沫", call_name="阿墨", pet_names="老婆")
 
 约定
 ----
@@ -105,7 +105,7 @@ def rule(key, **kwargs):
         return text
 
 
-def core_parts(name="沈晓沫", call_name="", pet_names="", group=False, sender="",
+def core_parts(name="沈心沫", call_name="", pet_names="", group=False, sender="",
                his_name="", his_call=""):
     """每轮注入的规则块（唯一来源）。
 

@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """我想永远陪着你-相片（Astrbot_Amo_Image）：生图联动。
 
-给「我想永远陪着你-终端」（Astrbot_Amo_forever）和「我想永远陪着你-记忆」（Astr_Amo_data）
+给「智慧幻方：终端」（Astrbot_Amo_forever）和「我想永远陪着你-记忆」（Astr_Amo_data）
 配套的第三块：**只负责画图**。
 
 - 人设外观从 `character_appearance` 读，拼在提示词最前面，保证每次是同一个人；
@@ -82,8 +82,8 @@ except Exception:  # pragma: no cover - 直接以脚本方式加载时
     )
 
 try:
-    from .photo_prompt import (DEFAULT_HAIRSTYLE, IDENTITY_LOCK,
-                               assemble_photo_prompt)
+    from .photo_prompt import (DEFAULT_HAIRSTYLE, IDENTITY_LOCK, SLEEP_IDENTITY_LOCK,
+                               assemble_photo_prompt, is_sleep_talk)
     from .consistency import (
         CONSISTENCY_NEGATIVE,
         FACE_LOCK,
@@ -103,7 +103,8 @@ try:
     )
 except Exception:  # pragma: no cover - 直接以脚本方式加载时
     from photo_prompt import (  # type: ignore
-        DEFAULT_HAIRSTYLE, IDENTITY_LOCK, assemble_photo_prompt)
+        DEFAULT_HAIRSTYLE, IDENTITY_LOCK, SLEEP_IDENTITY_LOCK,
+        assemble_photo_prompt, is_sleep_talk)
     from consistency import (  # type: ignore
         CONSISTENCY_NEGATIVE,
         FACE_LOCK,
@@ -1743,6 +1744,14 @@ class AmoImageEngine:
             return False
         return True
 
+    #: 这几类算「穿着睡觉的衣服」，别被白天那套盖掉。
+    SLEEP_WEAR_WORDS = ("寝衣", "睡衣", "睡裙", "睡袍", "家居服")
+
+    @classmethod
+    def _is_sleep_wear(cls, value) -> bool:
+        text = str(value or "")
+        return any(word in text for word in cls.SLEEP_WEAR_WORDS)
+
     def _scheduled_outfit(self):
         """日程里这一段穿什么；陪伴没装/旧日程没有 outfit 时返回空。
 
@@ -1985,6 +1994,17 @@ class AmoImageEngine:
                         % (place or zone_key or "-", prompt_scene[:12]))
             scene = prompt_scene
         activity_text = str(activity or "").strip() or self._scene_activity()
+        # 2026-12-03/04：睡觉判定（摘眼镜 + 换寝衣都用它）。判断放在取穿搭之前，
+        # 不然 look 已经拿成白天那套了。
+        _sleeping = False
+        try:
+            _sleeping = bool(is_sleep_talk(activity_text, place))
+            if not _sleeping:
+                _h = int(self._now_for_place(place)[0].hour)
+                _home = str(zone_key or "").lower() in ("home", "house")
+                _sleeping = _home and (_h >= 23 or _h < 7)
+        except Exception:
+            _sleeping = False
         # selfie 是 Amo 的明确判定；没给才由我们按提示词推
         selfie_flag = self._is_selfie(prompt, forced=selfie)
         # 2026-11-28（用户：「拍照明明没有提示手拿东西，是不是日程带进去的？」）：
@@ -1999,6 +2019,24 @@ class AmoImageEngine:
             with_prop = False   # 在车上不吃不喝，手里也不拿杯子
         # 穿日程那套时，把发型单独带上（_daily_look 里已经带过，避免重复）
         look = scheduled or ("" if self._companion() is not None else self._daily_look())
+        # 2026-12-04（用户口径「改！」）：躺下了就穿寝衣，白天那套（换装/日程改写）不能留到夜里
+        if _sleeping and not self._is_sleep_wear(look):
+            _sleepy = ""
+            try:
+                _eng = getattr(self._companion(), "outfits", None)
+                _get = getattr(_eng, "for_activity", None)
+                if callable(_get):
+                    _sleepy = str(_get({
+                        "activity": "睡觉", "category": "sleep", "zone": "home",
+                        "place": place or "家", "start": "23:30",
+                    }, time.strftime("%Y-%m-%d")) or "").strip()
+            except Exception as exc:
+                logger.debug("[amo_image] 取寝衣失败: %s" % exc)
+            if _sleepy and self._is_sleep_wear(_sleepy):
+                look = self._complete_outfit(_sleepy)
+            else:
+                look = "寝衣（素色睡衣，长袖长裤），棉拖鞋"
+            logger.info("[amo_image] 夜里换寝衣：%s" % str(look)[:24])
         hairstyle = self._photo_hairstyle(scheduled)
         # 每次出图换一个自拍机位/姿势（同一秒内重复才可能撞），别让每张都像同一张
         style_seed = "%s|%s|%s|%s" % (prompt, place, activity_text, int(time.time()))
@@ -2012,6 +2050,7 @@ class AmoImageEngine:
         # 2026-12-01 用户方案：最终拼装走固定块（场景/服装/发型/人物锁定/姿态/拍摄），
         # 聊天那边给的那句话只当「画面提示」，不许改前面几块。
         return assemble_photo_prompt(
+            sleeping=_sleeping,
             scene=scene_anchor(place, scene, zone=zone_key) or place,
             outfit=look,
             hairstyle=hairstyle,

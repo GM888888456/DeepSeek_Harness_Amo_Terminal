@@ -356,7 +356,10 @@ class PresenceMixin:
             mood_minutes = max(0, self.cfg_int("proactive_no_reply_minutes", 30))
             mood_after = mood_minutes * 60 if mood_minutes else 10 ** 9
             if not pending.get("followup") and age >= followup_after:
-                if not quiet_now(self.cfg_str("quiet_hours", "23:30-07:30")):
+                # 2026-12-02：模板追问（「怎么不理我」）只在旧版 schedule 模式发；
+                # 默认让她自己在下一轮决定要不要再开口。
+                _auto_mode = str(self.cfg_str("proactive_mode", "auto") or "auto").lower() != "schedule"
+                if (not _auto_mode) and not quiet_now(self.cfg_str("quiet_hours", "23:30-07:30")):
                     kind = str(pending.get("kind") or "greet")
                     followup = self._followup_text(uid, kind, pending.get("text"))
                     if await self._send_to_umo(umo, followup):

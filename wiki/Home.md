@@ -4,12 +4,12 @@
 
 | 插件 | 仓库 | 管什么 |
 |---|---|---|
-| 我想永远陪着你-终端 | Astrbot_Amo_forever | 人格、聊天、心流、日程——她的本体 |
+| 智慧幻方：终端 | Astrbot_Amo_forever | 人格、聊天、心流、日程——她的本体 |
 | 我想永远陪着你-记忆 | Astrbot_Amo_data | 记忆、画像、关系网、生命周期 |
 | 我想永远陪着你-语音 | Astrbot_Amo_Speechsound | 出声 |
 | 我想永远陪着你-相片 | Astrbot_Amo_Image | 出图 |
 | 我想永远陪着你-医疗 | Astrbot_Amo_Medical | 生病、治疗、医保 |
-| 我想永远陪着你-金融 | Astrbot_Amo_Finance | 账本、资产、收支、个税 |
+| 智慧幻方：银行 | Astrbot_Amo_Finance | 账本、资产、收支、个税 |
 
 ## 五分钟装好
 

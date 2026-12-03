@@ -35,7 +35,23 @@ from .shared import *
 
 
 # 2026-11-27（用户口径：「老公」+「阿墨」两档）：称呼入库只收「像称呼」的。
-_ALIAS_SELF_NAMES = ("沈晓沫", "晓沫酱", "晓沫", "沫沫", "沫酱", "沫子", "沈晓")
+_ALIAS_SELF_NAMES = ()
+_DYNAMIC_ALIAS_SELF_NAMES = ()
+
+
+def set_self_names(names):
+    """人格改名后跟着更新：这些词不算「她在叫他」的称呼。"""
+    global _DYNAMIC_ALIAS_SELF_NAMES
+    clean = []
+    for item in names or []:
+        text = str(item or "").strip()
+        if text and text not in clean:
+            clean.append(text)
+    _DYNAMIC_ALIAS_SELF_NAMES = tuple(clean)
+
+
+def alias_self_names():
+    return _ALIAS_SELF_NAMES + _DYNAMIC_ALIAS_SELF_NAMES
 _ALIAS_JUNK = ("嘛", "吗", "呢", "哦", "啊", "吧", "啥", "什么", "怎么", "的", "了",
                "我", "你", "他", "她", "猜猜", "姑姑", "爷爷", "爸爸", "妈妈", "咋",
                "饭饭", "鲸鲸")
@@ -54,7 +70,7 @@ def _alias_ok(word):
         return False
     if any(w in text for w in _ALIAS_JUNK):
         return False
-    if any(w in text for w in _ALIAS_SELF_NAMES):
+    if any(w in text for w in alias_self_names()):
         return False
     return True
 

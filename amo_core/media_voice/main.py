@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """我想永远陪着你-语音（Astrbot_Amo_Speechsound）：给陪伴插件配一副声音。
 
-这是「我想永远陪着你-终端」「我想永远陪着你-记忆」「我想永远陪着你-相片」之后的第四块：
+这是「智慧幻方：终端」「我想永远陪着你-记忆」「我想永远陪着你-相片」之后的第四块：
 **只负责出声**。不参与聊天判定、不改 AstrBot 核心链路。
 
 它和一般 TTS 插件的区别在于"谁决定说话"：
@@ -100,7 +100,7 @@ except Exception:  # pragma: no cover
 
 PLUGIN_NAME = "DeepSeek_Harness_Amo_Terminal"
 PLUGIN_VERSION = "2.0.0"
-DISPLAY_NAME = "我想永远陪着你-终端语音"
+DISPLAY_NAME = "智慧幻方：终端语音"
 
 #: 面板可以改的字段（白名单）。加字段时两边一起改。
 WEB_EDITABLE = (

@@ -246,6 +246,120 @@ class DataStore(SchemaMixin, PeopleMixin, MemoryMixin, MessagesMixin, LogsMixin,
                 self.backfill_embeddings(limit=int(self.setting("embedding_backfill_limit", 200)))
     def setting(self, key: str, default: Any = None) -> Any:
         return self.settings.get(key, DEFAULT_SETTINGS.get(key, default))
+    def rename_bot(self, old: str, new: str, old_aliases=None, new_aliases=None) -> dict:
+        """人格改名：把整个记忆库的 bot_id 从旧名迁到新名，并清掉她自己的旧称呼。
+
+        - bot_id 是命名空间，不迁的话新名字读不到旧记忆（几十万条历史会被拆成两份）
+        - 只改「她」的结构化字段，不改聊天原文（别人当时怎么叫的属于历史）
+        - 改前先整库备份；整个过程一个事务，失败回滚
+        """
+        import shutil
+        import time
+
+        old = str(old or "").strip()
+        new = str(new or "").strip()
+        if not new:
+            return {"ok": False, "error": "empty new name"}
+        try:
+            conn = self.conn
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
+        backup = ""
+        if old and old != new:
+            try:
+                folder = os.path.join(os.path.dirname(self.path), "backups")
+                os.makedirs(folder, exist_ok=True)
+                backup = os.path.join(folder, "amo_data-%s-rename.db" % time.strftime("%Y%m%d-%H%M%S"))
+                with self.lock:
+                    try:
+                        conn.execute("PRAGMA wal_checkpoint(FULL)")
+                    except Exception:
+                        pass
+                shutil.copy2(self.path, backup)
+            except Exception as exc:
+                logger.warning("[amo_data] 改名备份失败（继续迁移）: %s" % exc)
+                backup = ""
+        pairs = []
+        if old and old != new:
+            pairs.append((old, new))
+        fresh = {str(a or "").strip() for a in (new_aliases or [])}
+        for item in old_aliases or []:
+            text = str(item or "").strip()
+            if text and text not in fresh and text != old:
+                pairs.append((text, new))
+        counts = {}
+        texts = {}
+        try:
+            with self.lock:
+                conn.execute("BEGIN IMMEDIATE")
+                try:
+                    tables = [row[0] for row in conn.execute(
+                        "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
+                    )]
+                    for table in tables:
+                        try:
+                            cols = [row[1] for row in conn.execute('PRAGMA table_info("%s")' % table)]
+                        except Exception:
+                            continue
+                        if "bot_id" not in cols or not old or old == new:
+                            continue
+                        cur = conn.execute('UPDATE "%s" SET bot_id=? WHERE bot_id=?' % table, (new, old))
+                        if cur.rowcount:
+                            counts[table] = cur.rowcount
+                    if pairs:
+                        def _fix(table, column, where="", args=()):
+                            try:
+                                rows = conn.execute(
+                                    'SELECT rowid, "%s" FROM "%s" %s' % (column, table, where), args
+                                ).fetchall()
+                            except Exception:
+                                return 0
+                            changed = 0
+                            for rowid, value in rows:
+                                text = str(value or "")
+                                fresh_text = text
+                                for a, b in pairs:
+                                    fresh_text = fresh_text.replace(a, b)
+                                if fresh_text != text:
+                                    conn.execute(
+                                        'UPDATE "%s" SET "%s"=? WHERE rowid=?' % (table, column),
+                                        (fresh_text, rowid),
+                                    )
+                                    changed += 1
+                            return changed
+                        texts["memories"] = _fix("memories", "content")
+                        texts["records"] = _fix("records", "detail")
+                        texts["relations"] = _fix("relations", "note")
+                        texts["diary"] = _fix("diary", "text")
+                        texts["profiles"] = _fix("profiles", "name")
+                        texts["persons"] = _fix("persons", "name")
+                        texts["cache"] = _fix("cache", "value")
+                        texts["messages"] = _fix("messages", "name", "WHERE role='bot'")
+                    conn.commit()
+                except Exception:
+                    conn.rollback()
+                    raise
+        except Exception as exc:
+            logger.warning("[amo_data] 改名迁移失败: %s" % exc)
+            return {"ok": False, "error": str(exc), "backup": backup}
+        try:
+            conn.execute("INSERT INTO memories_fts(memories_fts) VALUES('rebuild')")
+            conn.commit()
+        except Exception:
+            pass
+        try:
+            conn.execute("INSERT INTO memories_ftst(memories_ftst) VALUES('rebuild')")
+            conn.commit()
+        except Exception:
+            pass
+        updated = sum(int(v) for v in counts.values())
+        logger.info(
+            "[amo_data] 改名迁移完成：%s → %s，bot_id %d 行，文本 %d 处，备份 %s",
+            old or "?", new, updated, sum(texts.values()), backup or "无",
+        )
+        return {"ok": True, "old": old, "new": new, "updated": updated, "tables": counts,
+                "texts": texts, "backup": backup}
+
     def _open(self) -> None:
         with self.lock:
             self._conn = sqlite3.connect(self.path, check_same_thread=False, timeout=15)

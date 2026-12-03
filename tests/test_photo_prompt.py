@@ -55,7 +55,7 @@ def test_assemble_blocks_in_order():
     text = assemble_photo_prompt(
         scene="青城山", outfit="白T、浅蓝牛仔裤", hairstyle="自然披肩发",
         photo_mode="normal", pose="站在石阶上回头", activity="爬山", activity_place="青城山",
-        identity="【人物锁定】脸部参考母图", gender="女生", persona="沈晓沫",
+        identity="【人物锁定】脸部参考母图", gender="女生", persona="沈心沫",
         lighting="下午的侧光", extra="她笑着说走不动了",
     )
     order = ["【场景】", "【服装】", "【发型】", "【人物锁定】", "【姿态】", "【正在做】", "【光线】"]

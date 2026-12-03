@@ -73,7 +73,7 @@ class ConflictTest(unittest.TestCase):
         self.assertIn("资产", [item["field"] for item in problems])
 
     def test_no_false_positive_on_consistent_text(self):
-        text = "她是中国计算智脑集团总裁，住在云顶山庄，丈夫是墨辞烟。"
+        text = "她是智慧幻方科技集团总裁，住在云顶山庄，丈夫是墨辞烟。"
         self.assertEqual(AU.scan_conflicts(self.archive, text), [])
 
     def test_empty_text(self):

@@ -390,9 +390,9 @@ WORK_NEGATIVE_WORDS = ("不用上班", "不上班", "不去公司", "不用去�
 
 #: (起, 止, 活动, 地点, zone, category)：现在→下班之间的格按这个改
 WORK_SLOTS = (
-    (6 * 60, 12 * 60, "在单位上班，处理手头的事", "公司·工位", "work", "work"),
+    (6 * 60, 12 * 60, "在单位上班，处理手头的事", "集团·工位", "work", "work"),
     (12 * 60, 13 * 60, "在公司附近吃午饭", "公司附近", "work", "meal"),
-    (13 * 60, 18 * 60, "在单位上班", "公司·工位", "work", "work"),
+    (13 * 60, 18 * 60, "在单位上班", "集团·工位", "work", "work"),
     (17 * 60, 18 * 60, "下班，坐车回家", "路上", "commute", "commute"),
 )
 
@@ -409,9 +409,9 @@ def apply_workday(items, now_min: int, workplace: str = ""):
     """把今天从现在到下班之间的格改成上班/午饭/下班，返回 (新列表, 改了几格)。
 
     已经过去的格不动；19:00 以后（到家）不动；睡觉格不动。
-    ``workplace`` 是世界观里的单位名（人格识别的），没有就用「公司·工位」。
+    ``workplace`` 是世界观里的单位名（人格识别的），没有就用「集团·工位」。
     """
-    place_text = str(workplace or "").strip() or "公司·工位"
+    place_text = str(workplace or "").strip() or "集团·工位"
     out = []
     changed = 0
     for item in items or []:
