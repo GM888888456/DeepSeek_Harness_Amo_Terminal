@@ -487,7 +487,8 @@ class MediaMixin:
                 return
             if not data:
                 return
-            prefix = self.cfg_str("image_share_prefix", "")
+            # 分镜机会会带一句她自己说的话；没有就用配置前缀
+            prefix = str(decision.get("prefix") or self.cfg_str("image_share_prefix", ""))
             quote = str(decision.get("quote") or "")
             # 记忆由 _send_image_to_umo 统一写（它发完就会写一条 photo_record），
             # 这里以前又写一遍，结果同一张图在库里两条，还带着不同的地点。

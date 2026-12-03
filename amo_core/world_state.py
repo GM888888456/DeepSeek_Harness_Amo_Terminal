@@ -122,6 +122,48 @@ def state_line(activity) -> str:
     return "在%s，%s" % (where, what) if where else what
 
 
+def new_stage(activity, day="", now=0.0) -> dict:
+    """进了一格新场景：记下这一格的分镜状态（场景 + 外观 + 行为 + 机会）。
+
+    ``photo_checked`` 保证「拍不拍」这一格只掷一次骰子——不是每次心跳都重来一遍。
+    """
+    item = activity if "appearance" in (activity or {}) else decorate(activity, day)
+    behavior = dict(item.get("behavior") or behavior_for(item))
+    return {
+        "key": scene_key(item),
+        "day": str(day or ""),
+        "ts": float(now or 0),
+        "activity": str(item.get("activity") or ""),
+        "place": str(item.get("place") or ""),
+        "zone": str(item.get("zone") or ""),
+        "outfit": str(item.get("outfit") or ""),
+        "hairstyle": str(item.get("hairstyle") or ""),
+        "behavior": behavior,
+        "opportunities": opportunities(item),
+        "photo_checked": False,
+    }
+
+
+def photo_roll(stage, *, roll, now, last_photo_ts=0.0, min_gap=5400.0,
+               quota_ok=True, quiet=False, prob=0.25) -> bool:
+    """这一格要不要拍一张：机会、额度、冷却、静音、概率，全过才拍。
+
+    ``roll`` 由调用方给（0~1），骰子只掷一次；这里不读时钟、不读配置。
+    """
+    if not isinstance(stage, dict):
+        return False
+    if not (stage.get("opportunities") or {}).get("photo"):
+        return False
+    if quiet or not quota_ok:
+        return False
+    if float(now or 0) - float(last_photo_ts or 0) < float(min_gap or 0):
+        return False
+    try:
+        return float(roll) < float(prob)
+    except (TypeError, ValueError):
+        return False
+
+
 def scene_key(activity) -> str:
     """场景指纹：变了就说明换了一格（SCENE_ACTIVE 用）。"""
     item = activity or {}
@@ -132,5 +174,6 @@ def scene_key(activity) -> str:
 
 __all__ = [
     "DEFAULT_HAIRSTYLE", "hairstyle_for", "behavior_for", "decorate",
-    "minimal", "opportunities", "state_line", "scene_key",
+    "minimal", "opportunities", "state_line", "scene_key", "new_stage",
+    "photo_roll",
 ]

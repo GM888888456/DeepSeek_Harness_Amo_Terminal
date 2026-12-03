@@ -387,6 +387,36 @@
     "hint": "同群多久允许「主动觉得有意思」看一眼；0 = 关闭。默认 600",
     "default": 600
   },
+  "scene_stage_enable": {
+    "type": "bool",
+    "description": "日程分镜（SCENE_ACTIVE）",
+    "hint": "场景变了记一条，并给这一格标注「能拍照/能主动/能社交」；机会不等于执行",
+    "default": true
+  },
+  "scene_photo_enable": {
+    "type": "bool",
+    "description": "场景机会自发拍照",
+    "hint": "私聊主人；这一格适合拍照才考虑，每格只掷一次骰子",
+    "default": true
+  },
+  "scene_photo_prob": {
+    "type": "float",
+    "description": "场景拍照概率",
+    "hint": "每格一次；默认 0.28，配合 90 分钟冷却大约一天 1~2 张",
+    "default": 0.28
+  },
+  "scene_photo_min_gap_minutes": {
+    "type": "int",
+    "description": "场景拍照最小间隔（分钟）",
+    "hint": "和主动分享共用同一个冷却时间；默认 90",
+    "default": 90
+  },
+  "proactive_follow_behavior": {
+    "type": "bool",
+    "description": "主动消息读日程行为",
+    "hint": "这一格写着不适合主动找人（上班/路上/睡觉）就不发；关掉回到旧逻辑",
+    "default": true
+  },
   "reply_max_sentences": {
     "type": "int",
     "description": "回复最多几句话",

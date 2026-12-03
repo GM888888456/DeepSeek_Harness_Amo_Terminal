@@ -293,6 +293,13 @@ class MiscMixin:
             activity = self.state.current_activity() or {}
         except Exception:
             activity = {}
+        # 2026-12-04：日程说这一格不适合拍照（睡觉/上班/路上），概率直接归零
+        try:
+            _behavior = activity.get("behavior") if isinstance(activity, dict) else None
+            if isinstance(_behavior, dict) and not _behavior.get("photo", True):
+                return "sleep"
+        except Exception:
+            pass
         values = activity.values() if isinstance(activity, dict) else [activity]
         blob = " ".join(str(v) for v in values if isinstance(v, (str, int, float)))
         for word in self.SHARE_SKIP_WORDS:

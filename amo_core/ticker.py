@@ -698,6 +698,11 @@ class TickerMixin:
         except Exception as exc:
             logger.debug("[amo] 世界推进失败: %s" % exc)
 
+        # 2026-12-04：日程 → 当前场景 → 分镜机会（SCENE_ACTIVE 变了才重算）
+        if now_ts() - to_float(getattr(self, "_last_scene_tick", 0), 0) > 120:
+            self._last_scene_tick = now_ts()
+            self._spawn(self._scene_tick())
+
         try:
             self._drives_tick()
         except Exception as exc:
@@ -1413,6 +1418,133 @@ class TickerMixin:
             logger.info("[amo] 纪念日主动（%s）：%s" % (mark.get("name"), text[:24]))
             return
 
+    async def _scene_tick(self) -> None:
+        """日程 → 当前场景 → 分镜机会。
+
+        2026-12-04（用户口径）：分镜不是「几点执行拍照任务」，而是「这一格可以发生
+        什么」。场景变了才记一条 SCENE_ACTIVE；机会只标注，不保证执行。
+        """
+        if not self.cfg_bool("scene_stage_enable", True):
+            return
+        if self.state is None:
+            return
+        try:
+            try:
+                from .world_state import new_stage, scene_key
+            except ImportError:
+                from amo_core.world_state import new_stage, scene_key  # type: ignore
+            activity = self.state.current_activity() or {}
+            if not isinstance(activity, dict) or not activity:
+                return
+            key = scene_key(activity)
+            try:
+                prev = self.db.kv_get("scene_stage", {}) or {}
+            except Exception:
+                prev = {}
+            if not isinstance(prev, dict) or str(prev.get("key") or "") != key:
+                prev = new_stage(activity, today_str(), now_ts())
+                try:
+                    self.db.kv_set("scene_stage", prev)
+                except Exception:
+                    pass
+                logger.debug("[amo] 场景切换：%s（%s）·机会 %s"
+                             % (prev.get("activity") or "?", prev.get("place") or "?",
+                                prev.get("opportunities")))
+            await self._maybe_scene_photo(prev)
+        except Exception as exc:
+            logger.debug("[amo] 分镜推进失败: %s" % exc)
+
+    async def _maybe_scene_photo(self, stage) -> None:
+        """这一格要不要自发拍一张。每格只掷一次骰子，机会/额度/冷却/情绪全过才拍。"""
+        if not self.cfg_bool("scene_photo_enable", True):
+            return
+        if not isinstance(stage, dict) or stage.get("photo_checked"):
+            return
+        try:
+            try:
+                from .world_state import photo_roll
+            except ImportError:
+                from amo_core.world_state import photo_roll  # type: ignore
+        except Exception:
+            return
+        # 先记「这一格看过了」，省得每次心跳都来问一遍
+        stage = dict(stage)
+        stage["photo_checked"] = True
+        try:
+            self.db.kv_set("scene_stage", stage)
+        except Exception:
+            pass
+        if self.llm is None:
+            return
+        if quiet_now(self.cfg_str("quiet_hours", "23:30-07:30")):
+            return
+        try:
+            if self._sleeping_now():
+                return
+        except Exception:
+            pass
+        umo = self._first_private_umo()
+        if not umo or "GroupMessage" in str(umo):
+            return
+        plugin = self._image_plugin()
+        if plugin is None:
+            return
+        now = now_ts()
+        try:
+            allowed, used = self._image_share_quota(now, private=True)
+        except Exception:
+            allowed, used = False, 0
+        if not allowed:
+            return
+        try:
+            last = to_float(self.db.kv_get("image_share_last", 0), 0)
+        except Exception:
+            last = 0.0
+        try:
+            if self._his_gloomy_now(umo):
+                return
+        except Exception:
+            pass
+        prob = max(0.0, min(1.0, self.cfg_float("scene_photo_prob", 0.28)))
+        min_gap = max(0, self.cfg_int("scene_photo_min_gap_minutes", 90)) * 60
+        if not photo_roll(stage, roll=random.random(), now=now, last_photo_ts=last,
+                          min_gap=min_gap, quota_ok=allowed, quiet=False, prob=prob):
+            return
+        # 台词先让她自己说一句（「刚好坐下来，拍张给你」），不是系统播报
+        line = ""
+        try:
+            uid = str(self._primary_uid() or "")
+            profile = (self.db.get_profile(uid) or {}) if uid else {}
+            snap = self.state.snapshot()
+            line = await asyncio.wait_for(
+                self.llm.gen_proactive(umo, profile, snap, "photo"), timeout=60)
+        except Exception as exc:
+            logger.debug("[amo] 分镜台词失败（用默认前缀）: %s" % exc)
+            line = ""
+        line = str(line or "").strip().splitlines()[0][:80] if str(line or "").strip() else ""
+        scene = {"activity": stage.get("activity") or "",
+                 "place": stage.get("place") or "",
+                 "zone": stage.get("zone") or "",
+                 "outfit": stage.get("outfit") or ""}
+        try:
+            prompt = self._image_share_prompt(scene)
+        except Exception:
+            prompt = "自拍，日常光线，看向镜头"
+        decision = {
+            "plugin": plugin,
+            "umo": umo,
+            "uid": str(self._primary_uid() or ""),
+            "prompt": prompt,
+            "scene": scene,
+            "quote": "",
+            "now": now,
+            "used": used,
+            "prefix": line,
+        }
+        logger.info("[amo] 分镜机会：%s（%s），拍一张（概率 %.2f）"
+                    % (scene.get("activity") or "?", scene.get("place") or "?", prob))
+        await self._share_image_task(decision)
+
     async def _maybe_proactive(self):
         quiet = quiet_now(self.cfg_str("quiet_hours", "23:30-07:30"))
         try:
@@ -1460,6 +1592,13 @@ class TickerMixin:
                     continue
                 if category == "sleep":
                     continue
+                # 2026-12-04：这一格「适不适合主动找人」由日程说了算（睡觉/上班/路上不打扰）
+                if self.cfg_bool("proactive_follow_behavior", True):
+                    _behavior = (snap.get("activity") or {}).get("behavior") or {}
+                    if isinstance(_behavior, dict) and not _behavior.get("proactive", True):
+                        logger.debug("[amo] 这一格不主动找人（%s）：%s"
+                                     % (category or "?", profile.get("name") or profile.get("uid")))
+                        continue
                 if self._pending_still_blocking(profile.get("uid"), profile, now):
                     continue
                 his_flags = self._his_state_flags(target_umo)
