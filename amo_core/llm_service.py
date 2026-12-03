@@ -63,6 +63,21 @@ AUX_ALIASES = {
     "fact": "extract", "facts": "extract",
 }
 
+def _ago_cn(seconds):
+    """多久以前（给主动决策看：他那句到底是「刚说」还是「两小时前」）。"""
+    try:
+        value = float(seconds or 0)
+    except Exception:
+        value = 0.0
+    if value < 90:
+        return "刚刚"
+    if value < 3600:
+        return "%d 分钟前" % int(value // 60)
+    if value < 86400:
+        return "%d 小时前" % int(value // 3600)
+    return "%d 天前" % int(value // 86400)
+
+
 class LLMService:
     def __init__(self, plugin):
         self.p = plugin
@@ -643,12 +658,17 @@ class LLMService:
         except Exception:
             rows = []
         convo = []
+        last_who = ""
         for row in rows or []:
             text = str(row.get("content") or "").strip()
             if not text:
                 continue
             who = "我" if str(row.get("role") or "") == "bot" else name
-            convo.append(who + "：" + text[:80])
+            # 2026-12-03：每句都带「多久以前」。不带时间，模型会把一小时前的
+            # 「你那边下班了？」当成「他刚回了我」，然后自问自答怼一句「你才傻瓜」。
+            _age = max(0.0, now_ts() - to_float(row.get("created_at"), 0))
+            convo.append("%s（%s）：%s" % (who, _ago_cn(_age), text[:80]))
+            last_who = who
         try:
             try:
                 from .he_context import render as _hc_render
@@ -681,6 +701,9 @@ class LLMService:
             "3. 要发就 1~2 句，像突然想起他那样；别用「今天过得怎么样」这种模板。\n"
             "4. 别问他刚说过已经做过的事（吃了没/醒了没/在干嘛），【他刚说过的话】优先于你的猜测。\n"
             "5. 他上一句你还没回，先回他，别另起新话题。\n"
+            "6. 【最近你们说过的】每句后面都标了多久以前：几分钟前才叫「刚」，\n"
+            "   一小时前不是。最后一条是「我」说的＝他还没回你，别写成「他刚回了我」，\n"
+            "   也别自问自答（没人接的话就换个话题，或者干脆不发）。\n"
         )
         prompt = (
             "现在是 %s 星期%s。你此刻在：%s%s。\n" % (
@@ -690,6 +713,7 @@ class LLMService:
             + (presence + "\n" if presence else "")
             + (hc_text + "\n" if hc_text else "")
             + (("最近你们说过的：\n" + "\n".join(convo) + "\n") if convo else "你们最近还没说过话。\n")
+            + (("（上面最后一条是%s说的。）\n" % last_who) if convo else "")
             + (last_line + "\n" if last_line else "")
             + "自己判断：现在要不要找他？要就写你要发的那 1~2 句；不要就 false。\n"
             '只输出 JSON：{"send": true/false, "kind": "greet|share|care|miss|ask|tease|comfort", '

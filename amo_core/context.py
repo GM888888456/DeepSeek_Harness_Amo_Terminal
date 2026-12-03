@@ -1184,16 +1184,10 @@ class ContextMixin:
                 )
         except Exception:
             pass
-        # 2026-12-04 群聊注意力层：群里给「关注窗口」里那几句；私聊问「刚才群里」
-        # 只给一条 RECENT 快照，不重放整段群聊。
-        try:
-            try:
-                from .group_attention import prompt_extra as _attn_prompt
-            except ImportError:
-                from amo_core.group_attention import prompt_extra as _attn_prompt  # type: ignore
-            parts.extend(_attn_prompt(self, event, is_group=is_group))
-        except Exception as _attn_exc:
-            logger.debug("[amo] 注意力提示注入失败: %s" % _attn_exc)
+        # 2026-12-03：群聊注意力层的上下文不在这里注入。它原来落 task 层
+        # （配额 400 token，audit 常年 task=400/400 trimmed=task），预算一满
+        # 整块被丢，于是「她被叫醒了却不知道在聊什么」。现在跟反击授权一样，
+        # 在 on_llm_request 里绕过预算直投 <amo_state>。
         parts = self._lean_parts(parts, umo)
         return "\n".join(parts)
 

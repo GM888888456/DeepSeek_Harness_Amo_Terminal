@@ -287,3 +287,52 @@ class KeywordTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ContextLossTest(unittest.TestCase):
+    """2026-12-03 实况：被唤醒却不知道在聊什么；回一句之后窗口里全判「换了话题」。"""
+
+    def test_peek_carries_previous_lines(self):
+        att, _ = make()
+        att.observe(UMO, "番茄太狠了", who="缃叶", uid="u1")
+        att.observe(UMO, "新平台试试", who="小王", uid="u2")
+        row = att.observe(UMO, "你们推荐哪个平台？除了番茄", who="缃叶", uid="u1")
+        self.assertTrue(row["peek"])
+        self.assertEqual(att.window_block(UMO), "")     # 探头不开关注窗口
+        block = att.context_block(UMO)
+        self.assertIn("群聊刚才", block)
+        self.assertIn("番茄太狠了", block)
+        self.assertIn("你们推荐哪个平台", block)
+
+    def test_peek_context_expires(self):
+        att, clock = make()
+        att.observe(UMO, "你们说养猫到底好不好", who="老王", uid="u1")
+        self.assertTrue(att.context_block(UMO))
+        clock.tick(181)
+        self.assertEqual(att.context_block(UMO), "")
+
+    def test_hard_trigger_seeds_previous_lines(self):
+        att, _ = make()
+        att.observe(UMO, "那家火锅店好像排队很久", who="老王", uid="u1")
+        att.observe(UMO, "阿墨你说值不值得去", who="老王", uid="u1", mentions_me=True)
+        block = att.window_block(UMO)
+        self.assertIn("火锅店", block)
+
+    def test_offtopic_answer_after_her_reply_is_relevant(self):
+        att, _ = make()
+        att.observe(UMO, "我想想你是一路用4n许的愿么", who="xvp", uid="u1")
+        att.note_reply(UMO, "你在说啥")
+        row = att.observe(UMO, "诶我还是更好奇，你破甲用的是插件么", who="xvp", uid="u1")
+        self.assertFalse(row["skip_llm"])
+        self.assertEqual(row["trigger"], G.TRIGGER_TOPIC)
+
+    def test_short_question_reply_is_not_an_anchor(self):
+        att, _ = make()
+        att.observe(UMO, "你们在聊什么", who="老王", uid="u1")
+        att.note_reply(UMO, "在说什么？")
+        self.assertNotIn("在说什么？", att._room(UMO).get("anchors") or [])
+
+    def test_asset_question_forms(self):
+        self.assertTrue(G.is_question("你用的4N许愿是吧"))
+        self.assertTrue(G.is_question("今晚一起去对吧"))
+        self.assertFalse(G.is_question("我直接给它两顿板面的预算"))

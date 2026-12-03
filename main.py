@@ -533,9 +533,9 @@ class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, Repl
         # 名单是运行时状态：重启后先按上次记住的名字灌一遍，别让「她的名字」校验空着
         try:
             try:
-                from .identity_sync import seed_runtime_names as _seed_names
+                from .amo_core.identity_sync import seed_runtime_names as _seed_names
             except ImportError:  # pragma: no cover
-                from identity_sync import seed_runtime_names as _seed_names  # type: ignore
+                from amo_core.identity_sync import seed_runtime_names as _seed_names  # type: ignore
             if str(getattr(self, "bot_name", "") or "").strip():
                 _seed_names(self, self.bot_name, list(getattr(self, "bot_aliases", []) or []))
         except Exception as exc:
@@ -2356,6 +2356,10 @@ class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, Repl
                         logger.debug("[amo] 注意力层[%s]：接（%s，剩 %ss）"
                                      % (_att.get("state"), _att.get("trigger"),
                                         _att.get("window_left")))
+                    elif _att.get("peek"):
+                        logger.debug("[amo] 注意力层[%s]：探头看一眼（%s）%s"
+                                     % (_att.get("state"), _att.get("reason"),
+                                        (raw_text or "")[:40]))
             except Exception as _att_exc:
                 logger.debug("[amo] 注意力层失败（按原流程走）: %s" % _att_exc)
             try:
@@ -3350,6 +3354,23 @@ class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, Repl
                                        "·强制回" if getattr(event, "amo_force_reply", False) else ""))
             except Exception as _taunt_exc:
                 logger.debug("[amo] 反击授权注入失败: %s" % _taunt_exc)
+            # 2026-12-03：群聊「刚才在聊什么」必须真的进提示词。它原来在
+            # _dynamic_context 里，落 task 层（配额 400），audit 常年
+            # task=400/400 trimmed=task —— 判定链通了、上下文却被预算丢掉。
+            # 跟反击授权一样，绕开预算直投。
+            try:
+                try:
+                    from .amo_core.group_attention import prompt_extra as _attn_prompt
+                except ImportError:
+                    from amo_core.group_attention import prompt_extra as _attn_prompt  # type: ignore
+                for _attn_block in _attn_prompt(self, event) or []:
+                    _attn_block = str(_attn_block or "").strip()
+                    if not _attn_block:
+                        continue
+                    body += "\n" + _attn_block
+                    logger.info("[amo] 群聊上下文已注入（%d 字）" % len(_attn_block))
+            except Exception as _attn_exc:
+                logger.debug("[amo] 群聊上下文注入失败: %s" % _attn_exc)
             # 每轮注入账本（规范第十一节）：这条才是真实回复路径（on_llm_request）
             try:
                 try:
@@ -3848,6 +3869,18 @@ class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, Repl
             umo = event.unified_msg_origin
             if len(parts) >= 2 and mc is None:
                 return raw
+            # 2026-12-03（用户截图：同一句发了两遍）：
+            # 中间这几段是这里自己发的，最后一段交给框架发。框架在
+            # on_decorating_result 抛异常时只 log 一句（CancelledError 也算，
+            # 重启/关机最常见），然后照旧发 result.chain——那是整条原文，
+            # 于是已经发出去的段又发一遍。开睡之前先把「还没发的那一段」
+            # 写回结果链：中途被打断最多少发一句，绝不会重发。
+            try:
+                _early = event.get_result()
+                if _early is not None and parts:
+                    _early.chain = self._chain_from_text(event, parts[-1])
+            except Exception as _early_exc:
+                logger.debug("[amo] 预写结果链失败: %s" % _early_exc)
             try:
                 from .send_bookkeeping import typing_seconds
             except Exception:
@@ -4131,6 +4164,10 @@ class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, Repl
                 return
             try:
                 text = self._guard_self_location(text, self.state.current_activity().get("place"))
+            except Exception:
+                pass
+            try:
+                text = self._guard_driver_fact(text, self.state.current_activity())
             except Exception:
                 pass
             try:

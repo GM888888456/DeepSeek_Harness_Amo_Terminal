@@ -50,6 +50,10 @@ DEFAULT_PEEK_GAP = 10 * 60.0    # 潜水态探头：同群 10 分钟最多一次
 MAX_BUFFER = 24                 # 预览缓冲（只进内存，不进 prompt）
 MAX_THREAD = 8                  # 窗口内真正给模型看的条数
 MAX_ANCHORS = 4                 # 话题锚点（最近几句有效话）
+MAX_SEED = 6                    # 开窗时先垫几句前因：不然她只看到「被叫的那一句」
+MAX_CONTEXT = 6                 # 潜水探头时给模型看的「刚才群里」条数
+PEEK_CONTEXT_TTL = 180.0        # 探头之后这段时间内，还给这几句上下文
+AFTER_REPLY_GRACE = 90.0        # 她刚说完话，接着她话的人再开口算同一段
 
 _INVISIBLE_RE = re.compile(r"[\u200b-\u200f\u2060\ufeff]")
 _PUNCT_RE = re.compile(r"^[\W_]+$")
@@ -65,7 +69,8 @@ _STOP_BIGRAMS = set("""
 """.split())
 #: 问句结尾（跟 audience.QUESTION_RE 同口径，别在两边各写一份）
 _QUESTION_RE = re.compile(
-    r"(?:[？?]|吗|呢|怎么|为什么|多少|几点|哪[个里儿]|是不是|有没有)\s*$"
+    r"(?:[？?]|吗|呢|怎么|为什么|多少|几点|哪[个里儿]|是不是|有没有"
+    r"|是吧|对吧|对不对|好不好|行不行|可不可以|咋样|咋办|如何)\s*$"
 )
 #: 「贵不贵 / 去不去 / 好不好吃」型问句
 _ABU_A_RE = re.compile(r"([\u4e00-\u9fff])不\1")
@@ -187,8 +192,8 @@ class GroupAttention:
                 "participants": {}, "trigger": {},
                 "last_msg": "", "last_who": "", "last_ts": 0.0,
                 "last_valid_ts": 0.0,
-                "amo_last_reply": "", "amo_reply_ts": 0.0,
-                "peek_ts": 0.0,
+                "amo_last_reply": "", "amo_reply_ts": 0.0, "amo_reply_is_q": False,
+                "peek_ts": 0.0, "peek_until": 0.0,
             }
             self._rooms[umo] = room
         return room
@@ -232,7 +237,21 @@ class GroupAttention:
         room["last_valid_ts"] = now
         room["trigger"] = {"text": short(text, 80), "who": str(who or ""), "kind": kind, "ts": now}
         self._anchor(room, text)
+        # 2026-12-03：开窗先把刚才群里那几句垫进去。以前只写「被叫的这一句」，
+        # 于是她醒来先问「在说什么」——被注意力层跳过的群消息根本不在会话历史里。
+        self._seed(room, now)
         self._thread(room, "user", who, text, now)
+
+    def _seed(self, room: dict, now: float) -> None:
+        """把缓冲区里刚说过的几句写进 thread（当前这条由 _open 自己写，不重复）。"""
+        rows = [row for row in (room.get("buffer") or [])
+                if isinstance(row, dict) and not row.get("junk")
+                and str(row.get("text") or "").strip()]
+        if rows:
+            rows = rows[:-1]
+        for row in rows[-MAX_SEED:]:
+            self._thread(room, "user", row.get("who") or "", row.get("text") or "",
+                         float(row.get("ts") or now))
 
     @staticmethod
     def _anchor(room: dict, text: str) -> None:
@@ -252,11 +271,24 @@ class GroupAttention:
         if len(room["thread"]) > self.max_thread:
             del room["thread"][: len(room["thread"]) - self.max_thread]
 
-    def _relevant(self, room: dict, text: str, uid: str) -> bool:
+    def _relevant(self, room: dict, text: str, uid: str, now: float = 0.0) -> bool:
         if any(topic_hit(text, anchor) for anchor in room.get("anchors") or []):
             return True
+        uid = str(uid or "")
+        in_thread = bool(uid) and uid in (room.get("participants") or {})
+        spoke_at = float(room.get("amo_reply_ts") or 0)
+        fresh = bool(spoke_at) and 0 <= now - spoke_at <= AFTER_REPLY_GRACE
+        # 她刚说完话的 90 秒里，刚跟她说话的人再开口就是同一段。
+        # 2026-12-03 实测：她问了句「你在说啥」，对方回答不带任何话题词，
+        # 整段窗口全判「换了话题」→ 她开口一句之后四分钟装死。
+        if in_thread and fresh and not is_junk(text):
+            return True
+        # 她上一句是问句 → 别人回来什么都算接上（答案本来就不会撞话题词）
+        if room.get("amo_reply_is_q") and not is_junk(text):
+            if spoke_at and 0 <= now - spoke_at <= self.window + 60:
+                return True
         # 刚才在说话的人问了一句 → 算延续（「那后来呢？」）
-        if uid and str(uid) in (room.get("participants") or {}) and is_question(text):
+        if in_thread and is_question(text):
             return True
         return False
 
@@ -321,7 +353,7 @@ class GroupAttention:
         if room["state"] == ATTENTIVE:
             if is_spam or junk or targets_other or not substantive:
                 return self._result(room, now, skip_llm=True, reason="窗口内无关/刷屏")
-            if self._relevant(room, body, uid):
+            if self._relevant(room, body, uid, now):
                 room["until"] = now + self._draw_window()
                 room["last_valid_ts"] = now
                 self._anchor(room, body)
@@ -335,6 +367,7 @@ class GroupAttention:
             return self._result(room, now, skip_llm=True, reason="潜水态无关")
         if self._peek_allowed(room, now) and (is_question(body) or len(body) >= 8):
             room["peek_ts"] = now
+            room["peek_until"] = now + PEEK_CONTEXT_TTL
             room["trigger"] = {"text": short(body, 80), "who": str(who or ""),
                                "kind": TRIGGER_PEEK, "ts": now}
             return self._result(room, now, trigger=TRIGGER_PEEK, skip_llm=False,
@@ -349,15 +382,19 @@ class GroupAttention:
             return {}
         room = self._room(umo, now)
         self._expire(room, now)
+        # 先开窗（把前因垫进 thread），再写她这一句，顺序才对得上
+        if room["state"] != ATTENTIVE:
+            anchor = room.get("last_msg") or ""
+            self._open(room, anchor, room.get("last_who") or "", TRIGGER_TOPIC, now)
         room["amo_last_reply"] = short(body, 160)
         room["amo_reply_ts"] = now
+        room["amo_reply_is_q"] = is_question(body)
         self._thread(room, "bot", "", body, now)
-        if room["state"] != ATTENTIVE:
-            anchor = room.get("last_msg") or body
-            self._open(room, anchor, room.get("last_who") or "", TRIGGER_TOPIC, now)
         room["until"] = now + self._draw_window()
         room["last_valid_ts"] = now
-        self._anchor(room, body)   # 她自己的话也是话题锚点
+        # 「在说什么」这种空问句不该当话题锚点，否则后面谁说话都撞不上
+        if not (len(body) <= 8 and is_question(body)):
+            self._anchor(room, body)   # 她自己的话也是话题锚点
         names = []
         for name in (room.get("participants") or {}).values():
             name = str(name or "")
@@ -412,9 +449,48 @@ class GroupAttention:
             else:
                 merged.append([who, text])
         body = "\n".join("%s：%s" % (who, text) for who, text in merged)
-        head = "【群聊关注】你正在听这个群，刚才相关的是："
+        head = "【群聊关注】你正在听这个群，刚才群里是这么说的（按时间顺序）："
         return (head + "\n" + body
                 + "\n（只接与上面有关的；别的刷屏不用理，也别把这几行复述出来。）")
+
+    def context_block(self, umo, *, now=None, limit=MAX_CONTEXT) -> str:
+        """这一轮真正该给模型的群聊上下文。
+
+        关注窗口里给 thread；潜水态刚探头、还没回话时给缓冲里最近几句。
+        以前潜水探头什么都不给，模型手里只有孤立的一句 →「你在说什么」。
+        """
+        now = self._now(now)
+        room = self._rooms.get(str(umo or ""))
+        if room is None:
+            return ""
+        self._expire(room, now)
+        if room.get("state") == ATTENTIVE:
+            return self.window_block(umo, now=now)
+        if float(room.get("peek_until") or 0) < now:
+            return ""
+        rows = [row for row in (room.get("buffer") or [])
+                if isinstance(row, dict) and not row.get("junk")
+                and str(row.get("text") or "").strip()]
+        if not rows:
+            return ""
+        lines = []
+        last = ""
+        for row in rows[-max(2, int(limit or MAX_CONTEXT)):]:
+            who = str(row.get("who") or "群友")[:20]
+            text = short(row.get("text") or "", 60)
+            if not text:
+                continue
+            if who == last and lines:
+                lines[-1] = short(lines[-1] + " / " + text, 100)
+            else:
+                lines.append("%s：%s" % (who, text))
+            last = who
+        if not lines:
+            return ""
+        return ("【群聊刚才】你没一直跟着，这几句是前因（按时间顺序）：\n"
+                + "\n".join(lines)
+                + "\n（就着这些说。别问「你们在说什么」，也别把这几行复述出来；"
+                  "接不上就挑一句在意的接。）")
 
     def recent_lines(self, *, now=None, limit=2) -> list:
         """私聊用：刚才在哪个群聊了什么、你最后说了什么。"""
@@ -671,7 +747,7 @@ def prompt_extra(plugin, event, *, is_group=None) -> list:
     if is_group:
         block = ""
         try:
-            block = attention.window_block(umo)
+            block = attention.context_block(umo)
         except Exception:
             block = ""
         return [block] if block else []
