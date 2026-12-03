@@ -18,8 +18,11 @@
 
 唯一真源
 --------
-``axes`` 是唯一真实状态；``relation`` 只是从 axes 派生的快照，永远单向
-``axes → relation``。所有轴修改都必须走 :meth:`_set_axis`。
+2026-12-04 起：``inner``（九维）是唯一真实状态；``axes`` 只剩辅助轴
+（压力/张力/信任/精力/饥饿/疲劳/睡意）与四个旧轴名的镜像。
+原先那句「``axes`` 是唯一真实状态；``relation`` 只是从 axes 派生的快照，永远单向
+``axes → relation``」仍成立，只是 axes 现在从 inner 派生。
+所有修改都必须走 :meth:`_set_inner` / :meth:`_set_axis`。
 
 对外接口
 --------
@@ -53,8 +56,59 @@ except Exception:  # pragma: no cover
 
 
 KV_KEY = "mental_state"
-SCHEMA_VERSION = 2
+#: 2026-12-04：schema 3 起，九维 ``inner`` 是唯一真源；``axes`` 降级为兼容/辅助层。
+#: 旧库（v1/v2）加载时自动从 axes 投影出 inner，不用手工迁移。
+SCHEMA_VERSION = 3
 VERSION = SCHEMA_VERSION  # 兼容旧字段名
+
+# --------------------------------------------------------------------------
+# 九维内在状态（V2 唯一真源）
+# --------------------------------------------------------------------------
+#: 雷达上就是这九根轴。顺序固定，面板按这个顺序画。
+INNER_DIMS = (
+    "pleasure", "arousal", "security", "certainty", "autonomy",
+    "agency", "affiliation", "attachment", "exploration",
+)
+INNER_CN = {
+    "pleasure": "愉悦", "arousal": "激活", "security": "安全",
+    "certainty": "确定", "autonomy": "自主", "agency": "掌控",
+    "affiliation": "亲密", "attachment": "依恋", "exploration": "探索",
+}
+#: 初值（安静态附近）
+INNER_INIT = {
+    "pleasure": 0.58, "arousal": 0.35, "security": 0.60, "certainty": 0.62,
+    "autonomy": 0.60, "agency": 0.58, "affiliation": 0.62, "attachment": 0.55,
+    "exploration": 0.50,
+}
+#: 轴名兼容：旧代码读写 axes.valence 等，统一转到 inner 的同一根轴
+AXIS_TO_INNER = {
+    "valence": "pleasure", "arousal": "arousal",
+    "security": "security", "attachment": "attachment",
+}
+INNER_TO_AXIS = {value: key for key, value in AXIS_TO_INNER.items()}
+#: 各自回落的落点
+_INNER_REST = {
+    "pleasure": 0.55, "arousal": 0.32, "security": 0.60, "certainty": 0.60,
+    "autonomy": 0.58, "agency": 0.58, "affiliation": 0.58,
+    "attachment": 0.55, "exploration": 0.50,
+}
+#: 回落半衰期（秒）：愉悦 60min、依恋 120min、其余 30min
+_INNER_HALF_LIFE = {
+    "pleasure": 3600.0, "attachment": 7200.0,
+}
+
+#: 事件评价 / 映射（2026-12-04 新增）。拿不到就退回 IMPACTS 老表，
+#: 但生产环境两者都在，真正跑的永远是评价层这一条。
+try:  # pragma: no cover - 导入路径取决于加载方式
+    from . import inner_state_events as _EVENTS
+    from . import inner_state_transition as _TRANSITION
+except Exception:  # 独立加载（测试/脚本）时走绝对导入
+    try:
+        import inner_state_events as _EVENTS  # type: ignore
+        import inner_state_transition as _TRANSITION  # type: ignore
+    except Exception:  # pragma: no cover
+        _EVENTS = None  # type: ignore
+        _TRANSITION = None  # type: ignore
 
 # --------------------------------------------------------------------------
 # 离散情绪状态
@@ -196,7 +250,9 @@ FOCUS_MAX_TTL = 24 * 3600
 # --------------------------------------------------------------------------
 # 事件冲击表
 # --------------------------------------------------------------------------
-#: 每个事件 → 受影响的量以及推多少（0~1 刻度上的增量）。
+#: 【兜底表】每个事件 → 受影响的量以及推多少（0~1 刻度上的增量）。
+#: 2026-12-04 起正常路径走 inner_state_events/appraisal + transition；
+#: 这张表只在 helper 模块缺失时启用，保留是为了不让旧库/旧脚本直接炸掉。
 #: 只写「说得清、可复现」的事件；含糊的场景让上层用 weight 缩放即可。
 IMPACTS = {
     # 关系/亲近
@@ -305,6 +361,7 @@ class MentalState:
             "schema_version": SCHEMA_VERSION,
             "emotion": {"state": CALM, "intensity": 0.32, "since": now, "trend": 0},
             "axes": dict(_AXES_INIT),
+            "inner": dict(INNER_INIT),
             "ewma": dict(_AXES_INIT),
             "drives": {name: DRIVE_BASE for name in DRIVES},
             "relation": {
@@ -350,6 +407,18 @@ class MentalState:
             except Exception:
                 raw = None
         if isinstance(raw, dict) and raw.get("emotion"):
+            if not isinstance(raw.get("inner"), dict):
+                # v1/v2 老库没有九维：先按 axes 投影一份，再走正常合并，
+                # 否则 _blank 的默认 inner 会把老数据盖掉（pleasure 永远 0.58）。
+                axes = raw.get("axes") if isinstance(raw.get("axes"), dict) else {}
+                raw["inner"] = {}
+                for axis_name, inner_name in AXIS_TO_INNER.items():
+                    try:
+                        raw["inner"][inner_name] = _clamp(
+                            axes.get(axis_name, INNER_INIT[inner_name])
+                        )
+                    except (TypeError, ValueError):
+                        raw["inner"][inner_name] = INNER_INIT[inner_name]
             self.data = self._merge(self._blank(self._now()), raw)
             self._fresh = False
             # v1 数据没有 schema_version：升级时只标一次，不反复迁移
@@ -357,7 +426,7 @@ class MentalState:
                 stored_version = int(raw.get("schema_version") or raw.get("version") or 1)
             except (TypeError, ValueError):
                 stored_version = 1
-            if stored_version < SCHEMA_VERSION:
+            if stored_version < 2:
                 meta = self.data.setdefault("meta", {})
                 if not meta.get("migrated_from_legacy"):
                     meta["migrated_from_legacy"] = "stored"
@@ -424,6 +493,19 @@ class MentalState:
         for name, default in _AXES_INIT.items():
             data["axes"][name] = _clamp(data["axes"].get(name, default))
 
+        # 九维：缺字段就从 axes 投影（老库 v1/v2 的 valence→pleasure 等）
+        if not isinstance(data.get("inner"), dict):
+            data["inner"] = {}
+        for name, default in INNER_INIT.items():
+            fallback = default
+            axis_name = INNER_TO_AXIS.get(name)
+            if axis_name:
+                try:
+                    fallback = float(data["axes"].get(axis_name, default))
+                except (TypeError, ValueError):
+                    fallback = default
+            data["inner"][name] = _clamp(data["inner"].get(name, fallback))
+
         if not isinstance(data.get("physiology"), dict):
             data["physiology"] = {}
         for name in ("energy", "fatigue", "hunger", "sleepiness"):
@@ -486,6 +568,11 @@ class MentalState:
         data.setdefault("meta", {})
         data["version"] = SCHEMA_VERSION
         data["schema_version"] = SCHEMA_VERSION
+        # axes 是派生视图：永远从 inner / 生理层同步过来，禁止反向当真相
+        for axis_name, inner_name in AXIS_TO_INNER.items():
+            data["axes"][axis_name] = _clamp(
+                data["inner"].get(inner_name, data["axes"].get(axis_name, 0.5))
+            )
 
     @property
     def fresh(self):
@@ -512,6 +599,11 @@ class MentalState:
     # 写入口：所有轴/驱动力修改都只能走这里
     # ------------------------------------------------------------------
     def _set_axis(self, name, value, epsilon=1e-4):
+        # 九维是唯一真源：valence/arousal/security/attachment 这四个旧轴名
+        # 现在只是 inner 的别名，写进来统一落到 inner，再镜像回 axes。
+        inner_name = AXIS_TO_INNER.get(str(name))
+        if inner_name:
+            return self._set_inner(inner_name, value, epsilon)
         if name not in self.data["axes"]:
             return False
         old = self.data["axes"].get(name, 0.5)
@@ -527,6 +619,46 @@ class MentalState:
             self.data["physiology"][name] = new
         self._dirty = True
         return True
+
+    def _set_inner(self, name, value, epsilon=1e-4):
+        """九维唯一写入口：写入 inner，并镜像到同名旧轴。"""
+        inner = self.data.setdefault("inner", dict(INNER_INIT))
+        if name not in INNER_INIT:
+            return False
+        old = inner.get(name, INNER_INIT[name])
+        new = _clamp(value)
+        try:
+            changed = abs(new - float(old)) >= epsilon
+        except (TypeError, ValueError):
+            changed = True
+        if not changed:
+            return False
+        inner[name] = new
+        axis_name = INNER_TO_AXIS.get(name)
+        if axis_name:
+            self.data["axes"][axis_name] = new
+        self._dirty = True
+        return True
+
+    def bump_inner(self, name, delta):
+        """单轴增减（九维）。"""
+        try:
+            delta = float(delta)
+        except (TypeError, ValueError):
+            return False
+        if not delta:
+            return False
+        current = (self.data.get("inner") or {}).get(name, INNER_INIT.get(name, 0.5))
+        return self._set_inner(name, current + delta)
+
+    def _sync_axes(self):
+        """inner（+生理层）→ axes 的单向镜像。"""
+        inner = self.data.get("inner") or {}
+        axes = self.data.setdefault("axes", {})
+        for axis_name, inner_name in AXIS_TO_INNER.items():
+            if inner_name in inner:
+                axes[axis_name] = _clamp(inner[inner_name])
+        return axes
 
     def _set_drive(self, name, value, epsilon=1e-4):
         if name not in self.data["drives"]:
@@ -590,15 +722,20 @@ class MentalState:
             # 连续量回落到各自的「安静值」
             rest = {
                 "stress": 0.22, "tension": 0.20, "hunger": 0.38,
-                "fatigue": 0.30, "sleepiness": 0.25, "arousal": 0.32,
+                "fatigue": 0.30, "sleepiness": 0.25,
             }
             for name, target in rest.items():
                 if name in axes:
                     self._set_axis(name, _half_life_toward(axes[name], target, elapsed, 1800.0))
-            # 愉悦慢慢回中位（好心情不会一直持续，坏心情也会过去）
-            self._set_axis("valence", _half_life_toward(axes["valence"], 0.55, elapsed, 3600.0))
-            # 依恋也会淡（半衰期长得多）：不然两小时后她还挂在「依恋」上
-            self._set_axis("attachment", _half_life_toward(axes["attachment"], 0.55, elapsed, 7200.0))
+            # 九维是唯一真源：各自按半衰期回落到安静值
+            # （愉悦 60min、依恋 120min、其余 30min——好心情会过去，依恋慢得多）
+            inner = self.data.setdefault("inner", dict(INNER_INIT))
+            for name, target in _INNER_REST.items():
+                half = _INNER_HALF_LIFE.get(name, 1800.0)
+                self._set_inner(
+                    name,
+                    _half_life_toward(inner.get(name, target), target, elapsed, half),
+                )
 
             # 驱动力回落
             for name in DRIVES:
@@ -750,24 +887,133 @@ class MentalState:
     # ------------------------------------------------------------------
     # 事件冲击
     # ------------------------------------------------------------------
+    def _absorb(self, result, drives=None, physiology=None):
+        """把 transition() 的结果写进状态（inner / 辅助轴 / 驱动力 / 生理）。"""
+        changed = False
+        for name, delta in ((result or {}).get("inner") or {}).items():
+            if self.bump_inner(name, delta):
+                changed = True
+        for name, delta in ((result or {}).get("aux") or {}).items():
+            if self.bump_axis(name, delta):
+                changed = True
+        for name, delta in (drives or {}).items():
+            if self.bump_drive(name, delta):
+                changed = True
+        for name, delta in (physiology or {}).items():
+            if name not in (self.data.get("physiology") or {}):
+                continue
+            try:
+                current = float(self.data["physiology"].get(name, 0.0))
+                value = max(0.0, min(1.0, current + float(delta)))
+                self.set_physiology(**{name: value})
+                changed = True
+            except (TypeError, ValueError):
+                continue
+        self._sync_axes()
+        return changed
+
     def apply(self, event, weight=1.0, now=None):
-        """把一件事写进心相。``weight`` 是关系权重（越亲近/越对立越大）。"""
-        table = IMPACTS.get(str(event))
-        if not table:
-            return self
-        factor = _clamp(weight, 0.0, 2.5) if weight else 1.0
+        """把一件事写进心相：事件 → 评价 → 九维。
+
+        ``weight`` 是关系权重（越亲近/越对立越大）。helper 模块缺失时才退回
+        旧的 IMPACTS 表（那张表只影响当前进程，不影响落库结构）。
+        """
+        name = str(event)
         now = float(now if now is not None else self._now())
-        for path, delta in table.items():
-            change = delta * factor
-            if path.startswith("drive."):
-                self.bump_drive(path.split(".", 1)[1], change)
-                continue
-            if path == "joy":
-                self.bump_axis("valence", change)
-                continue
-            self.bump_axis(path, change)
-        self.data["meta"]["updated_at"] = int(now)
-        self.data["meta"]["last_event"] = str(event)
+        factor = _clamp(weight, 0.0, 2.5) if weight else 1.0
+        applied = False
+        if _EVENTS is not None and _TRANSITION is not None and _EVENTS.known(name):
+            result = _TRANSITION.transition(_EVENTS.appraise(name, 1.0), factor)
+            self._absorb(result, _EVENTS.drives_for(name), _EVENTS.physiology_for(name))
+            applied = True
+        if not applied:
+            table = IMPACTS.get(name)
+            if not table:
+                return self
+            for path, delta in table.items():
+                change = delta * factor
+                if path.startswith("drive."):
+                    self.bump_drive(path.split(".", 1)[1], change)
+                    continue
+                if path == "joy":
+                    self.bump_axis("valence", change)
+                    continue
+                self.bump_axis(path, change)
+        meta = self.data.setdefault("meta", {})
+        meta["updated_at"] = int(now)
+        meta["last_event"] = name
+        meta["last_event_at"] = now
+        self.evaluate_state(now=now)
+        self.maybe_save(now=now)
+        return self
+
+    def apply_legacy(self, steps, weight=1.0, now=None):
+        """七情六欲的增量 → 评价 → 九维（``feel_bump`` 的唯一落点）。
+
+        2026-12-04：这条链以前是 human_state._mental_bump 自己写的映射，
+        和评价层各算一遍；现在只有这里一处，旧引擎只是对外读数。
+        """
+        if not steps:
+            return self
+        now = float(now if now is not None else self._now())
+        applied = False
+        if _TRANSITION is not None:
+            appraisal = _TRANSITION.appraise_legacy(steps)
+            result = _TRANSITION.transition(appraisal, weight)
+            self._absorb(result, _TRANSITION.legacy_drives(steps),
+                         _TRANSITION.legacy_physiology(steps))
+            applied = True
+        if not applied:
+            self._legacy_bump(steps)
+        self.data.setdefault("meta", {})["updated_at"] = int(now)
+        self.evaluate_state(now=now)
+        self.maybe_save(now=now)
+        return self
+
+    def _legacy_bump(self, steps):
+        """helper 缺失时的兜底：旧 _mental_bump 的同一张映射。"""
+        def get(key):
+            try:
+                return float((steps or {}).get(key, 0.0) or 0.0)
+            except (TypeError, ValueError):
+                return 0.0
+
+        k = 1.0 / 55.0
+
+        def push(name, delta):
+            if delta:
+                self.bump_axis(name, max(-0.30, min(0.30, delta * k)))
+
+        push("valence",
+             get("joy") + get("surprise") * 0.3
+             - get("sadness") * 0.9 - get("anger") * 0.7 - get("fear") * 0.6)
+        push("stress", get("anger") * 0.8 + get("fear") * 0.7 + get("sadness") * 0.4)
+        push("arousal", get("surprise") * 0.5 + get("anger") * 0.3)
+        push("attachment",
+             get("love") * 0.7 + get("desire_body") * 0.4
+             + get("desire_mind") * 0.35 + get("desire_ear") * 0.3)
+        push("hunger", get("hunger") * 0.6)
+        push("energy", get("energy") * 0.6)
+
+    def apply_heartflow(self, name, severity=None, now=None):
+        """心流事件（medical/period/trip/tease…）→ 评价 → 九维。
+
+        ``misc.emit_event`` / ``misc.feel`` 是五插件唯一的事件入口，
+        在那里接一次就够了；不要再让七情六欲自己算一套。
+        """
+        if _EVENTS is None:
+            return self
+        event, appraisal = _EVENTS.heartflow_event(name, severity)
+        if not event or not appraisal:
+            return self
+        now = float(now if now is not None else self._now())
+        if _TRANSITION is not None:
+            self._absorb(_TRANSITION.transition(appraisal, 1.0),
+                         _EVENTS.drives_for(event), _EVENTS.physiology_for(event))
+        meta = self.data.setdefault("meta", {})
+        meta["updated_at"] = int(now)
+        meta["last_event"] = event
+        meta["last_event_at"] = now
         self.evaluate_state(now=now)
         self.maybe_save(now=now)
         return self
@@ -1050,6 +1296,7 @@ class MentalState:
         """给面板的完整状态（不影响提示词）。"""
         data = json.loads(json.dumps(self.data, ensure_ascii=False))
         data["summary"] = self.summary()
+        data["inner_cn"] = dict(INNER_CN)
         data["scores"] = {name: round(score, 3) for name, score in self._scores().items()}
         data["schema_version"] = SCHEMA_VERSION
         return data
@@ -1057,9 +1304,12 @@ class MentalState:
     def signature(self):
         """状态指纹：面板/增量注入用来判断「有没有变」。"""
         emotion = self.data["emotion"]
-        raw = "%s|%.2f|%d|%s" % (
+        inner = self.data.get("inner") or {}
+        fingerprint = ",".join("%s=%.2f" % (name, float(inner.get(name, 0.0)))
+                               for name in INNER_DIMS)
+        raw = "%s|%.2f|%d|%s|%s" % (
             emotion.get("state"), emotion.get("intensity", 0.0),
-            emotion.get("trend", 0), self.summary(with_focus=False),
+            emotion.get("trend", 0), self.summary(with_focus=False), fingerprint,
         )
         return hashlib.md5(raw.encode("utf-8")).hexdigest()[:12]
 
@@ -1067,30 +1317,43 @@ class MentalState:
     # 与旧系统对齐（只读旧值，写完立刻回写新值）
     # ------------------------------------------------------------------
     def legacy_values(self):
-        """按七情六欲的形状给一份读数，供还没迁移的旧代码/老面板读取。"""
+        """按七情六欲的形状给一份读数（对外只读镜像，不是状态源）。
+
+        2026-12-04：以前这张表把 axes 线性映射到 0~100，安静时 joy 就已经 47，
+        ``feel_rel`` 再乘 1.2 就顶到 66——明明什么都没发生也像在高兴。
+        现在以「每根轴自己的安静值」为 50 分锚点：安静时全部回到 base（34），
+        ``feel_rel`` 出来正好 50（平常）。
+        """
         a = self.data["axes"]
+        inner = self.data.get("inner") or {}
         base = 34.0
-        scale = 90.0
+        scale = 60.0
 
-        def out(value, offset=0.0):
-            return round(base + (value - 0.5) * scale + offset, 1)
+        def out(value, rest):
+            return round(base + (float(value) - float(rest)) * scale, 1)
 
+        pleasure = inner.get("pleasure", a.get("valence", 0.55))
+        arousal = inner.get("arousal", a.get("arousal", 0.32))
+        security = inner.get("security", a.get("security", 0.60))
+        attachment = inner.get("attachment", a.get("attachment", 0.55))
+        affiliation = inner.get("affiliation", 0.58)
+        exploration = inner.get("exploration", 0.50)
         return {
-            "joy": out(a["valence"], 6),
-            "anger": out(a["stress"], 6),
-            "sadness": out(1.0 - a["valence"], -4),
-            "fear": out(a["stress"], -6),
-            "love": out(a["attachment"], 8),
-            "disgust": out(a["tension"], -10),
-            "surprise": out(a["arousal"], 0),
-            "desire_eye": out(a["arousal"], 2),
-            "desire_ear": out(a["attachment"], -2),
-            "desire_nose": out(a["hunger"], -4),
-            "desire_tongue": out(a["hunger"], 4),
-            "desire_body": out(a["attachment"], 4),
-            "desire_mind": out(a["attachment"], 0),
-            "hunger": round(a["hunger"] * 100.0, 1),
-            "energy": round(a["energy"] * 100.0, 1),
+            "joy": out(pleasure, _INNER_REST["pleasure"]),
+            "anger": out(a.get("stress", 0.22), 0.22),
+            "sadness": out(1.0 - pleasure, 1.0 - _INNER_REST["pleasure"]),
+            "fear": out(1.0 - security, 1.0 - _INNER_REST["security"]),
+            "love": out(attachment, _INNER_REST["attachment"]),
+            "disgust": out(a.get("tension", 0.20), 0.20),
+            "surprise": out(arousal, _INNER_REST["arousal"]),
+            "desire_eye": out(exploration, _INNER_REST["exploration"]),
+            "desire_ear": out(affiliation, _INNER_REST["affiliation"]),
+            "desire_nose": out(a.get("hunger", 0.38), 0.38),
+            "desire_tongue": out(a.get("hunger", 0.38), 0.38),
+            "desire_body": out(attachment, _INNER_REST["attachment"]),
+            "desire_mind": out(affiliation, _INNER_REST["affiliation"]),
+            "hunger": round(float(a.get("hunger", 0.38)) * 100.0, 1),
+            "energy": round(float(a.get("energy", 0.60)) * 100.0, 1),
             "base": base,
         }
 

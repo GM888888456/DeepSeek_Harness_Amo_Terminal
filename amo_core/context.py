@@ -712,12 +712,17 @@ class ContextMixin:
         except Exception:
             _emotion_text=""
         if not _emotion_text:
+            # 回退：只有心相不可用时才用旧的一行情绪
             try:
                 _emotion_text=str(self.state.feel_text() or "").strip()
             except Exception:
                 _emotion_text=""
+            if _emotion_text:
+                _emotion_text="【心情】"+_emotion_text
         _last_emotion_text=str(getattr(self,"_last_compact_emotion","") or "")
-        emotion_line=("【心情】"+_emotion_text) if (_emotion_text and _emotion_text!=_last_emotion_text) else ""
+        # 2026-12-04：心相文本自带 [INNER_STATE] 边界，这里不再套【心情】，
+        # 否则模型会收到两层标题、同一件事说两遍。
+        emotion_line=_emotion_text if (_emotion_text and _emotion_text!=_last_emotion_text) else ""
         if _emotion_text:
             self._last_compact_emotion=_emotion_text
         # 2026-12-01：行为规则只从 core_rules 取一份；这里只写身份/关系事实。

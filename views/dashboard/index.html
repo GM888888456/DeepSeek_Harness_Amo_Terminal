@@ -223,10 +223,24 @@
     .theme-btn.active { color: var(--pink); border-color: var(--pink); }
     .status-shell { display: flex; flex-direction: column; }
     .status-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 6px; }
-    .radar-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin-top: 8px; }
+    /* 2026-12-04：九维内在状态一张主图；群聊注意层 + 日程驱动两张并排 */
+    .radar-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; margin-top: 8px; }
+    .radar-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin-top: 6px; }
     .radar-cell { min-width: 0; text-align: center; }
     .radar-cell canvas { width: 100%; height: auto; display: block; touch-action: manipulation; }
     .radar-cap { margin-top: 2px; font-size: 11px; letter-spacing: .02em; }
+    /* 自主学习数据库（只读） */
+    .akc-summary { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 8px 0 10px; }
+    .akc-stat { border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; }
+    .akc-stat b { display: block; font-size: 18px; font-variant-numeric: tabular-nums; }
+    .akc-stat span { font-size: 11px; color: var(--muted); }
+    .akc-row { border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; margin-bottom: 8px; }
+    .akc-row .head { display: flex; justify-content: space-between; gap: 8px; font-size: 11.5px; color: var(--muted); }
+    .akc-row .title { margin: 3px 0 4px; font-size: 13.5px; }
+    .akc-row .body { font-size: 12px; color: var(--muted); line-height: 1.45; }
+    .akc-tags { margin-top: 6px; display: flex; flex-wrap: wrap; gap: 6px; }
+    .akc-tag { font-size: 10.5px; border: 1px solid var(--line); border-radius: 999px; padding: 1px 7px; color: var(--muted); }
+    .akc-note { font-size: 11.5px; color: var(--muted); margin: 2px 0 10px; }
     /* 24 小时计价格：高峰=橙，空闲=青，红线是此刻 */
     .peak-clock { margin-top: 14px; }
     .clock-track { position: relative; display: flex; height: 10px; border-radius: 999px;
@@ -438,7 +452,7 @@
         <div class="brand" id="btnBrand" role="button" tabindex="0" title="智慧幻方：终端"><span class="dot"></span><span class="brand-name">智慧幻方：终端</span></div>
       </div>
       <div style="display:flex;align-items:center;gap:8px">
-        <div class="clock" id="clock" role="button" tabindex="0" title="双击打开时间/天气设置">--</div>
+        <div class="clock" id="clock" role="button" tabindex="0" title="双击查看自主学习数据库">--</div>
       </div>
     </header>
 
@@ -494,16 +508,18 @@
         </div>
         <div class="radar-grid">
           <div class="radar-cell">
-            <canvas id="radarMental" width="300" height="300"></canvas>
-            <div class="sub radar-cap" id="radarMentalCap">心相</div>
+            <canvas id="radarInner" width="360" height="360"></canvas>
+            <div class="sub radar-cap" id="radarInnerCap">内在状态 · 九维</div>
+          </div>
+        </div>
+        <div class="radar-pair">
+          <div class="radar-cell">
+            <canvas id="radarAttention" width="300" height="300"></canvas>
+            <div class="sub radar-cap" id="radarAttentionCap">群聊注意层</div>
           </div>
           <div class="radar-cell">
-            <canvas id="radarEmotion" width="300" height="300"></canvas>
-            <div class="sub radar-cap" id="radarEmotionCap">七情</div>
-          </div>
-          <div class="radar-cell">
-            <canvas id="radarDesire" width="300" height="300"></canvas>
-            <div class="sub radar-cap" id="radarDesireCap">六欲</div>
+            <canvas id="radarSchedule" width="300" height="300"></canvas>
+            <div class="sub radar-cap" id="radarScheduleCap">日程驱动</div>
           </div>
         </div>
         <div class="sub" id="mentalLine" style="text-align:center;margin-top:4px">—</div>
@@ -637,9 +653,12 @@
 
 
     <div id="inlineView" hidden>
-      <section id="view-time" class="inline-panel" hidden>
-        <div class="inline-top"><button class="close-text" type="button" data-close-inline>关闭</button></div>
-        <div class="inline-body" id="timeBody"></div>
+      <section id="view-akc" class="inline-panel" hidden>
+        <div class="inline-top">
+          <span class="sub" style="margin-right:auto">自主学习数据库 · 只可查看</span>
+          <button class="close-text" type="button" data-close-inline>关闭</button>
+        </div>
+        <div class="inline-body" id="akcBody"><div class="sub">读取中…</div></div>
       </section>
     </div>
 
@@ -944,6 +963,12 @@
         }
       }
       const data = normalize(payload);
+      if (lastData) {
+        // /status 不带心相和注意力（轻接口才有）：整页刷新时保留上一份
+        ["mental", "attention", "schedule_drive", "heartflow"].forEach((key) => {
+          if (!data[key] && lastData[key]) data[key] = lastData[key];
+        });
+      }
       lastData = data;
       render(data);
     }
@@ -963,10 +988,153 @@
       lastData = lastData || {};
       const mental = payload.mental || {};
       if (mental && mental.scores) lastData.mental = mental;
+      if (payload.attention) lastData.attention = payload.attention;
+      if (payload.schedule_drive) lastData.schedule_drive = payload.schedule_drive;
       if (payload.heartflow && Object.keys(payload.heartflow).length) lastData.heartflow = payload.heartflow;
       renderHeartflow(lastData.heartflow || {});
       const line = document.getElementById("mentalLine");
       if (line && mental.summary) line.textContent = "心相：" + mental.summary;
+    }
+
+    /* ---------- 自主学习数据库（只读，2026-12-04） ---------- */
+    const AKC_CATEGORY = {
+      general: "通用", technical: "技术", science: "科学", history: "历史",
+      culture: "文化", social: "社交", person: "人物", event: "事件",
+      experience: "经验", skill: "技能", language: "语言", world: "世界",
+      preference: "偏好", self_learning: "自学", other: "其他",
+    };
+    const AKC_VERIFY = {
+      none: "未验证", single_source: "单来源", multi_source: "多来源",
+      tool_verified: "工具核验", document_verified: "文档核验", user_confirmed: "本人确认",
+    };
+
+    function akcChip(text) {
+      const chip = document.createElement("span");
+      chip.className = "akc-tag";
+      chip.textContent = String(text || "");
+      return chip;
+    }
+
+    function akcClock(ts) {
+      const n = Number(ts || 0);
+      if (!n) return "";
+      const date = new Date(n * 1000);
+      const pad = (value) => String(value).padStart(2, "0");
+      return (date.getMonth() + 1) + "-" + pad(date.getDate()) + " "
+        + pad(date.getHours()) + ":" + pad(date.getMinutes());
+    }
+
+    function renderKnowledge(payload) {
+      const body = document.getElementById("akcBody");
+      if (!body) return;
+      body.textContent = "";
+      const data = payload || {};
+      const note = document.createElement("div");
+      note.className = "akc-note";
+      note.textContent = "只可查看，不可修改。写入只走学习引擎（聊天 / 模块自动提炼）。";
+      body.appendChild(note);
+      if (data.ok === false) {
+        const empty = document.createElement("div");
+        empty.className = "sub";
+        empty.textContent = data.message || "还没有建立知识库";
+        body.appendChild(empty);
+        return;
+      }
+      const grid = document.createElement("div");
+      grid.className = "akc-summary";
+      [["条目", Number(data.total || 0)],
+       ["已核验", Number(data.verified || 0)],
+       ["类别", (data.categories || []).length]].forEach(([label, value]) => {
+        const cell = document.createElement("div");
+        cell.className = "akc-stat";
+        const num = document.createElement("b");
+        num.textContent = String(value);
+        const name = document.createElement("span");
+        name.textContent = label;
+        cell.appendChild(num);
+        cell.appendChild(name);
+        grid.appendChild(cell);
+      });
+      body.appendChild(grid);
+      const categories = data.categories || [];
+      if (categories.length) {
+        const chips = document.createElement("div");
+        chips.className = "akc-tags";
+        categories.forEach((item) => {
+          chips.appendChild(akcChip(
+            (AKC_CATEGORY[item.category] || item.category || "其他") + " " + item.count
+          ));
+        });
+        body.appendChild(chips);
+      }
+      const recent = data.recent || [];
+      if (!recent.length) {
+        const empty = document.createElement("div");
+        empty.className = "sub";
+        empty.textContent = "还没有学到东西。她聊天里提炼出的可复用知识会出现在这里。";
+        body.appendChild(empty);
+        return;
+      }
+      recent.forEach((item) => {
+        const row = document.createElement("article");
+        row.className = "akc-row";
+        const head = document.createElement("div");
+        head.className = "head";
+        const left = document.createElement("span");
+        left.textContent = (AKC_CATEGORY[item.category] || item.category || "其他")
+          + (item.topic ? " · " + item.topic : "");
+        const right = document.createElement("span");
+        right.textContent = akcClock(item.updated_at || item.created_at);
+        head.appendChild(left);
+        head.appendChild(right);
+        const title = document.createElement("div");
+        title.className = "title";
+        title.textContent = String(item.title || item.summary || "").slice(0, 40) || "（无标题）";
+        const text = document.createElement("div");
+        text.className = "body";
+        text.textContent = String(item.summary || "").slice(0, 160);
+        const tags = document.createElement("div");
+        tags.className = "akc-tags";
+        [
+          AKC_VERIFY[item.verification] || item.verification || "未验证",
+          item.scope || "global",
+          item.status || "",
+        ].filter(Boolean).forEach((tag) => tags.appendChild(akcChip(tag)));
+        row.appendChild(head);
+        row.appendChild(title);
+        if (text.textContent) row.appendChild(text);
+        row.appendChild(tags);
+        body.appendChild(row);
+      });
+    }
+
+    async function loadKnowledge() {
+      const body = document.getElementById("akcBody");
+      if (body) {
+        body.textContent = "";
+        const loading = document.createElement("div");
+        loading.className = "sub";
+        loading.textContent = "读取中…";
+        body.appendChild(loading);
+      }
+      try {
+        const res = await call("knowledge");
+        let payload = res;
+        for (let i = 0; i < 3; i += 1) {
+          if (payload && typeof payload === "object" && payload.data !== undefined
+              && (payload.code === 0 || payload.status === "ok")) {
+            payload = payload.data;
+          } else { break; }
+        }
+        renderKnowledge(payload || {});
+      } catch (error) {
+        if (!body) return;
+        body.textContent = "";
+        const failed = document.createElement("div");
+        failed.className = "sub";
+        failed.textContent = "读取失败：" + (error.message || "接口未连接");
+        body.appendChild(failed);
+      }
     }
 
     function render(data) {
@@ -1688,37 +1856,28 @@
       return [];
     }
 
-    const EMOTION_CN = { joy: "喜", anger: "怒", sadness: "哀", fear: "惧", love: "爱", disgust: "恶", surprise: "惊" };
-    const DESIRE_CN = { desire_eye: "眼", desire_ear: "耳", desire_nose: "鼻", desire_tongue: "舌", desire_body: "身", desire_mind: "意" };
-
-    function heartflowRow(label, value) {
-      const row = document.createElement("div");
-      row.className = "bar-row";
-      const name = document.createElement("span");
-      name.textContent = label;
-      const track = document.createElement("div");
-      track.className = "track";
-      const fill = document.createElement("span");
-      fill.className = "fill";
-      fill.style.width = Math.max(0, Math.min(100, value)) + "%";
-      fill.style.background = "linear-gradient(90deg, var(--pink), #f3a6c8)";
-      track.appendChild(fill);
-      const num = document.createElement("span");
-      num.className = "num";
-      num.textContent = String(Math.round(value));
-      row.appendChild(name); row.appendChild(track); row.appendChild(num);
-      return row;
-    }
-
-    /* 心相 / 七情 / 六欲 三张图并排（仪表盘），数值只能由事件驱动，面板改不了 */
-    /* 心相雷达画连续量：8 个离散状态的分数除当前状态外几乎恒为 0，
-       画出来是一张死图；愉悦/压力这些轴每句话都会动、又会随时间衰减，
-       才看得出「实时」。状态名仍由 radarMentalCap + hero 显示。 */
-    const MENTAL_AXES = [
-      ["valence", "愉悦"], ["arousal", "激活"], ["attachment", "依恋"], ["stress", "压力"],
-      ["energy", "精力"], ["tension", "张力"], ["trust", "信任"], ["security", "安全"],
+    /* 2026-12-04：旧的三张雷达（心相 / 七情 / 六欲）删掉，换成
+       ① 九维内在状态（唯一真源）② 群聊注意层 ③ 日程驱动（后两张并排） */
+    const INNER_AXES = [
+      ["pleasure", "愉悦"], ["arousal", "激活"], ["security", "安全"],
+      ["certainty", "确定"], ["autonomy", "自主"], ["agency", "掌控"],
+      ["affiliation", "亲密"], ["attachment", "依恋"], ["exploration", "探索"],
     ];
-    let radarValues = {};
+    const ATTENTION_AXES = [
+      ["attention", "关注"], ["window", "窗口"], ["thread", "线索"],
+      ["people", "参与"], ["warmth", "温度"], ["signal", "纯度"],
+    ];
+    const DRIVE_AXES = [
+      ["photo", "拍照"], ["chat", "聊天"], ["social", "说说"],
+      ["quiet", "安静"], ["energy", "精力"], ["density", "密度"],
+    ];
+    const ATTENTION_CN = { ATTENTIVE: "在听", RECENT: "刚参与", DORMANT: "潜水" };
+
+    function labelsOf(defs) {
+      const labels = {};
+      defs.forEach(([key, label]) => { labels[key] = label; });
+      return labels;
+    }
 
     function topOf(labels, values) {
       let name = "", best = -1;
@@ -1795,18 +1954,25 @@
       });
     }
 
+    /* 每个轴都是 0~1，缺数据就画 0（不编假数据） */
+    function drawAxes(canvasId, defs, source) {
+      const labels = labelsOf(defs);
+      const keys = defs.map((item) => item[0]);
+      const values = {};
+      keys.forEach((key) => {
+        const raw = Number((source || {})[key] || 0);
+        values[key] = Math.max(0, Math.min(100, Math.round(raw <= 1 ? raw * 100 : raw)));
+      });
+      drawRadar(canvasId, keys, labels, values);
+    }
+
     function drawRadarNow() {
       const mental = (lastData && lastData.mental) || {};
-      const axes = mental.axes || {};
-      const axisKeys = MENTAL_AXES.map((item) => item[0]);
-      const axisLabels = MENTAL_AXES.reduce((acc, item) => { acc[item[0]] = item[1]; return acc; }, {});
-      const axisValues = {};
-      axisKeys.forEach((key) => {
-        axisValues[key] = Math.max(0, Math.min(100, Math.round(Number(axes[key] || 0) * 100)));
-      });
-      drawRadar("radarMental", axisKeys, axisLabels, axisValues);
-      drawRadar("radarEmotion", Object.keys(EMOTION_CN), EMOTION_CN, radarValues);
-      drawRadar("radarDesire", Object.keys(DESIRE_CN), DESIRE_CN, radarValues);
+      const attention = (lastData && lastData.attention) || {};
+      const drive = (lastData && lastData.schedule_drive) || {};
+      drawAxes("radarInner", INNER_AXES, mental.inner || {});
+      drawAxes("radarAttention", ATTENTION_AXES, attention.axes || {});
+      drawAxes("radarSchedule", DRIVE_AXES, drive);
     }
 
     function renderHero() {
@@ -1820,17 +1986,30 @@
         const value = Number(scores[emotionState]);
         score.textContent = Number.isFinite(value) ? String(Math.round(value * 100)) : "--";
       }
-      const capMental = document.getElementById("radarMentalCap");
-      if (capMental) capMental.textContent = emotionState ? "心相 · " + emotionState : "心相";
-      const capEmotion = document.getElementById("radarEmotionCap");
-      if (capEmotion) capEmotion.textContent = "七情 · " + (topOf(EMOTION_CN, radarValues) || "—");
-      const capDesire = document.getElementById("radarDesireCap");
-      if (capDesire) capDesire.textContent = "六欲 · " + (topOf(DESIRE_CN, radarValues) || "—");
+      const inner = mental.inner || {};
+      const capInner = document.getElementById("radarInnerCap");
+      if (capInner) {
+        const top = topOf(labelsOf(INNER_AXES), inner);
+        capInner.textContent = "内在状态 · " + (emotionState || "—") + (top ? " · " + top : "");
+      }
+      const attention = (lastData && lastData.attention) || {};
+      const capAttention = document.getElementById("radarAttentionCap");
+      if (capAttention) {
+        const room = String(attention.room || "");
+        const state = ATTENTION_CN[String(attention.state || "")] || "";
+        capAttention.textContent = "群聊注意层 · "
+          + (room ? room + (state ? " · " + state : "") : "没有群在听");
+      }
+      const drive = (lastData && lastData.schedule_drive) || {};
+      const capSchedule = document.getElementById("radarScheduleCap");
+      if (capSchedule) {
+        const scene = String(drive.scene || "");
+        capSchedule.textContent = "日程驱动 · " + (scene ? scene.slice(0, 8) : "—");
+      }
     }
 
     function renderHeartflow(hf) {
       const values = hf || {};
-      radarValues = values;
       renderHero();
       const physioEl = document.getElementById("physioLine");
       if (physioEl) {
@@ -2024,13 +2203,8 @@
       inlinePanels.forEach((panel) => {
         panel.hidden = panel.id !== "view-" + name;
       });
-      const body = document.getElementById("timeBody");
-      ensureSettingsInBody(body);
-      settingsGroupFilter = "时间天气";
-      const search = document.getElementById("settingsSearch");
-      if (search) search.value = "";
-      if (!configItems.length) loadSettings();
-      else renderSettings();
+      // 2026-12-04：双击顶部时钟不再进「时间天气设置」，改成只读的自主学习数据库。
+      if (name === "akc") loadKnowledge();
     }
 
     function closeInlineView() {
@@ -2050,11 +2224,11 @@
     // 时间文字：双击进时间天气一级页，不加新顶栏控件。
     const clock = document.getElementById("clock");
     if (clock) {
-      bindDoubleTap(clock, () => openInlineView("time"));
+      bindDoubleTap(clock, () => openInlineView("akc"));
       clock.addEventListener("keydown", (event) => {
         if (event.key === "Enter" || event.key === " ") {
           event.preventDefault();
-          openInlineView("time");
+          openInlineView("akc");
         }
       });
     }

@@ -1486,6 +1486,15 @@ class TickerMixin:
         except Exception:
             return 90.0
 
+    def _inner_state(self) -> dict:
+        """九维快照（拿不到就空 dict，机会引擎会退回旧行为）。"""
+        try:
+            ms = self.state.mental()
+            inner = (ms.data.get("inner") if ms is not None else None) or {}
+            return {str(key): float(value) for key, value in inner.items()}
+        except Exception:
+            return {}
+
     def _plan_opportunity(self, stage, now, count=0) -> dict:
         """排下一次机会：先掷类型，再掷间隔；这一格放不下就不排。"""
         try:
@@ -1497,10 +1506,12 @@ class TickerMixin:
             remaining = self._scene_remaining_minutes(stage)
             if count >= max_per_scene or remaining <= 10:
                 return {"kind": "", "next_ts": 0.0, "count": count, "closed": True}
-            kind = pick_kind(stage, random.random())
+            inner = self._inner_state()
+            kind = pick_kind(stage, random.random(), inner=inner)
             gap = gap_seconds(
                 random.random(),
-                mean=mean_minutes(stage, self.cfg_float("opportunity_mean_minutes", 45.0)),
+                mean=mean_minutes(stage, self.cfg_float("opportunity_mean_minutes", 45.0),
+                                  inner=inner),
                 min_minutes=self.cfg_int("opportunity_min_minutes", 8),
                 max_minutes=self.cfg_int("opportunity_max_minutes", 120),
                 remaining_minutes=remaining,
@@ -1577,6 +1588,7 @@ class TickerMixin:
             "sleeping": bool(self._sleeping_now()),
             "energy": energy,
             "photo_prob": max(0.0, min(1.0, self.cfg_float("scene_photo_prob", 0.28))),
+            "inner": self._inner_state(),
         }
 
     async def _execute_opportunity(self, stage, kind) -> None:

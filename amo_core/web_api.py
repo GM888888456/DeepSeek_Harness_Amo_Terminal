@@ -619,6 +619,8 @@ class WebApiMixin:
                 return await self.api_get_status()
             if name in ("mental", "mind"):
                 return await self.api_mental()
+            if name in ("knowledge", "akc"):
+                return await self.api_knowledge()
             if name in ("profiles", "profile_list"):
                 return await self.api_profiles()
             if name in ("profile_delete", "delete_profile"):
@@ -652,6 +654,70 @@ class WebApiMixin:
             logger.error("[amo] Web API %s 异常: %s" % (name, exc))
             return {"code": 1, "msg": str(exc)}
 
+    def _attention_axes(self) -> dict:
+        """注意力雷达：挑状态最强的一间群，转成六根轴。"""
+        try:
+            try:
+                from .group_attention import status as _status, status_axes as _axes
+            except ImportError:
+                from group_attention import status as _status, status_axes as _axes  # type: ignore
+            payload = _status(self) or {}
+        except Exception as exc:
+            logger.debug("[amo] 注意力快照失败: %s" % exc)
+            return {}
+        rooms = [room for room in (payload.get("rooms") or []) if isinstance(room, dict)]
+        if not rooms:
+            return {"axes": {}, "room": "", "state": "", "rooms": []}
+        best = max(rooms, key=lambda room: (1 if str(room.get("state") or "") == "ATTENTIVE" else 0,
+                                            float(room.get("window_left") or 0)))
+        axes = _axes(best)
+        return {
+            "axes": axes,
+            "room": str(best.get("name") or best.get("umo") or ""),
+            "state": str(best.get("state") or ""),
+            "anchor": str(best.get("anchor") or ""),
+            "window": int(payload.get("window") or 0),
+            "rooms": rooms[:4],
+        }
+
+    def _schedule_drive(self, mental=None) -> dict:
+        """日程驱动雷达：这一格的机会权重（叠九维）六根轴。"""
+        stage = {}
+        try:
+            stage = self.db.kv_get("scene_stage", {}) or {}
+        except Exception:
+            stage = {}
+        activity = stage if isinstance(stage, dict) and stage else {}
+        if not activity:
+            try:
+                activity = self.state.current_activity() or {}
+            except Exception:
+                activity = {}
+        inner = (mental or {}).get("inner") if isinstance(mental, dict) else None
+        if not inner:
+            try:
+                inner = (self.state.mental_snapshot() or {}).get("inner") or {}
+            except Exception:
+                inner = {}
+        energy = 0.6
+        try:
+            energy = float((((mental or {}).get("physiology") or {}).get("energy")) or 0.6)
+        except (TypeError, ValueError):
+            energy = 0.6
+        try:
+            try:
+                from .opportunity import drive_axes as _drive
+            except ImportError:
+                from opportunity import drive_axes as _drive  # type: ignore
+            axes = _drive(activity, inner=inner, energy=energy,
+                          base_mean=self.cfg_float("opportunity_mean_minutes", 45.0))
+        except Exception as exc:
+            logger.debug("[amo] 日程驱动计算失败: %s" % exc)
+            return {}
+        axes["scene"] = str(activity.get("activity") or "")
+        axes["place"] = str(activity.get("place") or "")
+        return axes
+
     async def api_mental(self):
         """面板 5 秒轮询用的轻接口：只给心相 / 七情六欲，不碰天气和日程。
 
@@ -671,7 +737,93 @@ class WebApiMixin:
                 heartflow = dict(engine.values() or {})
         except Exception as exc:
             logger.debug("[amo] 七情六欲快照跳过: %s" % exc)
-        return {"code": 0, "data": {"mental": mental, "heartflow": heartflow}}
+        attention = {}
+        try:
+            attention = self._attention_axes()
+        except Exception as exc:
+            logger.debug("[amo] 注意力雷达跳过: %s" % exc)
+        schedule_drive = {}
+        try:
+            schedule_drive = self._schedule_drive(mental)
+        except Exception as exc:
+            logger.debug("[amo] 日程驱动跳过: %s" % exc)
+        return {"code": 0, "data": {"mental": mental, "heartflow": heartflow,
+                                    "attention": attention,
+                                    "schedule_drive": schedule_drive}}
+
+    async def api_knowledge(self):
+        """面板「自主学习数据库」：只读 AKC。
+
+        用户口径（2026-12-04）：**只可查看，不可修改**。这里只开只读连接，
+        不提供任何写接口；写仍然只走学习引擎那条链。
+        """
+        await self._ensure_ready()
+        try:
+            data = await asyncio.to_thread(self._knowledge_snapshot)
+        except Exception as exc:
+            logger.warning("[amo] 读取知识库失败: %s" % exc)
+            return {"code": 1, "msg": "读取知识库失败"}
+        return {"code": 0, "data": data}
+
+    def _knowledge_snapshot(self, limit=30):
+        """同步读 knowledge.db（host 上就是 /data/astrbot/plugin_data/...）。"""
+        import sqlite3
+
+        plugin_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        root = os.path.dirname(os.path.dirname(plugin_dir))
+        db_path = os.path.join(root, "plugin_data", "Astrbot_Amo_knowledge", "knowledge.db")
+        if not os.path.exists(db_path):
+            return {"ok": False, "message": "还没有建立知识库（学习引擎尚未写入）",
+                    "path": db_path, "total": 0, "categories": [], "recent": [],
+                    "verified": 0}
+        try:
+            con = sqlite3.connect("file:%s?mode=ro" % db_path, uri=True, timeout=3)
+        except sqlite3.OperationalError:
+            # WAL 库在服务停着、shm 不在时只读连接会打不开：退到 immutable 只读
+            con = sqlite3.connect("file:%s?mode=ro&immutable=1" % db_path, uri=True, timeout=3)
+        try:
+            con.row_factory = sqlite3.Row
+            cur = con.cursor()
+            cur.execute("select count(*) as n from knowledge_entries where status != 'deleted'")
+            total = int((cur.fetchone() or {})["n"] or 0)
+            cur.execute(
+                "select category, count(*) as n from knowledge_entries "
+                "where status != 'deleted' group by category order by n desc"
+            )
+            categories = [{"category": str(row["category"] or ""), "count": int(row["n"] or 0)}
+                          for row in cur.fetchall()]
+            cur.execute(
+                "select count(*) as n from knowledge_entries "
+                "where status != 'deleted' and verification_level != 'none'"
+            )
+            verified = int((cur.fetchone() or {})["n"] or 0)
+            cur.execute(
+                "select id, category, topic, title, summary, content, status, "
+                "verification_level, scope_type, scope_id, confidence, created_at, updated_at "
+                "from knowledge_entries where status != 'deleted' "
+                "order by updated_at desc limit ?",
+                (max(1, min(100, int(limit or 30))),),
+            )
+            recent = []
+            for row in cur.fetchall():
+                body = str(row["summary"] or row["content"] or "").strip()
+                recent.append({
+                    "id": str(row["id"] or ""),
+                    "category": str(row["category"] or ""),
+                    "topic": str(row["topic"] or ""),
+                    "title": str(row["title"] or ""),
+                    "summary": body[:160],
+                    "status": str(row["status"] or ""),
+                    "verification": str(row["verification_level"] or ""),
+                    "scope": (str(row["scope_type"] or "") + "/" + str(row["scope_id"] or "")).strip("/"),
+                    "confidence": float(row["confidence"] or 0.0),
+                    "created_at": int(row["created_at"] or 0),
+                    "updated_at": int(row["updated_at"] or 0),
+                })
+            return {"ok": True, "message": "", "path": db_path, "total": total,
+                    "verified": verified, "categories": categories, "recent": recent}
+        finally:
+            con.close()
 
     async def api_status(self):
         await self._ensure_ready()
@@ -1247,6 +1399,7 @@ class WebApiMixin:
         routes = [
             ("/status", self.api_status, ["GET"]),
             ("/mental", self.api_mental, ["GET"]),
+            ("/knowledge", self.api_knowledge, ["GET", "POST"]),
             ("/bills", self.api_bills, ["GET"]),
             ("/owned", self.api_owned, ["GET", "POST"]),
             ("/records", self.api_records, ["GET", "POST"]),

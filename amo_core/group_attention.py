@@ -447,15 +447,25 @@ class GroupAttention:
         rooms = []
         for umo, room in list(self._rooms.items())[-max(1, int(limit or 6)):]:
             self._expire(room, now)
+            buffer = room.get("buffer") or []
+            participants = room.get("participants") or {}
+            last_valid = float(room.get("last_valid_ts") or 0)
             rooms.append({
                 "umo": umo,
                 "name": room.get("name") or "",
                 "state": room.get("state") or DORMANT,
                 "window_left": max(0, int(float(room.get("until") or 0) - now)),
+                "window_total": max(0, int(float(room.get("until") or 0) - last_valid)) if last_valid else 0,
                 "trigger": str((room.get("trigger") or {}).get("kind") or ""),
                 "trigger_text": str((room.get("trigger") or {}).get("text") or ""),
                 "last": (str(room.get("last_who") or "") + "：" + str(room.get("last_msg") or ""))[:80],
-                "preview": len(room.get("buffer") or []),
+                "preview": len(buffer),
+                "thread": len(room.get("thread") or []),
+                "people": len(participants),
+                "since_last": max(0, int(now - float(room.get("last_ts") or now))),
+                "since_valid": max(0, int(now - last_valid)) if last_valid else 0,
+                "junk": sum(1 for row in buffer if isinstance(row, dict) and row.get("junk")),
+                "anchor": str((room.get("anchors") or [""])[-1] or "")[:40],
             })
         return {"window": int(self.window), "window_random": self.window_jitter,
                 "rooms": rooms, "recent": self.recent_lines(now=now, limit=3)}
@@ -606,6 +616,36 @@ def note_reply(plugin, umo, text) -> None:
     save_recent(plugin)
 
 
+def status_axes(room) -> dict:
+    """一间群 → 面板「群聊注意层」雷达的六根轴（0~1）。
+
+    关注=现在是不是在听；窗口=这次关注还剩多少；线索=窗口里攒了几句话；
+    参与=几个人在说；温度=离最后一次有效互动多久；纯度=非垃圾消息占比。
+    """
+    room = room if isinstance(room, dict) else {}
+    state = str(room.get("state") or DORMANT)
+    level = 1.0 if state == ATTENTIVE else (0.55 if state == RECENT else 0.12)
+    window_left = float(room.get("window_left") or 0)
+    window_total = float(room.get("window_total") or room.get("window") or DEFAULT_WINDOW)
+    window = 0.0
+    if level >= 0.5 and window_total > 0:
+        window = max(0.0, min(1.0, window_left / window_total))
+    thread = min(1.0, float(room.get("thread") or 0) / 8.0)
+    people = min(1.0, float(room.get("people") or 0) / 5.0)
+    since = float(room.get("since_valid") or 0)
+    warmth = max(0.0, 1.0 - since / 900.0) if since else (1.0 if level >= 0.5 else 0.2)
+    preview = max(1.0, float(room.get("preview") or 0))
+    signal = max(0.0, 1.0 - float(room.get("junk") or 0) / preview)
+    return {
+        "attention": level,
+        "window": window,
+        "thread": thread,
+        "people": people,
+        "warmth": warmth,
+        "signal": signal,
+    }
+
+
 def status(plugin) -> dict:
     """面板读取：注意力层当前状态（拿不到就空 dict，面板不会因此报错）。"""
     attention = getattr(plugin, "attention", None)
@@ -657,4 +697,5 @@ __all__ = [
     "GroupAttention", "keywords", "is_junk", "is_substantive", "is_question",
     "topic_hit", "short", "is_group_umo", "group_name_of",
     "setup", "save_recent", "observe_event", "note_reply", "prompt_extra", "status",
+    "status_axes",
 ]

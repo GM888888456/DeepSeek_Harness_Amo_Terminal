@@ -71,27 +71,152 @@ def _category(activity) -> str:
     return str((activity or {}).get("category") or "").strip().lower()
 
 
-def weights_for(activity) -> dict:
-    """这一格的机会权重（zone 优先，其次 category）。"""
+def _clamp(value, low=0.0, high=1.0):
+    try:
+        value = float(value)
+    except (TypeError, ValueError):
+        return low
+    return max(low, min(high, value))
+
+
+def _v(inner, name, default):
+    if not isinstance(inner, dict):
+        return default
+    try:
+        return float(inner.get(name, default))
+    except (TypeError, ValueError):
+        return default
+
+
+def inner_state_modifier(inner=None, energy=None) -> dict:
+    """九维内在状态 → 各机会类型的权重倍率（1.0 = 不变）。
+
+    2026-12-04（用户口径）：随机仍然存在，但随机要落在她的心理倾向里。
+
+        探索 ↑ → 拍照 / 说说 ↑        亲密 ↑ → 聊天 ↑
+        激活 ↓ → 安静 ↑               安全 ↓ → 安静 ↑、拍照 ↓
+        精力 ↓ → 安静 ↑、拍照 ↓
+
+    没有九维数据时返回全 1，退化成旧行为。
+    """
+    boost = {kind: 1.0 for kind in KINDS}
+    if isinstance(inner, dict) and inner:
+        exploration = _v(inner, "exploration", 0.50)
+        affiliation = _v(inner, "affiliation", 0.58)
+        attachment = _v(inner, "attachment", 0.55)
+        arousal = _v(inner, "arousal", 0.32)
+        security = _v(inner, "security", 0.60)
+        pleasure = _v(inner, "pleasure", 0.55)
+        agency = _v(inner, "agency", 0.58)
+        boost[KIND_PHOTO] = (
+            1.0
+            + 1.8 * max(0.0, exploration - 0.55)
+            + 0.8 * max(0.0, agency - 0.55)
+            + 0.6 * max(0.0, pleasure - 0.62)
+            - 1.0 * max(0.0, 0.45 - security)
+        )
+        boost[KIND_CHAT] = (
+            1.0
+            + 2.5 * max(0.0, affiliation - 0.60)
+            + 0.8 * max(0.0, attachment - 0.65)
+        )
+        boost[KIND_SOCIAL] = (
+            1.0
+            + 1.8 * max(0.0, exploration - 0.55)
+            + 1.2 * max(0.0, pleasure - 0.62)
+        )
+        boost[KIND_QUIET] = (
+            1.0
+            + 2.2 * max(0.0, 0.40 - arousal)
+            + 1.2 * max(0.0, 0.45 - security)
+            + 1.2 * max(0.0, 0.42 - affiliation)
+        )
+    if energy is not None:
+        try:
+            value = _clamp(energy)
+        except Exception:
+            value = 0.6
+        if value < 0.45:
+            boost[KIND_QUIET] *= 1.0 + (0.45 - value) * 1.8
+            boost[KIND_PHOTO] *= 0.55 + value
+            boost[KIND_SOCIAL] *= 0.60 + value
+    return {kind: max(0.35, min(2.2, float(boost.get(kind, 1.0)))) for kind in KINDS}
+
+
+def weights_for(activity, inner=None, energy=None) -> dict:
+    """这一格的机会权重（zone 优先，其次 category），再叠九维倾向。"""
     zone = str((activity or {}).get("zone") or "").strip().lower()
     if zone in ZONE_WEIGHTS:
-        return dict(ZONE_WEIGHTS[zone])
-    category = _category(activity)
-    return dict(BASE_WEIGHTS.get(category) or BASE_WEIGHTS["other"])
+        weights = dict(ZONE_WEIGHTS[zone])
+    else:
+        category = _category(activity)
+        weights = dict(BASE_WEIGHTS.get(category) or BASE_WEIGHTS["other"])
+    modifier = inner_state_modifier(inner, energy=energy)
+    for kind in KINDS:
+        weights[kind] = max(0.0, float(weights.get(kind, 0.0)) * modifier[kind])
+    return weights
 
 
-def mean_minutes(activity, base=45.0) -> float:
-    """这一格「平均多久产生一次机会」：开会拖着，吃饭逛街勤快。"""
+def mean_minutes(activity, base=45.0, inner=None, energy=None) -> float:
+    """这一格「平均多久产生一次机会」：开会拖着，吃饭逛街勤快。
+
+    心里活泛（探索/激活高）时机会来得更密；精力见底就拖长。
+    """
     try:
         factor = float(MEAN_FACTOR.get(_category(activity), 1.2))
     except Exception:
         factor = 1.2
-    return max(5.0, float(base or 45.0) * factor)
+    if isinstance(inner, dict) and inner:
+        exploration = _v(inner, "exploration", 0.50)
+        arousal = _v(inner, "arousal", 0.32)
+        factor *= 1.0 - 0.35 * max(0.0, exploration - 0.55) - 0.20 * max(0.0, arousal - 0.55)
+    if energy is not None:
+        try:
+            if _clamp(energy) < 0.40:
+                factor *= 1.35
+        except Exception:
+            pass
+    return max(5.0, float(base or 45.0) * max(0.25, factor))
 
 
-def pick_kind(activity, roll: float) -> str:
-    """按权重掷一个机会类型；roll 在 [0,1)。"""
-    weights = weights_for(activity)
+def _inner_bonus(inner, kind) -> float:
+    """判定器的分数修正（-0.12 ~ +0.16）：状态对了才更容易真的去做。"""
+    if not isinstance(inner, dict) or not inner:
+        return 0.0
+    exploration = _v(inner, "exploration", 0.50)
+    affiliation = _v(inner, "affiliation", 0.58)
+    pleasure = _v(inner, "pleasure", 0.55)
+    security = _v(inner, "security", 0.60)
+    arousal = _v(inner, "arousal", 0.32)
+    if kind == KIND_PHOTO:
+        return 0.24 * (exploration - 0.50) + 0.10 * (pleasure - 0.50) - 0.12 * max(0.0, 0.45 - security)
+    if kind == KIND_CHAT:
+        return 0.28 * (affiliation - 0.50) - 0.10 * max(0.0, 0.40 - arousal)
+    if kind == KIND_SOCIAL:
+        return 0.22 * (exploration - 0.50) + 0.10 * (pleasure - 0.50)
+    return 0.0
+
+
+def drive_axes(activity, inner=None, energy=0.6, base_mean=45.0, max_mean=120.0) -> dict:
+    """面板「日程驱动」雷达的六根轴（0~1）：拍照/聊天/说说/安静/精力/密度。"""
+    weights = weights_for(activity, inner=inner, energy=energy)
+    total = sum(max(0.0, float(value)) for value in weights.values()) or 1.0
+    mean = mean_minutes(activity, base_mean, inner=inner, energy=energy)
+    low, high = 5.0, max(10.0, float(max_mean or 120.0))
+    density = 1.0 - (max(low, min(high, mean)) - low) / (high - low)
+    return {
+        "photo": _clamp(weights.get(KIND_PHOTO, 0.0) / total),
+        "chat": _clamp(weights.get(KIND_CHAT, 0.0) / total),
+        "social": _clamp(weights.get(KIND_SOCIAL, 0.0) / total),
+        "quiet": _clamp(weights.get(KIND_QUIET, 0.0) / total),
+        "energy": _clamp(energy),
+        "density": _clamp(density),
+    }
+
+
+def pick_kind(activity, roll: float, inner=None, energy=None) -> str:
+    """按权重掷一个机会类型；roll 在 [0,1)。九维会改变各类型的份额。"""
+    weights = weights_for(activity, inner=inner, energy=energy)
     total = sum(max(0.0, float(weights.get(kind, 0.0))) for kind in KINDS) or 1.0
     try:
         target = max(0.0, min(1.0, float(roll))) * total
@@ -127,7 +252,7 @@ def judge(kind, *, roll=0.5, since_photo=None, since_chat=None, since_social=Non
           daily_photo=0, daily_chat=0, daily_social=0,
           max_photo=10, max_chat=3, max_social=1,
           since_his_msg=None, quiet=False, sleeping=False, energy=0.6,
-          photo_prob=0.28, threshold=0.5) -> dict:
+          photo_prob=0.28, threshold=0.5, inner=None) -> dict:
     """机会产生之后：结合当下状态判「值不值得做」。返回 ``{act, score, why}``。
 
     参数全部由调用方给（都是现成的数字/布尔），这里不读时钟、不读配置。
@@ -150,7 +275,7 @@ def judge(kind, *, roll=0.5, since_photo=None, since_chat=None, since_social=Non
             return {"act": False, "score": 0.0, "why": "今天照片额度用完"}
         if since_his_msg is not None and float(since_his_msg) < 120:
             return {"act": False, "score": 0.0, "why": "他刚说完，先接话"}
-        score = 0.55 + 0.30 * (energy - 0.5)
+        score = _clamp(0.55 + 0.30 * (energy - 0.5) + _inner_bonus(inner, KIND_PHOTO))
         act = score >= threshold and float(roll) < float(photo_prob)
         return {"act": act, "score": round(score, 3),
                 "why": "想拍一张" if act else "这轮没拍"}
@@ -162,9 +287,9 @@ def judge(kind, *, roll=0.5, since_photo=None, since_chat=None, since_social=Non
             return {"act": False, "score": 0.0, "why": "今天主动次数够了"}
         if since_his_msg is not None and float(since_his_msg) < 120:
             return {"act": False, "score": 0.0, "why": "他正在说话，不用另起话头"}
-        score = 0.55 + 0.35 * (energy - 0.5)
+        score = _clamp(0.55 + 0.35 * (energy - 0.5) + _inner_bonus(inner, KIND_CHAT))
         if since_his_msg is not None and float(since_his_msg) < 3600:
-            score += 0.15
+            score = _clamp(score + 0.15)
         act = score >= threshold and float(roll) < min(0.9, score)
         return {"act": act, "score": round(score, 3),
                 "why": "想跟他说句话" if act else "这轮没开口"}
@@ -174,7 +299,7 @@ def judge(kind, *, roll=0.5, since_photo=None, since_chat=None, since_social=Non
             return {"act": False, "score": 0.0, "why": "刚发过说说"}
         if int(daily_social or 0) >= int(max_social or 0):
             return {"act": False, "score": 0.0, "why": "今天说说到顶了"}
-        score = 0.50 + 0.25 * (energy - 0.5)
+        score = _clamp(0.50 + 0.25 * (energy - 0.5) + _inner_bonus(inner, KIND_SOCIAL))
         act = score >= threshold and float(roll) < min(0.8, score)
         return {"act": act, "score": round(score, 3),
                 "why": "想发条说说" if act else "这轮没发"}
@@ -187,4 +312,5 @@ __all__ = [
     "BASE_WEIGHTS", "ZONE_WEIGHTS", "MEAN_FACTOR",
     "PHOTO_GAP", "CHAT_GAP", "SOCIAL_GAP",
     "weights_for", "mean_minutes", "pick_kind", "gap_seconds", "judge",
+    "inner_state_modifier", "drive_axes",
 ]

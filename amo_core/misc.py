@@ -540,6 +540,15 @@ class MiscMixin:
             return {}
         payload = payload if isinstance(payload, dict) else {}
         severity = payload.get("severity")
+        # 2026-12-04：心流不再是状态源。同一个事件先翻译成评价喂心相，
+        # 再让旧引擎记账（voice_urge / 面板旧读数还在读它）。
+        try:
+            mental = getattr(getattr(self, "state", None), "mental", None)
+            ms = mental() if callable(mental) else None
+            if ms is not None:
+                ms.apply_heartflow(name, severity=severity)
+        except Exception as exc:
+            logger.debug("[amo] 心相事件 %s 失败: %s" % (name, exc))
         try:
             return self.feelings.apply(name, severity=severity)
         except Exception as exc:
@@ -835,6 +844,13 @@ class MiscMixin:
         """挂载/终端把「发生了什么」丢进来；加减表在 heartflow.py 里，这里不写业务判断。"""
         if getattr(self, "feelings", None) is None:
             return
+        try:
+            mental = getattr(getattr(self, "state", None), "mental", None)
+            ms = mental() if callable(mental) else None
+            if ms is not None:
+                ms.apply_heartflow(event)
+        except Exception as exc:
+            logger.debug("[amo] 心相事件失败(%s): %s" % (event, exc))
         try:
             self.feelings.apply(event, extra)
         except Exception as exc:

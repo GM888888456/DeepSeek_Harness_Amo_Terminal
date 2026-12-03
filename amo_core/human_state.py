@@ -119,7 +119,19 @@ class HumanState:
         return getattr(self.p, "feelings", None)
 
     def feel_snapshot(self) -> dict:
-        """七情六欲此刻的读数 + 此刻的常态 ``base``。这是她唯一的心情。"""
+        """此刻的心情读数（``base`` = 34 的旧刻度，50 = 平常）。
+
+        2026-12-04：心相（九维）是唯一真源，这里的读数是从它派生出来的镜像；
+        只有心相还没建起来（老库首启 / 模块缺失）时才回退旧引擎。
+        注意：不能调 ``self.mental()``——``mental()`` 首建时会用本方法做迁移，
+        会绕成递归；这里只看 ``_mental`` 有没有已经建好。
+        """
+        ms = getattr(self, "_mental", None)
+        if ms is not None:
+            try:
+                return ms.legacy_values()
+            except Exception as exc:
+                logger.debug("[amo] 心相读数投影失败: %s" % exc)
         engine = self.feelings_obj()
         if engine is None:
             return {}
@@ -149,10 +161,14 @@ class HumanState:
         except (TypeError, ValueError):
             factor = 1.0
         scaled = {dim: value * factor for dim, value in steps.items()}
-        try:
-            self._mental_bump(scaled)
-        except Exception as exc:
-            logger.debug("[amo] 心相事件跳过: %s" % exc)
+        # 2026-12-04：唯一真源在 mental_state（九维）。这里只把「七情六欲的增量」
+        # 交给评价层换算一次；旧引擎在同一条链里只作为对外读数（见 feel_snapshot）。
+        ms = self.mental()
+        if ms is not None:
+            try:
+                ms.apply_legacy(scaled)
+            except Exception as exc:
+                logger.debug("[amo] 心相事件跳过: %s" % exc)
         engine = self.feelings_obj()
         if engine is None:
             return {}
@@ -162,64 +178,9 @@ class HumanState:
             logger.debug("[amo] 心流写入失败: %s" % exc)
             return {}
 
-    #: 七情六欲的增量（0~100 刻度）→ 心相连续量（0~1 刻度）的换算。
-    #: 1/100：一次典型事件（喜 +6×权重1.8）大约推动 0.1，不至于一句话顶满。
-    MENTAL_STEP_SCALE = 1.0 / 55.0
-    #: 单次事件对单个连续量的最大改变（防止极端台词把状态一次拉爆）
-    MENTAL_STEP_CAP = 0.30
-
-    def _mental_bump(self, steps):
-        """把七情六欲的增量翻译成心相的连续量变化。
-
-        映射只做「同一件事在另一套坐标里的投影」，不引入新语义：
-        喜→愉悦、怒/惧→压力、哀→愉悦↓、爱/欲→依恋、饿→饥饿、精力→精力。
-        """
-        ms = self.mental()
-        if ms is None or not steps:
-            return None
-
-        def get(key):
-            try:
-                return float(steps.get(key, 0.0) or 0.0)
-            except (TypeError, ValueError):
-                return 0.0
-
-        ms.tick()
-        k = self.MENTAL_STEP_SCALE
-
-        def push(name, delta):
-            if delta:
-                step = max(-self.MENTAL_STEP_CAP, min(self.MENTAL_STEP_CAP, delta * k))
-                ms.bump_axis(name, step)
-
-        push("valence",
-             get("joy") + get("surprise") * 0.3
-             - get("sadness") * 0.9 - get("anger") * 0.7 - get("fear") * 0.6)
-        push("stress", get("anger") * 0.8 + get("fear") * 0.7 + get("sadness") * 0.4)
-        push("arousal", get("surprise") * 0.5 + get("anger") * 0.3)
-        push("attachment",
-             get("love") * 0.7 + get("desire_body") * 0.4
-             + get("desire_mind") * 0.35 + get("desire_ear") * 0.3)
-        push("hunger", get("hunger") * 0.6)
-        push("energy", get("energy") * 0.6)
-
-        # 六欲 → 驱动力：只在真的有增量时推，避免把底噪越堆越高
-        for dim, drive, gain in (
-            ("desire_eye", "curiosity", 0.5),
-            ("desire_tongue", "acquisition", 0.5),
-            ("desire_body", "proximity", 0.6),
-            ("desire_mind", "expression", 0.6),
-            ("desire_ear", "security", 0.5),
-        ):
-            delta = get(dim)
-            if delta:
-                step = max(-self.MENTAL_STEP_CAP, min(self.MENTAL_STEP_CAP, delta * gain * k))
-                ms.bump_drive(drive, step)
-
-        # 保存策略在 MentalState 内部：重大变化立即、普通变化 60s 节流
-        ms.evaluate_state()
-        ms.maybe_save()
-        return ms
+    # 2026-12-04：_mental_bump 已删除。七情六欲增量的换算搬到
+    # amo_core/inner_state_transition.py（appraise_legacy），只走评价层一条路；
+    # 以前这里和 IMPACTS 各算一次，同一个事件会被记两遍。
 
     #: 这个人能搅动她多少：越亲近/越对立越大，陌生人几乎不动。
     RELATION_FEEL_WEIGHT = {
@@ -347,10 +308,24 @@ class HumanState:
             return {}
 
     def mental_text(self, feel=None):
-        """给提示词的一两行结论（context.py 的【心情】行）。"""
+        """给提示词的唯一情绪块（``[INNER_STATE]``，由 inner_state_compiler 生成）。
+
+        这里不再让模型看到七八个数字或几套重复描述：状态、关系、驱动力、
+        生理都只在这一块里说一遍。编译器不可用时退回旧的一行摘要。
+        """
         ms = self.mental_tick(feel)
         if ms is None:
             return ""
+        try:
+            try:
+                from .inner_state_compiler import compile_block
+            except ImportError:
+                from inner_state_compiler import compile_block  # type: ignore
+            text = compile_block(ms, now=ms._now())
+            if text:
+                return text
+        except Exception as exc:
+            logger.debug("[amo] 内在状态编译失败: %s" % exc)
         try:
             return ms.summary()
         except Exception:
