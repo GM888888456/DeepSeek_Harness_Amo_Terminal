@@ -344,6 +344,18 @@ class WiringTest(unittest.TestCase):
         self.assertFalse(behavior["proactive"])
         self.assertFalse(behavior["available"])
 
+    def test_ambient_group_message_is_not_addressed(self):
+        plugin = FakePlugin()
+        wiring.setup(plugin)
+        event = FakeEvent()
+        event.is_private_chat = lambda: False
+        plugin._is_talking_to_me = lambda e: False
+        wiring.note_user(plugin, event, "1")
+        room = wiring.engine_of(plugin).state.conversation["rooms"][FakeEvent.unified_msg_origin]
+        self.assertFalse(room["addressed"])
+        # 无关群聊：房间有记录，但不该算「他正在跟我说话」
+        self.assertFalse(wiring.busy(plugin)["live"])
+
     def test_prompt_note_only_when_diverging(self):
         plugin = FakePlugin()
         wiring.setup(plugin)

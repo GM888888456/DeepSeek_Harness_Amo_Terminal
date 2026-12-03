@@ -255,14 +255,18 @@ def note_user(plugin, event, text) -> None:
         refresh_signals(plugin, snap=snap)
     except Exception:
         pass
-    # 观察（不执行）：这条消息在裁决器眼里是什么——对话/延续谁赢，留证据给日志和面板
+    # 观察（不执行）：这条消息在裁决器眼里是什么——对话/延续谁赢，留证据给日志和面板。
+    # 注意 reply 只在「真的是跟她说话」时才有：群里的无关闲聊不该有第 1 层机会。
     try:
-        items = [providers.reply(umo=umo, uid=uid)]
+        items = []
+        if addressed:
+            items.append(providers.reply(umo=umo, uid=uid))
         info = conversation_domain.live(engine.state.conversation, umo, _now(), window=180.0)
         if info.get("status") in transition.LIVE:
             items.append(providers.continuation(umo=umo, uid=uid))
-        decision = adjudicate(plugin, items)
-        logger.debug("[amo] 对话裁决：%s" % decision.explain())
+        if items:
+            decision = adjudicate(plugin, items)
+            logger.debug("[amo] 对话裁决：%s" % decision.explain())
     except Exception as exc:
         logger.debug("[amo] 对话裁决失败: %s" % exc)
 
