@@ -431,6 +431,9 @@ class MentalState:
                 if not meta.get("migrated_from_legacy"):
                     meta["migrated_from_legacy"] = "stored"
                 self._dirty = True
+            elif stored_version < SCHEMA_VERSION:
+                # 结构升级（v2 → v3）本身也要落库，否则每次启动都重新投影一遍
+                self._dirty = True
         self._sanitize()
         meta = self.data.get("meta") or {}
         try:
