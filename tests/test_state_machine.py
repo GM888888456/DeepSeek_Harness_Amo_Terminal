@@ -82,6 +82,18 @@ class ConversationBusyTest(unittest.TestCase):
         self.assertEqual(C.status_of(C.room(self.conv, UMO), T0 + 6), transition.ACTIVE)
         self.assertTrue(C.busy(self.conv, T0 + 100)["live"])
 
+    def test_ambient_group_does_not_block(self):
+        C.note_user(self.conv, "aiocqhttp:GroupMessage:1", now=T0, uid="77",
+                    text="今天好热", addressed=False, group=True)
+        self.assertFalse(C.busy(self.conv, T0 + 30)["live"])
+        # 她真的在群里接过话，这一段就算「在聊」
+        C.note_bot(self.conv, "aiocqhttp:GroupMessage:1", now=T0 + 40, text="是啊")
+        self.assertTrue(C.busy(self.conv, T0 + 60)["live"])
+
+    def test_private_room_is_always_directed(self):
+        C.note_user(self.conv, UMO, now=T0, uid="42", text="在吗")
+        self.assertTrue(C.busy(self.conv, T0 + 10)["live"])
+
     def test_prune_keeps_newest(self):
         for i in range(30):
             C.note_user(self.conv, "room:%d" % i, now=T0 + i, text="在吗")

@@ -155,17 +155,28 @@ def note_bot(conv, umo, *, now, text="") -> dict:
 
 
 def live(conv, umo, now, *, window: float = 180.0) -> dict:
-    """这个会话现在是不是「正在聊」。返回 ``{live, status, age, umo}``。"""
+    """这个会话现在是不是「正在聊」。返回 ``{live, status, age, umo, directed}``。
+
+    ``directed`` 才是「他是不是在跟我说话」：私聊永远算；群里只有 @/点名/回她，
+    或者她刚在那个群开过口，才算。群里别人之间的闲聊不该压住她的主动行为——
+    不然她会被一场跟她无关的群聊按死十分钟。
+    """
     item = room(conv, umo)
     status = status_of(item, now)
-    last = max(_f(item.get("last_user_at")), _f(item.get("last_bot_at")))
+    last_user = _f(item.get("last_user_at"))
+    last_bot = _f(item.get("last_bot_at"))
+    last = max(last_user, last_bot)
     age = (_f(now) - last) if last else 1e9
+    group = bool(item.get("group"))
+    spoke_recently = bool(last_bot) and (_f(now) - last_bot) <= max(float(window), ACTIVE_TTL)
+    directed = (not group) or bool(item.get("addressed")) or spoke_recently
     return {
         "live": status in transition.LIVE or status == transition.CLOSING,
         "status": status,
         "age": age,
         "umo": str(umo or ""),
         "addressed": bool(item.get("addressed")),
+        "directed": bool(directed),
     }
 
 
@@ -182,6 +193,8 @@ def busy(conv, now, *, window: float = 600.0) -> dict:
         if info["age"] > float(window or 0):
             continue
         if info["status"] not in transition.LIVE and info["status"] != transition.CLOSING:
+            continue
+        if not info.get("directed", True):
             continue
         if best is None or info["age"] < best["age"]:
             best = info
