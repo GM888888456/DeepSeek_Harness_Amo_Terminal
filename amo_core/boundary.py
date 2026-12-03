@@ -59,15 +59,41 @@ def mentions_intimate(text: str) -> bool:
     return bool(_WORD_RE.search(str(text or "")))
 
 
+#: 2026-12-03：这一层是给「叫对方老公」兜底的，不是把所有「老公」都抹成「你」。
+#: 词前面是「我/俺/咱/你/您/他/她(+的/家)」时，是偏正结构，说的是她自己的（或别人的）
+#: 那个人，不是在叫当前说话的人 —— 整词保留。现场：别学我老公说话 → 别学我你说话。
+_POSSESSIVE_BEFORE = ("我", "俺", "咱", "你", "您", "他", "她")
+#: 「叫我老公」「喊我老公」里的「我」是宾语，是越界请求，不算偏正结构。
+_ASK_VERB_BEFORE = ("叫", "喊", "称", "唤")
+
+
+def _is_possessive(body: str, start: int) -> bool:
+    """这个词是不是「我/你/他(+的/家)+称呼」——偏正结构，不是在叫对方。"""
+    j = start
+    while j > 0 and body[j - 1] in "的家":
+        j -= 1
+    if j == 0 or body[j - 1] not in _POSSESSIVE_BEFORE:
+        return False
+    return not (j >= 2 and body[j - 2] in _ASK_VERB_BEFORE)
+
+
 def scrub_intimate(text: str) -> tuple:
-    """把非恋人回复里的亲密称呼换成「你」；返回 (新文本, 命中的词)。"""
+    """把非恋人回复里的亲密称呼换成「你」；返回 (新文本, 命中的词)。
+
+    只处理「叫对方」那种用法；「我老公」「你老公」这类偏正结构原样留着（2026-12-03）。
+    """
     body = str(text or "")
     hits = []
 
     def _repl(match):
         word = match.group(0)
+        if _is_possessive(body, match.start()):
+            return word
         if word not in hits:
             hits.append(word)
+        # 「叫我老公」→「叫我」，不留「叫我你」这种半截话。
+        if match.start() and body[match.start() - 1] in "我他她":
+            return ""
         return "你"
 
     fixed = _WORD_RE.sub(_repl, body)
