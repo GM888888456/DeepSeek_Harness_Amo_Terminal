@@ -215,6 +215,31 @@ class WorldDomainTest(unittest.TestCase):
         self.assertEqual(act["expected"]["label"], "睡觉")
         self.assertEqual(act["actual"]["label"], "在跟他聊天")
 
+    def test_awake_past_sleep_schedule(self):
+        # 日程说睡觉，人其实醒着（熬夜）：actual 必须是「还没睡」，不是「睡觉」
+        act = AmoState().activity
+        snap = {"activity": {"activity": "睡觉", "category": "sleep", "confidence": 0.6,
+                             "behavior": {"available": False, "proactive": False}}}
+        A.sync(act, snap, T0, asleep=False)
+        self.assertEqual(act["expected"]["label"], "睡觉")
+        self.assertEqual(act["actual"]["label"], "还没睡")
+        self.assertEqual(act["source"], "sleep_cycle")
+        self.assertEqual(act["divergence"], {"expected": "sleep", "actual": "awake"})
+
+    def test_asleep_while_schedule_says_work(self):
+        act = AmoState().activity
+        snap = {"activity": {"activity": "上班", "category": "work", "confidence": 0.8,
+                             "behavior": {"available": True}}}
+        A.sync(act, snap, T0, asleep=True)
+        self.assertEqual(act["actual"]["label"], "在睡觉")
+        self.assertEqual(act["divergence"]["actual"], "sleep")
+
+    def test_conversation_beats_everything(self):
+        act = AmoState().activity
+        snap = {"activity": {"activity": "睡觉", "category": "sleep", "behavior": {}}}
+        A.sync(act, snap, T0, "flowing", asleep=True)
+        self.assertEqual(act["actual"]["label"], "在跟他聊天")
+
     def test_sleep_event_without_umo_keeps_rooms_clean(self):
         eng = StateEngine(AmoState(), clock=lambda: T0)
         eng.sleep(True)

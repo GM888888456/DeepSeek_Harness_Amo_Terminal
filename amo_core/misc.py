@@ -934,7 +934,21 @@ class MiscMixin:
         self._last_affect[key] = (now_ts(), "你主动发起聊天，语气自然亲昵")
 
     def _recent_bot_initiated(self, umo, seconds=3600):
-        return now_ts() - to_float(getattr(self, "_bot_initiated", {}).get(str(umo), 0), 0) < seconds
+        """最近有没有主动找过这个会话。
+
+        2026-12-04：内存表重启就清空，行为记忆（amo_state）是落盘的。
+        同一个问题只认一个真源：内存先看（快），再看行为记忆（准）。
+        """
+        if now_ts() - to_float(getattr(self, "_bot_initiated", {}).get(str(umo), 0), 0) < seconds:
+            return True
+        try:
+            try:
+                from . import state_wiring as _sw_recent
+            except ImportError:
+                from amo_core import state_wiring as _sw_recent  # type: ignore
+            return bool(_sw_recent.recent_action_for(self, umo, seconds=seconds))
+        except Exception:
+            return False
 
     def _should_disturb(self, snap, umo, uid, text="", group=False):
         if not self.cfg_bool("disturb_reply_enabled", True):

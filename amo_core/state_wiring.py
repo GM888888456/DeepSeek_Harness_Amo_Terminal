@@ -104,11 +104,16 @@ def refresh_signals(plugin, snap=None) -> dict:
         except Exception:
             asleep = False
     conv = conversation_domain.busy(engine.state.conversation, _now())
+    # 时机按「她实际的现在」算，不按日程的期望：日程说睡觉但人醒着，category 就是 awake
+    category = str(activity.get("category") or "")
+    actual = engine.state.activity.get("actual") or {}
+    if actual.get("source") in ("sleep_cycle", "conversation"):
+        category = str(actual.get("kind") or category)
     sig = signals_mod.compute(
         inner=inner, voice_urge=urge,
         physiology=snap.get("physiology") or {},
         conversation=conv,
-        category=str(activity.get("category") or ""),
+        category=category,
         behavior=behavior if isinstance(behavior, dict) else {},
         quiet=quiet, asleep=asleep, now=_now(),
     )
@@ -179,8 +184,13 @@ def sync_world(plugin, *, force: bool = False) -> None:
         snap = state.snapshot()
     except Exception:
         snap = None
+    try:
+        asleep_now = bool(plugin._sleeping_now())
+    except Exception:
+        asleep_now = None
     if isinstance(snap, dict) and snap:
-        engine.emit(SCENE_CHANGED, snap=snap)
+        # asleep 一起灌进去：activity 的 actual 要用它（日程说睡、人醒着 → actual=醒着）
+        engine.emit(SCENE_CHANGED, snap=snap, asleep=asleep_now)
     inner = {}
     try:
         inner = plugin._inner_state() or {}
@@ -190,10 +200,6 @@ def sync_world(plugin, *, force: bool = False) -> None:
         engine.emit(EMOTION_CHANGED, inner=inner, mood=str(getattr(state, "mood", "") or ""))
     # 睡着 / 醒来：以前只有「他让我去睡」和早上自然醒才写事件，晚上自动入睡
     # 永远不记，状态树里的 asleep 一直是 None。每 30 秒对一次账。
-    try:
-        asleep_now = bool(plugin._sleeping_now())
-    except Exception:
-        asleep_now = None
     if asleep_now is not None:
         prev = (engine.state.behavior or {}).get("asleep")
         # 第一次对账（prev 是 None）也写一次：状态树里不许出现「不知道睡没睡」
@@ -324,6 +330,26 @@ def record_action(plugin, kind, *, umo="", ok=True, meta=None) -> None:
 # 读取 / 裁决
 # ---------------------------------------------------------------------------
 
+def recent_action_for(plugin, umo, *, seconds: float = 3600.0) -> bool:
+    """这个会话最近有没有发生「她主动做的事」（行为记忆里按 umo 查）。"""
+    engine = engine_of(plugin)
+    if engine is None:
+        return False
+    now = _now()
+    try:
+        for item in BehaviorMemory(engine.state.behavior, clock=time.time).recent(20):
+            if str(item.get("umo") or "") != str(umo or ""):
+                continue
+            try:
+                if now - float(item.get("at") or 0) < float(seconds or 0):
+                    return True
+            except (TypeError, ValueError):
+                continue
+    except Exception:
+        return False
+    return False
+
+
 def busy(plugin, umo="", *, window: float | None = None) -> dict:
     engine = engine_of(plugin)
     if engine is None:
@@ -351,6 +377,31 @@ def opportunity(kind, *, score=0.6, source="", umo="", uid="", reason="",
         payload=dict(payload or {}), created_at=now,
         expires_at=(now + float(expires_in)) if expires_in else 0.0,
     )
+
+
+def effective_behavior(plugin, snap=None) -> dict:
+    """这一格「允不允许被打扰」：以实际状态修正日程的期望。
+
+    她在睡觉 → 日程说上班也按睡觉算；她醒着而日程说睡觉（熬夜/午睡提前醒）→
+    按休息算。铁律是 actual > expected。
+    """
+    activity = (snap or {}).get("activity") or {}
+    behavior = dict(activity.get("behavior") or {})
+    engine = engine_of(plugin)
+    asleep = None
+    if engine is not None:
+        asleep = (engine.state.behavior or {}).get("asleep")
+    if asleep is None:
+        try:
+            asleep = bool(plugin._sleeping_now())
+        except Exception:
+            asleep = None
+    category = str(activity.get("category") or "")
+    if asleep is True and category != "sleep":
+        return {"available": False, "proactive": False, "photo": False, "social": False}
+    if asleep is False and category == "sleep":
+        return {"available": True, "proactive": True, "photo": True, "social": True}
+    return behavior
 
 
 def ritual_opportunity(kind, **kwargs) -> Opportunity:
@@ -406,6 +457,8 @@ def snapshot(plugin, umo="") -> dict:
 
 
 __all__ = ["setup", "sync_world", "note_user", "note_bot", "sleep_changed", "signals",
+           "recent_action_for",
+           "effective_behavior",
            "refresh_signals", "ritual_opportunity", "proactive_opportunity",
            "scene_opportunity", "start_action",
            "record_action", "busy", "busy_reason", "opportunity", "adjudicate",

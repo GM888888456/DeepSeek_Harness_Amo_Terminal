@@ -324,6 +324,31 @@ class WiringTest(unittest.TestCase):
         wiring.sync_world(plugin, force=True)
         self.assertFalse(bool(wiring.engine_of(plugin).state.behavior["asleep"]))
 
+    def test_effective_behavior_uses_actual_sleep(self):
+        plugin = FakePlugin()
+        wiring.setup(plugin)
+        snap = plugin.state.snapshot()
+        # 日程说睡觉、行为全 False，但她醒着 → 按休息算
+        snap["activity"]["category"] = "sleep"
+        snap["activity"]["behavior"] = {"available": False, "proactive": False,
+                                        "photo": False, "social": False}
+        plugin._sleeping_now = lambda: False
+        behavior = wiring.effective_behavior(plugin, snap)
+        self.assertTrue(behavior["proactive"])
+        # 她真睡着了 → 反过来，日程说上班也不许打扰
+        plugin._sleeping_now = lambda: True
+        wiring.sync_world(plugin, force=True)
+        snap["activity"]["category"] = "work"
+        snap["activity"]["behavior"] = {"available": True, "proactive": True}
+        behavior = wiring.effective_behavior(plugin, snap)
+        self.assertFalse(behavior["proactive"])
+        self.assertFalse(behavior["available"])
+
+    def test_recent_action_for_umos(self):
+        wiring.record_action(self.plugin, "proactive", umo=UMO, ok=True)
+        self.assertTrue(wiring.recent_action_for(self.plugin, UMO, seconds=3600))
+        self.assertFalse(wiring.recent_action_for(self.plugin, "qq:other", seconds=3600))
+
     def test_setup_computes_signals(self):
         sig = wiring.signals(self.plugin)
         self.assertIn("willingness", sig)

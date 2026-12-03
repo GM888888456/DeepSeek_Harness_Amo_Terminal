@@ -84,7 +84,7 @@ def reduce(state, event, *, clock=None) -> list[E.Event]:
         if isinstance(snap, dict) and snap:
             world_domain.sync(state.world, snap, now)
             status = conversation_domain.busy(state.conversation, now, window=600).get("status") or ""
-            activity_domain.sync(state.activity, snap, now, status)
+            activity_domain.sync(state.activity, snap, now, status, asleep=event.get("asleep"))
 
     elif kind == E.EMOTION_CHANGED:
         emotion_domain.sync(state.emotion, event.get("inner") or {},

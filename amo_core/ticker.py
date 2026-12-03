@@ -1701,7 +1701,7 @@ class TickerMixin:
             _dec = _sw_op.adjudicate(self, [_sw_op.scene_opportunity(
                 kind, stage=stage,
             )], asleep=self._sleeping_now(),
-                behavior=(stage.get("behavior") or {}))
+                behavior=_sw_op.effective_behavior(self))
             _allow = bool(_dec.ok)
             if not _allow:
                 _why = _dec.explain()
@@ -1848,11 +1848,16 @@ class TickerMixin:
                 # 只保留「不能打扰」的硬边界：夜里、她在睡、上次还没回。
                 if quiet:
                     continue
-                if category == "sleep":
+                # 日程说睡觉、人其实醒着（熬夜）→ 别把她按死在「睡觉」里
+                if category == "sleep" and self._sleeping_now():
                     continue
                 # 2026-12-04：这一格「适不适合主动找人」由日程说了算（睡觉/上班/路上不打扰）
                 if self.cfg_bool("proactive_follow_behavior", True):
-                    _behavior = (snap.get("activity") or {}).get("behavior") or {}
+                    _behavior = {}
+                    try:
+                        _behavior = _sw_pa.effective_behavior(self, snap) or {}
+                    except Exception:
+                        _behavior = (snap.get("activity") or {}).get("behavior") or {}
                     if isinstance(_behavior, dict) and not _behavior.get("proactive", True):
                         logger.debug("[amo] 这一格不主动找人（%s）：%s"
                                      % (category or "?", profile.get("name") or profile.get("uid")))
@@ -1891,7 +1896,7 @@ class TickerMixin:
                         umo=target_umo, uid=uid, willingness=_willing,
                         energy=_sig.get("energy"),
                     )], quiet=quiet, asleep=self._sleeping_now(),
-                        behavior=(snap.get("activity") or {}).get("behavior"))
+                        behavior=_behavior if isinstance(_behavior, dict) else None)
                     if not _dec.ok:
                         logger.debug("[amo] 主动消息不发：%s" % _dec.explain())
                         continue
