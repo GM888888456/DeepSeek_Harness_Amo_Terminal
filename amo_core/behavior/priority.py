@@ -71,6 +71,17 @@ EXTERNAL_COOLDOWNS = {
     "social": "social_scheduler 自己的每日额度",
 }
 
+#: 旧计时器 → 现在归谁管（P7 收尾清单，2026-12-04）
+LEGACY_TIMERS = {
+    "_last_ritual（60 秒）": "循环节流，不是冷却；留在 _maybe_rituals",
+    "greeting_last:<uid>（kv）": "跨平台问候去重；auto 模式下仪式不发，实际只在 schedule 模式生效",
+    "_recent_bot_initiated（内存 1h）": "内存快路径 + 行为记忆 recent_action_for（落盘）",
+    "_proactive_last / _last_proactive_activity": "已被 BehaviorMemory.proactive(3600) 覆盖",
+    "_pending_* / _depressed": "主动追问的社交语义复杂，仍用自己的 kv（待收）",
+    "auto_food_ts / auto_drink_ts": "吃喝兜底自己的 2 小时间隔，与社交行为无关",
+    "image_share_last / _image_share_quota": "照片额度归执行侧（EXTERNAL_COOLDOWNS）",
+}
+
 #: 同一种动作在这么短时间内重复，算「复读」
 REPEAT_WINDOW = 1800.0
 

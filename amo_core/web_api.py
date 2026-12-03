@@ -586,6 +586,8 @@ class WebApiMixin:
             _bus = getattr(self, "amo_opportunities", None)
             if _bus is not None:
                 now["decision"] = (_bus.history or [{}])[-1]
+            # 被对话挡下、等会儿再做的一次性机会（天气/纪念日）
+            now["deferred"] = _sw_now.pending(self)
         except Exception:
             now["state"] = {}
         return {"code": 0, "data": {"edges": edges, "persons": persons,

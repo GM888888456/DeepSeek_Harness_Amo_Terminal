@@ -22,6 +22,7 @@ except Exception:  # pragma: no cover
     logger = logging.getLogger("amo.state")
 
 from .behavior import BehaviorMemory, Opportunity, OpportunityBus, judge
+from .behavior import deferred as deferred_mod
 from .behavior import providers, signals as signals_mod
 from .state import Event, StateEngine, StateStore
 from .state import transition
@@ -383,6 +384,63 @@ def opportunity(kind, *, score=0.6, source="", umo="", uid="", reason="",
     )
 
 
+def defer(plugin, opp, *, reason="", ttl=None) -> dict | None:
+    """把一次性机会记进队列（对话结束后再问一次），而不是丢掉。"""
+    engine = engine_of(plugin)
+    if engine is None or not isinstance(opp, Opportunity):
+        return None
+    try:
+        entry = deferred_mod.add(engine.state.behavior, opp, now=_now(),
+                                 ttl=ttl, reason=reason)
+        if engine.store is not None:
+            engine.store.mark_dirty()
+        logger.debug("[amo] 机会先记下（%s）：%s -> %s"
+                     % (reason or "稍后", opp.kind, opp.umo or opp.uid or "-"))
+        return entry
+    except Exception as exc:
+        logger.debug("[amo] 机会入队失败: %s" % exc)
+        return None
+
+
+def pending(plugin) -> list:
+    engine = engine_of(plugin)
+    if engine is None:
+        return []
+    try:
+        return list(deferred_mod.active(engine.state.behavior, _now()))
+    except Exception:
+        return []
+
+
+def drop_pending(plugin, key) -> bool:
+    engine = engine_of(plugin)
+    if engine is None:
+        return False
+    try:
+        ok = deferred_mod.drop(engine.state.behavior, key)
+        if ok and engine.store is not None:
+            engine.store.mark_dirty()
+        return ok
+    except Exception:
+        return False
+
+
+def opportunity_from_entry(entry) -> Opportunity | None:
+    """队列条目 → 机会（重试时用同一个 key，免得重复入队）。"""
+    if not isinstance(entry, dict):
+        return None
+    try:
+        return Opportunity(str(entry.get("kind") or ""),
+                           score=float(entry.get("score") or 0.6),
+                           source="deferred", reason=str(entry.get("reason") or ""),
+                           umo=str(entry.get("umo") or ""), uid=str(entry.get("uid") or ""),
+                           payload=dict(entry.get("payload") or {}),
+                           created_at=float(entry.get("at") or 0.0),
+                           key=str(entry.get("key") or ""))
+    except Exception:
+        return None
+
+
 def prompt_note(plugin) -> str:
     """actual 和日程对不上时，给模型一句实话。
 
@@ -481,6 +539,7 @@ def snapshot(plugin, umo="") -> dict:
 
 
 __all__ = ["setup", "sync_world", "note_user", "note_bot", "sleep_changed", "signals",
+           "defer", "pending", "drop_pending", "opportunity_from_entry",
            "prompt_note",
            "recent_action_for",
            "effective_behavior",

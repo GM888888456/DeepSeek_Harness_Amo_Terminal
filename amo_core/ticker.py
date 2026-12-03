@@ -700,6 +700,10 @@ class TickerMixin:
         if now_ts() - to_float(getattr(self, "_last_night_close", 0), 0) > 180:
             self._last_night_close = now_ts()
             self._spawn(self._maybe_night_close())
+        # 2026-12-04：被对话挡下的一次性机会（天气/纪念日），每 60 秒重试一次
+        if now_ts() - to_float(getattr(self, "_last_deferred_tick", 0), 0) > 60:
+            self._last_deferred_tick = now_ts()
+            self._spawn(self._deferred_tick())
         if now_ts() - to_float(getattr(self, "_last_office_tick", 0), 0) > 600:
             self._last_office_tick = now_ts()
             self._spawn(self._auto_office_tick())
@@ -1406,6 +1410,23 @@ class TickerMixin:
             logger.debug("[amo] 天气提醒：没有可发送的会话")
             return
         text = await self._weather_alert_text(umos[0], items[1], text)
+        # 2026-12-04：他正在跟她聊天 → 先记下，等这段对话过去再发（不是丢掉）
+        try:
+            try:
+                from . import state_wiring as _sw_w
+            except ImportError:
+                from amo_core import state_wiring as _sw_w  # type: ignore
+            _why = _sw_w.busy_reason(self)
+            if _why:
+                _sw_w.defer(self, _sw_w.opportunity(
+                    "weather_alert", score=0.8, source="weather",
+                    umo=str(umos[0]), reason=_why,
+                    payload={"text": text, "umos": list(umos)},
+                ), reason=_why)
+                logger.debug("[amo] 天气提醒先记下：%s" % _why)
+                return
+        except Exception as _w_exc:
+            logger.debug("[amo] 天气提醒延迟失败（照常发）: %s" % _w_exc)
         # 一个一个平台试：某个平台的会话失效时换下一个，而不是整天发不出去
         sent_umo = ""
         for umo in umos:
@@ -1421,6 +1442,63 @@ class TickerMixin:
             # 所有平台都失败：清掉 checked 让下一轮重试（原来也是每轮重试）。
             self.db.kv_set("weather_alert_checked", "")
             logger.warning("[amo] 天气提醒所有平台都失败: %s" % umos)
+
+    async def _deferred_tick(self) -> None:
+        """被对话挡下的一次性机会：每 60 秒问一次「现在能做了吗」。
+
+        只有「错过就没了」的机会才在这里（天气预警、纪念日）。主动/拍照/说说是
+        反复产生的，不排队。
+        """
+        try:
+            try:
+                from . import state_wiring as _sw_d
+            except ImportError:
+                from amo_core import state_wiring as _sw_d  # type: ignore
+            items = _sw_d.pending(self)
+        except Exception:
+            return
+        if not items:
+            return
+        try:
+            if _sw_d.busy_reason(self):
+                return
+        except Exception:
+            pass
+        for entry in items[:2]:
+            kind = str(entry.get("kind") or "")
+            payload = entry.get("payload") if isinstance(entry.get("payload"), dict) else {}
+            ok = False
+            try:
+                if kind == "weather_alert":
+                    text = str(payload.get("text") or "")
+                    for umo in (payload.get("umos") or []):
+                        if text and await self._send_to_umo(umo, text):
+                            ok = True
+                            break
+                    if ok:
+                        try:
+                            self.db.kv_set("weather_alert_sent", today_str())
+                            self.db.kv_set("weather_alert_open", today_str())
+                        except Exception:
+                            pass
+                elif kind == "anniversary":
+                    text = str(payload.get("text") or "")
+                    umo = str(entry.get("umo") or "")
+                    if text and umo and await self._send_to_umo(umo, text):
+                        ok = True
+                        try:
+                            self.db.kv_set("anniv_sent:" + str(payload.get("date") or today_str()), True)
+                        except Exception:
+                            pass
+                else:
+                    logger.debug("[amo] 延迟机会没有执行器，丢弃：%s" % kind)
+            except Exception as exc:
+                logger.debug("[amo] 延迟机会执行失败（%s）: %s" % (kind, exc))
+            try:
+                _sw_d.drop_pending(self, str(entry.get("key") or ""))
+            except Exception:
+                pass
+            logger.debug("[amo] 延迟机会：%s %s" % (kind, "已发送" if ok else "放弃"))
 
     async def _anniversary_maybe_send(self):
         """纪念日当天主动发一句（预设台词，一天一次，不调模型）。"""
@@ -1462,6 +1540,23 @@ class TickerMixin:
         text = str(mark.get("line") or "").strip()
         if not text or not umo:
             return
+        # 2026-12-04：他正在说话 → 先记下，等聊完再发（纪念日窗口 09:00-22:00，等得起）
+        try:
+            try:
+                from . import state_wiring as _sw_a
+            except ImportError:
+                from amo_core import state_wiring as _sw_a  # type: ignore
+            _why = _sw_a.busy_reason(self)
+            if _why:
+                _sw_a.defer(self, _sw_a.opportunity(
+                    "anniversary", score=0.9, source="anniversary", umo=umo,
+                    reason=_why,
+                    payload={"text": text, "date": str(mark.get("date") or "")},
+                ), reason=_why)
+                logger.debug("[amo] 纪念日先记下：%s" % _why)
+                return
+        except Exception:
+            pass
         for candidate in self._proactive_candidates(profile, umo):
             try:
                 ok = await self._send_to_umo(candidate, text)

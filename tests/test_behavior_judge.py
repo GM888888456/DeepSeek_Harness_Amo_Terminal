@@ -17,6 +17,7 @@ if ROOT not in sys.path:
 
 from amo_core.behavior import BehaviorMemory, Opportunity, OpportunityBus, judge  # noqa: E402
 from amo_core.behavior import priority  # noqa: E402
+from amo_core.behavior import deferred as D  # noqa: E402
 from amo_core.behavior import providers as P  # noqa: E402
 from amo_core.behavior import signals as S  # noqa: E402
 from amo_core.state import AmoState  # noqa: E402
@@ -206,6 +207,37 @@ class SignalJudgeTest(unittest.TestCase):
         self.assertLess(bad.ranked[0].score, good.ranked[0].score)
 
 
+class DeferredTest(unittest.TestCase):
+    def test_add_and_expire(self):
+        behavior = {}
+        D.add(behavior, P.reply(umo=UMO), now=T0, ttl=60)
+        self.assertEqual(len(D.active(behavior, T0 + 30)), 1)
+        self.assertEqual(D.active(behavior, T0 + 61), [])
+        self.assertEqual(D.entries(behavior), [])
+
+    def test_same_key_refreshes_instead_of_duplicating(self):
+        behavior = {}
+        opp = P.scene("photo", stage={"place": "家"})
+        first = D.add(behavior, opp, now=T0, ttl=600)
+        again = D.add(behavior, opp, now=T0 + 10, ttl=600, reason="他正在说话")
+        self.assertEqual(len(D.entries(behavior)), 1)
+        self.assertEqual(again["tries"], 2)
+        self.assertEqual(again["reason"], "他正在说话")
+        self.assertEqual(first["key"], again["key"])
+
+    def test_drop(self):
+        behavior = {}
+        entry = D.add(behavior, P.reply(umo=UMO), now=T0)
+        self.assertTrue(D.drop(behavior, entry["key"]))
+        self.assertFalse(D.drop(behavior, entry["key"]))
+
+    def test_queue_is_bounded(self):
+        behavior = {}
+        for i in range(D.MAX_ITEMS + 5):
+            D.add(behavior, P.reply(umo="room:%d" % i), now=T0)
+        self.assertLessEqual(len(D.entries(behavior)), D.MAX_ITEMS)
+
+
 class FakeDB:
     def __init__(self):
         self.kv = {}
@@ -355,6 +387,21 @@ class WiringTest(unittest.TestCase):
         self.assertFalse(room["addressed"])
         # 无关群聊：房间有记录，但不该算「他正在跟我说话」
         self.assertFalse(wiring.busy(plugin)["live"])
+
+    def test_defer_and_drop_pending(self):
+        plugin = FakePlugin()
+        wiring.setup(plugin)
+        opp = wiring.opportunity("weather_alert", score=0.8, umo=UMO,
+                                 payload={"text": "明天降温 8 度"})
+        entry = wiring.defer(plugin, opp, reason="他正在说话")
+        self.assertIsNotNone(entry)
+        items = wiring.pending(plugin)
+        self.assertEqual(len(items), 1)
+        rebuilt = wiring.opportunity_from_entry(items[0])
+        self.assertEqual(rebuilt.kind, "weather_alert")
+        self.assertEqual(rebuilt.payload.get("text"), "明天降温 8 度")
+        self.assertTrue(wiring.drop_pending(plugin, entry["key"]))
+        self.assertEqual(wiring.pending(plugin), [])
 
     def test_prompt_note_only_when_diverging(self):
         plugin = FakePlugin()
