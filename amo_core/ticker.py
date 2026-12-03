@@ -859,6 +859,15 @@ class TickerMixin:
         出图中转站超时、语音合成慢、日程生成的模型卡住 —— 这些都不该再拖死
         ``_tick()``：以前它们是直接 await 在心跳里的。
         """
+        # 2026-12-04：统一状态的世界/日程/九维刷新（30 秒最多一次，纯读）。
+        try:
+            try:
+                from . import state_wiring as _sw_sync
+            except ImportError:
+                from amo_core import state_wiring as _sw_sync  # type: ignore
+            _sw_sync.sync_world(self)
+        except Exception:
+            pass
         # 日程最先做：以前它排在还款/股市/就医/天气后面，前面任何一个网络调用
         # 卡住（天气接口不返回最典型），今天就没有日程，她开始自由发挥。
         umo = self._last_umo or self._first_private_umo()

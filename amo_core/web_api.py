@@ -575,6 +575,19 @@ class WebApiMixin:
             now["scene_stage"] = self.db.kv_get("scene_stage", {}) or {}
         except Exception:
             now["scene_stage"] = {}
+        # 2026-12-04 统一状态：面板直接看「她的现在」——对话阶段 / planned vs actual /
+        # 当前行为 / 最近一次裁决。只读，读不到就是空。
+        try:
+            try:
+                from . import state_wiring as _sw_now
+            except ImportError:
+                from amo_core import state_wiring as _sw_now  # type: ignore
+            now["state"] = _sw_now.snapshot(self)
+            _bus = getattr(self, "amo_opportunities", None)
+            if _bus is not None:
+                now["decision"] = (_bus.history or [{}])[-1]
+        except Exception:
+            now["state"] = {}
         return {"code": 0, "data": {"edges": edges, "persons": persons,
                                     "thoughts": thoughts, "now": now}}
 
