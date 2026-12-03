@@ -927,19 +927,9 @@ class ContextMixin:
                     "【群聊人数】最近十分钟有 %d 个人在说话%s。"
                     % (speakers, "，人多、消息刷得快，回话尽量短" if quote_at > 0 and speakers >= quote_at else "")
                 )
-        # 2026-11-21：这轮可以凶（被骂 / 被开黄腔 / 有人贬低阿墨时在 on_message 里判定）
-        try:
-            _taunt = getattr(event, "amo_taunt", None) or {}
-            if _taunt.get("level"):
-                try:
-                    from .hostility import build_hint as _taunt_hint
-                except Exception:
-                    from amo_core.hostility import build_hint as _taunt_hint  # type: ignore
-                _hint = _taunt_hint(_taunt, is_group)
-                if _hint:
-                    parts.append(_hint.strip())
-        except Exception as exc:
-            logger.debug("[amo] 反击提示注入失败: %s" % exc)
+        # 2026-12-03：反击授权不再走这里。它以前落在 task 层（配额 400 token，
+        # audit 常年 task=398/400 trimmed=task），判定链通了、授权却被预算丢掉。
+        # 现在由 main.on_llm_request 直接注入 <amo_state>（见 hostility.build_hint）。
         try:
             _diary_q = str(event.message_str or "")
             if any(word in _diary_q for word in ("日记", "偷看", "日记本")):
@@ -1189,6 +1179,16 @@ class ContextMixin:
                 )
         except Exception:
             pass
+        # 2026-12-04 群聊注意力层：群里给「关注窗口」里那几句；私聊问「刚才群里」
+        # 只给一条 RECENT 快照，不重放整段群聊。
+        try:
+            try:
+                from .group_attention import prompt_extra as _attn_prompt
+            except ImportError:
+                from amo_core.group_attention import prompt_extra as _attn_prompt  # type: ignore
+            parts.extend(_attn_prompt(self, event, is_group=is_group))
+        except Exception as _attn_exc:
+            logger.debug("[amo] 注意力提示注入失败: %s" % _attn_exc)
         parts = self._lean_parts(parts, umo)
         return "\n".join(parts)
 

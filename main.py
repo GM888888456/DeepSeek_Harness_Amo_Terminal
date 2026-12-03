@@ -480,6 +480,16 @@ class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, Repl
             if item.strip():
                 self.admin_uids.add(item.strip())
         self.db = AmoDB(self.plugin_dir)
+        # 2026-12-04 群聊注意力层：潜水 / 关注 / 最近参与（amo_core/group_attention.py）
+        try:
+            try:
+                from .amo_core import group_attention as _attn_mod
+            except Exception:
+                from amo_core import group_attention as _attn_mod  # type: ignore
+            _attn_mod.setup(self)
+            logger.info("[amo] 群聊注意力层已就绪（窗口 %ss）" % int(self.attention.window))
+        except Exception as _attn_exc:
+            logger.debug("[amo] 注意力层初始化失败: %s" % _attn_exc)
         # Relationship 与 Terminal 共用独立关系数据库；日程、人格和用户私密状态仍留在 AmoDB。
         self.relationship_store = None
         try:
@@ -2011,6 +2021,10 @@ class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, Repl
                         from amo_core.group_spam import looks_like_spam as _looks_spam  # type: ignore
                     _spam_why = _looks_spam(raw_text)
                     if _spam_why:
+                        try:
+                            event.amo_group_spam = _spam_why
+                        except Exception:
+                            pass
                         event.should_call_llm(True)
                         event.is_at_or_wake_command = False
                         logger.debug("[amo] 群广告不接（%s）：%s"
@@ -2220,8 +2234,33 @@ class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, Repl
                                     % (_taunt.get("kind"), _taunt.get("level"),
                                        "·强制回" if getattr(event, "amo_force_reply", False) else "",
                                        re.sub(r"\d{5,}", "***", raw_text[:40])))
+                        # 2026-12-03（用户口径）：反击和告状彻底拆开。
+                        #   1 级嘴贫：可以阴阳，不强制回，不告状
+                        #   2 级辱骂：强制回 + 反击授权，一句就过，不告状
+                        #   3 级越线：强制回 + 冷到底，告状
+                        #   同一个人 10 分钟内连着第 3 次（2 级起）→ 也算受不了了，升级告状
+                        _streak = 0
+                        try:
+                            if (int(_taunt.get("level") or 0) >= 2
+                                    and not bool(getattr(event, "amo_sender_is_lover", False))):
+                                _streaks = self.db.kv_get("taunt_streak", {}) or {}
+                                if not isinstance(_streaks, dict):
+                                    _streaks = {}
+                                _st_now = now_ts()
+                                _hits = [float(_t) for _t in (_streaks.get(_tu) or [])
+                                         if _st_now - float(_t) < 600]
+                                _hits.append(_st_now)
+                                _streaks[_tu] = _hits[-12:]
+                                if len(_streaks) > 200:
+                                    _streaks = dict(sorted(_streaks.items(),
+                                                           key=lambda kv: (kv[1] or [0])[-1])[-200:])
+                                self.db.kv_set("taunt_streak", _streaks)
+                                _streak = len(_hits)
+                        except Exception as _st_exc:
+                            logger.debug("[amo] 连击计数失败: %s" % _st_exc)
                         _can_report = bool(_named) or bool(event.is_private_chat())
-                        if int(_taunt.get("level") or 0) >= 3 and _can_report:
+                        _report_now = int(_taunt.get("level") or 0) >= 3 or _streak >= 3
+                        if _report_now and _can_report:
                             try:
                                 await self._taunt_report_to_lover(event, raw_text, _taunt)
                             except Exception as _rep_exc:
@@ -2273,6 +2312,40 @@ class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, Repl
                             logger.debug("[amo] 打抵触失败: %s" % exc)
             except Exception as exc:
                 logger.debug("[amo] 边界判定失败: %s" % exc)
+            # 2026-12-04 群聊注意力层（用户口径）：潜水态只留预览；@/点名/回她/他说话
+            # 才开关注窗口，窗口内每次有效互动续期，3 分钟没有有效群聊就回潜。
+            # 窗口内不等于全进模型：无关刷屏只进预览，不花主模型的钱。
+            try:
+                if (self.cfg_bool("group_attention", True) and not event.is_private_chat()
+                        and not _reaction_only and not getattr(event, "amo_bot_sender", False)):
+                    try:
+                        from .amo_core import group_attention as _attn
+                    except ImportError:
+                        from amo_core import group_attention as _attn  # type: ignore
+                    _att = _attn.observe_event(
+                        self, event, raw_text or "",
+                        spam_reason=str(getattr(event, "amo_group_spam", "") or ""),
+                    )
+                    # 骂到她头上 / 越界要求：必须让她看见，不能当无关刷屏丢掉
+                    if (int((getattr(event, "amo_taunt", None) or {}).get("level") or 0) >= 2
+                            or getattr(event, "amo_force_reply", False)):
+                        _att = dict(_att or {})
+                        _att["skip_llm"] = False
+                    if _att.get("skip_llm"):
+                        try:
+                            event.should_call_llm(True)
+                            event.is_at_or_wake_command = False
+                        except Exception:
+                            pass
+                        logger.debug("[amo] 注意力层[%s]：不接（%s）%s"
+                                     % (_att.get("state"), _att.get("reason"),
+                                        (raw_text or "")[:40]))
+                    elif _att.get("wake"):
+                        logger.debug("[amo] 注意力层[%s]：接（%s，剩 %ss）"
+                                     % (_att.get("state"), _att.get("trigger"),
+                                        _att.get("window_left")))
+            except Exception as _att_exc:
+                logger.debug("[amo] 注意力层失败（按原流程走）: %s" % _att_exc)
             try:
                 raw_text = (event.message_str or "").strip()
                 if raw_text and await self._maybe_go_sleep(event, raw_text):
@@ -3246,6 +3319,25 @@ class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, Repl
                     body += _action_hint(event.message_str or "")
                 except Exception as _al_exc:
                     logger.debug("[amo] 动作库注入失败: %s" % _al_exc)
+            # 2026-12-03：反击授权必须真的进提示词。它原来只写在 _dynamic_context 里，
+            # 落的是 task 层（配额 400 token，audit 常年 task=398/400 trimmed=task），
+            # 判定链通了、授权却被预算丢掉——所以她「知道被骂，却不像被骂的人」。
+            # 这里跟动作库一样，属于「这轮怎么说话」，绕过预算直投进 <amo_state>。
+            try:
+                _taunt_now = getattr(event, "amo_taunt", None) or {}
+                if int(_taunt_now.get("level") or 0) > 0:
+                    try:
+                        from .amo_core.hostility import build_hint as _taunt_hint
+                    except Exception:
+                        from amo_core.hostility import build_hint as _taunt_hint  # type: ignore
+                    _taunt_text = _taunt_hint(_taunt_now, not event.is_private_chat()).strip()
+                    if _taunt_text:
+                        body += "\n" + _taunt_text
+                        logger.info("[amo] 反击授权已注入（%s·%s 级%s）"
+                                    % (_taunt_now.get("kind") or "-", _taunt_now.get("level"),
+                                       "·强制回" if getattr(event, "amo_force_reply", False) else ""))
+            except Exception as _taunt_exc:
+                logger.debug("[amo] 反击授权注入失败: %s" % _taunt_exc)
             # 每轮注入账本（规范第十一节）：这条才是真实回复路径（on_llm_request）
             try:
                 try:

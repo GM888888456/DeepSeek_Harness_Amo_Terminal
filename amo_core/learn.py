@@ -545,6 +545,15 @@ class LearnMixin:
                 except Exception:
                     pass
             self._last_bot_saved[umo] = (text, time.time(), last_user)
+            # 2026-12-04：她在群里开口 → 关注窗口续期 + 留一份 RECENT 给私聊
+            try:
+                try:
+                    from .group_attention import note_reply as _attn_note
+                except ImportError:
+                    from amo_core.group_attention import note_reply as _attn_note  # type: ignore
+                _attn_note(self, umo, text)
+            except Exception:
+                pass
         except Exception as exc:
             logger.debug("[amo] 记录自己的回复失败: %s" % exc)
 

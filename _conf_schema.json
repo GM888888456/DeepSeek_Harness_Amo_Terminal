@@ -369,6 +369,24 @@
     "description": "回复最大字数",
     "default": 220
   },
+  "group_attention": {
+    "type": "bool",
+    "description": "群聊注意力层",
+    "hint": "潜水时只留预览，@/点名/回她/他说话才开 3 分钟关注窗口；窗口内只放行相关消息",
+    "default": true
+  },
+  "group_attention_window": {
+    "type": "int",
+    "description": "关注窗口（秒）",
+    "hint": "每次有效互动重新计时；默认 180。别写死成「被叫一次算 3 分钟」",
+    "default": 180
+  },
+  "group_attention_peek_gap": {
+    "type": "int",
+    "description": "潜水态探头间隔（秒）",
+    "hint": "同群多久允许「主动觉得有意思」看一眼；0 = 关闭。默认 600",
+    "default": 600
+  },
   "reply_max_sentences": {
     "type": "int",
     "description": "回复最多几句话",

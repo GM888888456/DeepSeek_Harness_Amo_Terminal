@@ -2602,7 +2602,7 @@ class HumanState:
             out.append(row)
         return out
 
-    def current_activity(self):
+    def _current_activity_raw(self):
         items = self.schedule.get(today_str()) or []
         current = minutes_now()
         for item in items:
@@ -2641,6 +2641,24 @@ class HumanState:
         if hour < 23:
             return {"start": "20:00", "end": "23:00", "activity": "休息", "place": "家", "category": "rest"}
         return {"start": "23:00", "end": "24:00", "activity": "准备睡觉", "place": "家", "category": "sleep"}
+
+    def current_activity(self):
+        """当前这一格 = 世界状态（叠加发型 / 外观 / 行为）。
+
+        2026-12-04（用户口径）：日程是唯一状态源，聊天/生图/主动行为都不许自己猜。
+        这里只补派生字段，原来的 activity/place/zone/category/outfit 一个不动。
+        """
+        activity = self._current_activity_raw()
+        if not isinstance(activity, dict):
+            return activity
+        try:
+            try:
+                from .world_state import decorate as _decorate
+            except ImportError:
+                from world_state import decorate as _decorate  # type: ignore
+            return _decorate(activity, today_str())
+        except Exception:
+            return activity
 
     @staticmethod
     def busy_level(activity):
