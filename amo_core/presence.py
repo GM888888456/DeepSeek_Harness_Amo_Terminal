@@ -45,6 +45,16 @@ _HIS_AWAY_RE = re.compile(
 _AWAY_TTL_SECONDS = 18 * 3600
 
 
+
+def _state_wiring():
+    """延迟导入：统一状态层不认识 mixin，mixin 这边按需拿它。"""
+    try:
+        from . import state_wiring as mod
+    except ImportError:  # pragma: no cover
+        from amo_core import state_wiring as mod  # type: ignore
+    return mod
+
+
 class PresenceMixin:
 
     async def _start_solo_trip(self, uid, offer):
@@ -337,7 +347,7 @@ class PresenceMixin:
             uid = str(profile.get("uid") or "")
             if not uid:
                 continue
-            pending = self.db.kv_get(self._pending_key(uid), None)
+            pending = self._pending(uid)
             if not isinstance(pending, dict) or not pending.get("sent_at"):
                 continue
             # 追问要回真正发出这条主动消息的平台（飞书发的就在飞书追）；
@@ -347,7 +357,7 @@ class PresenceMixin:
                 continue
             age = now - to_float(pending.get("sent_at"), 0)
             if age > proactive_pending_block_seconds(self.cfg_int):
-                self.db.kv_set(self._pending_key(uid), {})
+                _state_wiring().set_social_pending(self, uid, {})
                 continue
             followup_minutes = self.cfg_int("proactive_followup_minutes", 30)
             # 0 / 负数 = 关掉追问，只保留「心情变差」这一档
@@ -365,16 +375,16 @@ class PresenceMixin:
                     if await self._send_to_umo(umo, followup):
                         pending["followup"] = True
                         pending["followup_at"] = now
-                        self.db.kv_set(self._pending_key(uid), pending)
+                        _state_wiring().set_social_pending(self, uid, pending)
                         # 追问本身也是一句她说过的话，不记下来会引出下一轮「你怎么不理我」
                         self._remember_bot_message(umo, followup)
                         self._mark_bot_initiated(umo)
                         logger.debug("[amo] 主动私聊未回复，已追问: %s" % uid)
             if not pending.get("mood") and age >= mood_after:
                 pending["mood"] = True
-                self.db.kv_set(self._pending_key(uid), pending)
-                ignored = to_int(self.db.kv_get("proactive_ignored_" + uid, 0), 0) + 1
-                self.db.kv_set("proactive_ignored_" + uid, ignored)
+                _state_wiring().set_social_pending(self, uid, pending)
+                ignored = _state_wiring().social_ignored(self, uid) + 1
+                _state_wiring().set_social_ignored(self, uid, ignored)
                 self.state.feel_bump({"sadness": 4, "anger": 2, "love": 2, "desire_mind": 3},
                                      weight=self.state.relation_feel_weight(uid))
                 if ignored >= max(1, self.cfg_int("proactive_depressed_count", 3)):

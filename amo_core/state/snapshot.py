@@ -45,6 +45,10 @@ def snapshot(state, *, umo="", now=None, bus=None) -> dict:
             "inner": dict(state.emotion.get("inner") or {}),
         },
         "relation": dict(state.relation),
+        "social": {
+            "pending": len((state.social.get("pending") or {})),
+            "last_contact": round(float(state.social.get("last_contact") or 0.0), 3),
+        },
         "behavior": {
             "current": state.behavior.get("current") or "",
             "last": state.behavior.get("last") or "",

@@ -42,7 +42,10 @@ def default_state(now: float = 0.0) -> dict:
         "conversation": {"rooms": {}, "last_umo": "", "session": 0},
         "emotion": {"inner": {}, "mood": "", "at": 0.0},
         "relation": {"uid": "", "name": "", "relation": "", "closeness": 0.0, "at": 0.0},
-        "social": {"last_contact": 0.0, "ignored": 0, "pending": {}, "at": 0.0},
+        "social": {
+            "last_contact": 0.0, "ignored": 0, "pending": {},
+            "ignored_by": {}, "depressed": {}, "at": 0.0,
+        },
         "behavior": {
             "current": "", "last": "", "since": 0.0, "finished_at": 0.0,
             "opportunities": [],

@@ -388,6 +388,26 @@ class WiringTest(unittest.TestCase):
         # 无关群聊：房间有记录，但不该算「他正在跟我说话」
         self.assertFalse(wiring.busy(plugin)["live"])
 
+    def test_social_pending_roundtrip(self):
+        plugin = FakePlugin()
+        wiring.setup(plugin)
+        wiring.set_social_pending(plugin, "42", {"sent_at": T0, "kind": "greet"})
+        self.assertEqual(wiring.social_pending(plugin, "42")["kind"], "greet")
+        wiring.set_social_ignored(plugin, "42", 3)
+        self.assertEqual(wiring.social_ignored(plugin, "42"), 3)
+        wiring.set_social_depressed_until(plugin, "42", T0 + 60)
+        self.assertEqual(wiring.social_depressed_until(plugin, "42"), T0 + 60)
+        wiring.forget_social(plugin, "42")
+        self.assertEqual(wiring.social_pending(plugin, "42"), {})
+        self.assertEqual(wiring.social_ignored(plugin, "42"), 0)
+        self.assertEqual(wiring.social_depressed_until(plugin, "42"), 0.0)
+
+    def test_social_falls_back_to_kv_without_engine(self):
+        plugin = FakePlugin()          # 没起统一状态 → 退回老 kv
+        wiring.set_social_pending(plugin, "42", {"kind": "greet"})
+        self.assertEqual(plugin.db.kv["proactive_pending_42"]["kind"], "greet")
+        self.assertEqual(wiring.social_pending(plugin, "42")["kind"], "greet")
+
     def test_defer_and_drop_pending(self):
         plugin = FakePlugin()
         wiring.setup(plugin)

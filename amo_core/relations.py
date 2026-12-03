@@ -575,6 +575,15 @@ class RelationsMixin:
                 keys.append(key)
             elif key.startswith("ritual_") and ("_" + uid + "_") in key:
                 keys.append(key)
+        # 2026-12-04：社交小状态已经搬进 AmoState，删用户时一起清
+        try:
+            try:
+                from . import state_wiring as _sw_forget
+            except ImportError:
+                from amo_core import state_wiring as _sw_forget  # type: ignore
+            _sw_forget.forget_social(self, uid)
+        except Exception as exc:
+            logger.debug("[amo] 清理社交状态失败: %s" % exc)
         if not keys:
             return 0
         try:

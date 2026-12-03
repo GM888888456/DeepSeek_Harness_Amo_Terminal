@@ -155,6 +155,7 @@ def setup(plugin):
     plugin.amo_opportunities = OpportunityBus(clock=time.time)
     try:
         sync_world(plugin, force=True)
+        _migrate_social(plugin)
         refresh_signals(plugin)
         conv = conversation_domain.busy(engine.state.conversation, _now())
         logger.info(
@@ -384,6 +385,157 @@ def opportunity(kind, *, score=0.6, source="", umo="", uid="", reason="",
     )
 
 
+def social_pending(plugin, uid) -> dict:
+    """她发过主动消息、还欠着他一句回应的状态（原来在 kv `proactive_pending_<uid>`）。"""
+    uid = str(uid or "")
+    if not uid:
+        return {}
+    engine = engine_of(plugin)
+    if engine is None:
+        try:
+            raw = plugin.db.kv_get("proactive_pending_" + uid, {}) or {}
+        except Exception:
+            return {}
+        return dict(raw) if isinstance(raw, dict) else {}
+    item = (engine.state.social.get("pending") or {}).get(uid)
+    return dict(item) if isinstance(item, dict) else {}
+
+
+def set_social_pending(plugin, uid, value) -> None:
+    uid = str(uid or "")
+    if not uid:
+        return
+    value = dict(value or {})
+    engine = engine_of(plugin)
+    if engine is None:
+        try:
+            plugin.db.kv_set("proactive_pending_" + uid, value)
+        except Exception:
+            pass
+        return
+    pending = engine.state.social.setdefault("pending", {})
+    if value:
+        pending[uid] = value
+    else:
+        pending.pop(uid, None)
+    if engine.store is not None:
+        engine.store.mark_dirty()
+
+
+def social_ignored(plugin, uid) -> int:
+    uid = str(uid or "")
+    engine = engine_of(plugin)
+    if engine is None:
+        try:
+            return int(plugin.db.kv_get("proactive_ignored_" + uid, 0) or 0)
+        except Exception:
+            return 0
+    try:
+        return int((engine.state.social.get("ignored_by") or {}).get(uid) or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def set_social_ignored(plugin, uid, value) -> None:
+    uid = str(uid or "")
+    engine = engine_of(plugin)
+    if engine is None:
+        try:
+            plugin.db.kv_set("proactive_ignored_" + uid, int(value or 0))
+        except Exception:
+            pass
+        return
+    bucket = engine.state.social.setdefault("ignored_by", {})
+    bucket[uid] = int(value or 0)
+    if engine.store is not None:
+        engine.store.mark_dirty()
+
+
+def social_depressed_until(plugin, uid) -> float:
+    uid = str(uid or "")
+    engine = engine_of(plugin)
+    if engine is None:
+        try:
+            return float(plugin.db.kv_get("proactive_depressed_until_" + uid, 0) or 0)
+        except Exception:
+            return 0.0
+    try:
+        return float((engine.state.social.get("depressed") or {}).get(uid) or 0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def set_social_depressed_until(plugin, uid, ts) -> None:
+    uid = str(uid or "")
+    engine = engine_of(plugin)
+    if engine is None:
+        try:
+            plugin.db.kv_set("proactive_depressed_until_" + uid, float(ts or 0))
+        except Exception:
+            pass
+        return
+    bucket = engine.state.social.setdefault("depressed", {})
+    bucket[uid] = float(ts or 0)
+    if engine.store is not None:
+        engine.store.mark_dirty()
+
+
+def forget_social(plugin, uid) -> None:
+    """删用户的时候把社交小状态一起删掉。"""
+    engine = engine_of(plugin)
+    if engine is None:
+        return
+    uid = str(uid or "")
+    social = engine.state.social
+    for key in ("pending", "ignored_by", "depressed"):
+        bucket = social.get(key)
+        if isinstance(bucket, dict):
+            bucket.pop(uid, None)
+    if engine.store is not None:
+        engine.store.mark_dirty()
+
+
+def _migrate_social(plugin) -> None:
+    """把老的 kv 社交状态搬进 AmoState（一次性，之后只认状态树）。"""
+    engine = engine_of(plugin)
+    if engine is None:
+        return
+    try:
+        profiles = plugin.db.proactive_profiles(limit=200) or []
+    except Exception:
+        return
+    social = engine.state.social
+    pending = social.setdefault("pending", {})
+    ignored = social.setdefault("ignored_by", {})
+    depressed = social.setdefault("depressed", {})
+    moved = 0
+    for profile in profiles:
+        uid = str((profile or {}).get("uid") or "")
+        if not uid:
+            continue
+        try:
+            if uid not in pending:
+                raw = plugin.db.kv_get("proactive_pending_" + uid, {}) or {}
+                if isinstance(raw, dict) and raw:
+                    pending[uid] = raw
+                    moved += 1
+            if uid not in ignored:
+                raw = plugin.db.kv_get("proactive_ignored_" + uid, 0) or 0
+                if raw:
+                    ignored[uid] = int(raw)
+                    moved += 1
+            if uid not in depressed:
+                raw = float(plugin.db.kv_get("proactive_depressed_until_" + uid, 0) or 0)
+                if raw:
+                    depressed[uid] = raw
+                    moved += 1
+        except Exception:
+            continue
+    if moved and engine.store is not None:
+        engine.store.mark_dirty()
+        logger.debug("[amo] 社交状态自 kv 迁入 AmoState：%d 项" % moved)
+
+
 def defer(plugin, opp, *, reason="", ttl=None) -> dict | None:
     """把一次性机会记进队列（对话结束后再问一次），而不是丢掉。"""
     engine = engine_of(plugin)
@@ -539,6 +691,8 @@ def snapshot(plugin, umo="") -> dict:
 
 
 __all__ = ["setup", "sync_world", "note_user", "note_bot", "sleep_changed", "signals",
+           "social_pending", "set_social_pending", "social_ignored", "set_social_ignored",
+           "social_depressed_until", "set_social_depressed_until", "forget_social",
            "defer", "pending", "drop_pending", "opportunity_from_entry",
            "prompt_note",
            "recent_action_for",

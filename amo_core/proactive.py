@@ -34,6 +34,16 @@ from .shared import *
 
 
 
+
+def _state_wiring():
+    """延迟导入：统一状态层不认识 mixin，mixin 这边按需拿它。"""
+    try:
+        from . import state_wiring as mod
+    except ImportError:  # pragma: no cover
+        from amo_core import state_wiring as mod  # type: ignore
+    return mod
+
+
 class ProactiveMixin:
 
     def _ritual_in_window(self, spec):
@@ -294,10 +304,15 @@ class ProactiveMixin:
         return str(profile.get("relation") or "普通") in ("熟识", "相恋")
 
     def _pending_key(self, uid):
+        """老 kv 的键名：只在统一状态没起来时当回退用（迁移也读它）。"""
         return "proactive_pending_" + str(uid)
 
+    def _pending(self, uid):
+        """她欠着他一句回应的状态：统一状态优先，没起状态层就退回 kv。"""
+        return _state_wiring().social_pending(self, uid)
+
     def _set_proactive_pending(self, uid, kind, text, umo=""):
-        self.db.kv_set(self._pending_key(uid), {
+        _state_wiring().set_social_pending(self, uid, {
             "sent_at": now_ts(), "kind": kind, "text": str(text or ""),
             # 记下真正发出去的会话：追问要回同一个平台，否则会「飞书问完、QQ 追」。
             "umo": str(umo or ""),
@@ -305,13 +320,13 @@ class ProactiveMixin:
         })
 
     def _clear_proactive_pending(self, uid):
-        pending = self.db.kv_get(self._pending_key(uid), None)
+        pending = self._pending(uid)
         if pending:
-            self.db.kv_set(self._pending_key(uid), {})
-            self.db.kv_set("proactive_ignored_" + str(uid), 0)
+            _state_wiring().set_social_pending(self, uid, {})
+            _state_wiring().set_social_ignored(self, uid, 0)
 
     def _pending_still_blocking(self, uid, profile, now) -> bool:
-        pending = self.db.kv_get(self._pending_key(uid), None)
+        pending = self._pending(uid)
         if not isinstance(pending, dict) or not pending.get("sent_at"):
             return False
         sent_at = to_float(pending.get("sent_at"), 0)
@@ -320,7 +335,7 @@ class ProactiveMixin:
         # 他在这之后说过话（不管在哪个平台），就当她「已经看见她」了，不用再等
         try:
             if to_float(profile.get("last_seen"), 0) > sent_at + 60:
-                self.db.kv_set(self._pending_key(uid), {})
+                _state_wiring().set_social_pending(self, uid, {})
                 return False
         except Exception:
             pass
@@ -329,19 +344,19 @@ class ProactiveMixin:
         return True
 
     def _depressed_active(self, uid):
-        return to_float(self.db.kv_get("proactive_depressed_until_" + str(uid), 0), 0) > now_ts()
+        return _state_wiring().social_depressed_until(self, uid) > now_ts()
 
     def _set_depressed(self, uid):
         hours = max(1, self.cfg_int("proactive_depressed_hours", 24))
-        self.db.kv_set("proactive_depressed_until_" + str(uid), now_ts() + hours * 3600)
+        _state_wiring().set_social_depressed_until(self, uid, now_ts() + hours * 3600)
 
     def _try_soothe(self, uid, text):
         if not self._depressed_active(uid):
             return
         words = ("抱抱", "亲亲", "哄", "对不起", "别难过", "喜欢你", "爱你", "怎么啦", "我在", "在呢", "乖")
         if any(word in str(text or "") for word in words):
-            self.db.kv_set("proactive_depressed_until_" + str(uid), 0)
-            self.db.kv_set("proactive_ignored_" + str(uid), 0)
+            _state_wiring().set_social_depressed_until(self, uid, 0)
+            _state_wiring().set_social_ignored(self, uid, 0)
             self.state.feel_bump({"sadness": -6, "joy": 4, "love": 3},
                                  weight=self.state.relation_feel_weight(uid))
             logger.debug("[amo] 抑郁状态被哄好: %s" % uid)

@@ -679,7 +679,11 @@ class LLMService:
             hc_text = ""
         last = {}
         try:
-            last = self.p.db.kv_get("proactive_pending_" + uid, {}) or {}
+            try:
+                from . import state_wiring as _sw_pending
+            except ImportError:
+                from amo_core import state_wiring as _sw_pending  # type: ignore
+            last = _sw_pending.social_pending(self.p, uid)
         except Exception:
             last = {}
         last_line = ""
