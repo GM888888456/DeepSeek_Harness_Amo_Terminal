@@ -173,10 +173,23 @@ CHAT_FORMAT_NOISE = re.compile(
     r"|@\s*([^\s，。！？!?、；;：:]+)",
     re.I,
 )
+def _chat_noise_repl(match):
+    """@昵称(QQ:123) → 只留昵称；裸「@名字」原样保留。
+
+    2026-12-03（用户截图「发广告还我，烦死了」）：以前这里把「@」一起吃掉了，
+    「发广告还@我」变成「发广告还我」；更要紧的是出口把 @名字 换成真艾特的那一步
+    （misc._chain_from_text）永远收不到「@」，她点名的艾特整个失效。
+    """
+    bare = match.group(2)
+    if bare:
+        return "@" + bare
+    return (match.group(1) or "").strip()
+
+
 def strip_chat_format(text):
-    """去掉模型复述的 @昵称(QQ号)、QQ号等后台格式，保留自然称呼。"""
+    """去掉模型复述的 QQ 号等后台格式，保留自然称呼与「@名字」。"""
     value = str(text or "")
-    value = CHAT_FORMAT_NOISE.sub(lambda m: (m.group(1) or m.group(2) or "").strip(), value)
+    value = CHAT_FORMAT_NOISE.sub(_chat_noise_repl, value)
     value = re.sub(r"[（(]\s*[）)]", "", value)
     value = re.sub(r"[ \t]{2,}", " ", value)
     return value.strip()
