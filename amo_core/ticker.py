@@ -355,6 +355,14 @@ class TickerMixin:
 
         self.sleep.go_to_sleep(now)
         try:
+            try:
+                from . import state_wiring as _sw_sleep
+            except ImportError:
+                from amo_core import state_wiring as _sw_sleep  # type: ignore
+            _sw_sleep.sleep_changed(self, True, umo=event.unified_msg_origin)
+        except Exception:
+            pass
+        try:
             key = now.date().isoformat()
             items = self.state.schedule.get(key) or self.db.get_schedule(key) or []
             if items and apply_sched_change is not None:
@@ -404,6 +412,14 @@ class TickerMixin:
         if (today > wake_day) or (today == wake_day and wake_at and hhmm >= wake_at):
             reason = self.sleep.today_woke_reason()
             self.sleep.wake_up(now)
+            try:
+                try:
+                    from . import state_wiring as _sw_sleep
+                except ImportError:
+                    from amo_core import state_wiring as _sw_sleep  # type: ignore
+                _sw_sleep.sleep_changed(self, False)
+            except Exception:
+                pass
             day = now.date().isoformat()
             text = "早上 %s 醒了。" % hhmm
             if reason is not None:
@@ -1254,6 +1270,23 @@ class TickerMixin:
                 )
                 if not targets:
                     continue
+                # 2026-12-04：仪式只产生机会，发不发交给 BehaviorJudge 单点裁决。
+                # 他正在说话 / 正在道别时，晚安仪式直接失效——不是冷却，是对话优先。
+                try:
+                    try:
+                        from . import state_wiring as _sw_rt
+                    except ImportError:
+                        from amo_core import state_wiring as _sw_rt  # type: ignore
+                    _dec = _sw_rt.adjudicate(self, [_sw_rt.opportunity(
+                        "ritual:" + kind, score=0.85, source="ritual",
+                        umo=targets[0], uid=uid, reason="时间窗口",
+                    )], quiet=quiet_now(self.cfg_str("quiet_hours", "23:30-07:30")),
+                        asleep=self._sleeping_now())
+                    if not _dec.ok:
+                        logger.debug("[amo] 仪式不发（%s）：%s" % (kind, _dec.explain()))
+                        continue
+                except Exception as _dec_exc:
+                    logger.debug("[amo] 仪式裁决失败（按旧行为走）: %s" % _dec_exc)
                 text = ""
                 try:
                     text = await self.llm.gen_proactive(targets[0], profile, snap, kind)
@@ -1289,6 +1322,14 @@ class TickerMixin:
                 self._mark_bot_initiated(sent_umo)
                 self._mark_greeting(uid, kind, sent_umo)
                 self.db.kv_set(daily_key, True)
+                try:
+                    try:
+                        from . import state_wiring as _sw_rec
+                    except ImportError:
+                        from amo_core import state_wiring as _sw_rec  # type: ignore
+                    _sw_rec.record_action(self, "ritual:" + kind, umo=sent_umo, ok=True)
+                except Exception:
+                    pass
                 self.db.log_proactive(uid, kind, text)
                 logger.debug(
                     "[amo] 每日问候(%s) -> %s [%s]: %s"
@@ -1641,7 +1682,29 @@ class TickerMixin:
         if now < float(opp.get("next_ts") or 0):
             return
         kind = str(opp.get("kind") or "")
-        result = _judge(kind, **self._opportunity_context(stage, kind, now))
+        # 2026-12-04：场景机会也要过统一裁决——他正在跟她聊，就别另起拍照/聊天/说说。
+        _allow, _why = True, ""
+        try:
+            try:
+                from . import state_wiring as _sw_op
+            except ImportError:
+                from amo_core import state_wiring as _sw_op  # type: ignore
+            # 场景里的 "chat" 是主动开话头，按第 5 层判；不映射会掉进第 2 层。
+            _judge_kind = "proactive:scene" if kind == "chat" else kind
+            _dec = _sw_op.adjudicate(self, [_sw_op.opportunity(
+                _judge_kind, score=0.7, source="opportunity", reason="场景机会",
+            )], asleep=self._sleeping_now(),
+                behavior=(stage.get("behavior") or {}))
+            _allow = bool(_dec.ok)
+            if not _allow:
+                _why = _dec.explain()
+        except Exception as _dec_exc:
+            logger.debug("[amo] 机会裁决失败（按旧行为走）: %s" % _dec_exc)
+        if _allow:
+            result = _judge(kind, **self._opportunity_context(stage, kind, now))
+        else:
+            logger.debug("[amo] 场景机会不发（%s）：%s" % (kind, _why))
+            result = {"act": False, "score": 0.0, "why": "统一裁决"}
         if result.get("act"):
             logger.info("[amo] 机会到点：%s（%s）" % (kind, result.get("why")))
             await self._execute_opportunity(stage, kind)
@@ -1798,6 +1861,29 @@ class TickerMixin:
                 if now - to_float(self.db.kv_get(decide_key, 0), 0) < gap_minutes * 60:
                     continue
                 self.db.kv_set(decide_key, now)
+                # 2026-12-04 统一裁决（P4）：主动消息不再自己拥有执行权。
+                # 心流的主动性只作为 willingness 打分；他正在说话时这条机会直接作废。
+                try:
+                    try:
+                        from . import state_wiring as _sw_pa
+                    except ImportError:
+                        from amo_core import state_wiring as _sw_pa  # type: ignore
+                    _willing = 0.6
+                    try:
+                        _willing = float(self.feelings.voice_urge())
+                    except Exception:
+                        _willing = 0.6
+                    _dec = _sw_pa.adjudicate(self, [_sw_pa.opportunity(
+                        "proactive", score=_willing, source="proactive",
+                        umo=target_umo, uid=uid, reason="她自己的主动性",
+                        payload={"willingness": _willing},
+                    )], quiet=quiet, asleep=self._sleeping_now(),
+                        behavior=(snap.get("activity") or {}).get("behavior"))
+                    if not _dec.ok:
+                        logger.debug("[amo] 主动消息不发：%s" % _dec.explain())
+                        continue
+                except Exception as _dec_exc:
+                    logger.debug("[amo] 主动裁决失败（按旧行为走）: %s" % _dec_exc)
                 decision = {}
                 try:
                     decision = await self.llm.decide_proactive(target_umo, profile, snap)
@@ -1865,6 +1951,14 @@ class TickerMixin:
                 self.db.log_proactive(profile["uid"], kind, text)
                 self._set_proactive_pending(profile["uid"], kind, text, umo=target_umo)
                 self._mark_forced_hour(profile.get("uid"))
+                try:
+                    try:
+                        from . import state_wiring as _sw_rec
+                    except ImportError:
+                        from amo_core import state_wiring as _sw_rec  # type: ignore
+                    _sw_rec.record_action(self, "proactive", umo=sent_umo, ok=True)
+                except Exception:
+                    pass
 
                 logger.debug("[amo] 主动私聊 -> %s (%s)" % (profile.get("name", ""), kind))
 

@@ -1,0 +1,240 @@
+# -*- coding: utf-8 -*-
+"""机会池 + 行为裁决 + 插件接线。
+
+    python -m pytest tests/test_behavior_judge.py -q
+"""
+
+from __future__ import annotations
+
+import os
+import sys
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+if ROOT not in sys.path:
+    sys.path.insert(0, ROOT)
+
+from amo_core.behavior import BehaviorMemory, Opportunity, OpportunityBus, judge  # noqa: E402
+from amo_core.behavior import priority  # noqa: E402
+from amo_core.state import AmoState  # noqa: E402
+from amo_core.state.domains import conversation as C  # noqa: E402
+from amo_core.state.domains import emotion as E  # noqa: E402
+import amo_core.state_wiring as wiring  # noqa: E402
+
+T0 = 1_700_000_000.0
+UMO = "aiocqhttp:FriendMessage:42"
+
+
+def make_state(*, affiliation=0.7, attachment=0.6, security=0.6, exploration=0.5, agency=0.6):
+    state = AmoState(now=T0)
+    E.sync(state.emotion, {"affiliation": affiliation, "attachment": attachment,
+                           "security": security, "exploration": exploration,
+                           "agency": agency, "pleasure": 0.6}, now=T0)
+    return state
+
+
+class TierTest(unittest.TestCase):
+    def test_tiers(self):
+        self.assertEqual(priority.tier_of("reply"), priority.TIER_REPLY)
+        self.assertEqual(priority.tier_of("continue"), priority.TIER_CONTINUE)
+        self.assertEqual(priority.tier_of("care"), priority.TIER_CARE)
+        self.assertEqual(priority.tier_of("proactive"), priority.TIER_PROACTIVE)
+        self.assertEqual(priority.tier_of("proactive:scene"), priority.TIER_PROACTIVE)
+        self.assertEqual(priority.tier_of("ritual:goodnight"), priority.TIER_RITUAL)
+        self.assertEqual(priority.tier_of("meal"), priority.TIER_LIFE)
+        self.assertEqual(priority.tier_of("photo"), priority.TIER_RANDOM)
+
+    def test_chat_is_proactive_not_continue(self):
+        # 场景引擎的 chat 是主动开话头；判成第 2 层会绕过「他正在说话」的硬边界
+        self.assertEqual(priority.tier_of("chat"), priority.TIER_PROACTIVE)
+
+
+class JudgeTest(unittest.TestCase):
+    def test_reply_beats_everything(self):
+        state = make_state()
+        C.note_user(state.conversation, UMO, now=T0, uid="42", text="你在干嘛")
+        items = [
+            Opportunity("reply", score=0.8, umo=UMO),
+            Opportunity("ritual:goodnight", score=0.95, umo=UMO),
+            Opportunity("photo", score=0.95, umo=UMO),
+        ]
+        dec = judge(state, items, now=T0 + 10)
+        self.assertTrue(dec.ok)
+        self.assertEqual(dec.kind, "reply")
+
+    def test_conversation_blocks_ritual(self):
+        state = make_state()
+        C.note_user(state.conversation, UMO, now=T0, uid="42", text="晚安")
+        dec = judge(state, [Opportunity("ritual:goodnight", score=0.9, umo=UMO)], now=T0 + 5)
+        self.assertFalse(dec.ok)
+        self.assertIn("道别", dec.explain())
+
+    def test_flowing_blocks_proactive(self):
+        state = make_state()
+        C.note_user(state.conversation, UMO, now=T0, uid="42", text="在吗")
+        C.note_user(state.conversation, UMO, now=T0 + 20, uid="42", text="今天好烦")
+        dec = judge(state, [Opportunity("proactive", score=0.9, umo=UMO)], now=T0 + 30)
+        self.assertFalse(dec.ok)
+        self.assertIn("他正在说话", dec.explain())
+
+    def test_no_conversation_ritual_wins(self):
+        state = make_state()
+        dec = judge(state, [Opportunity("ritual:goodnight", score=0.8, umo=UMO)], now=T0)
+        self.assertTrue(dec.ok)
+        self.assertEqual(dec.kind, "ritual:goodnight")
+
+    def test_cooldown_blocks(self):
+        state = make_state()
+        mem = BehaviorMemory(state.behavior)
+        mem.note("proactive", now=T0, umo=UMO)
+        dec = judge(state, [Opportunity("proactive", score=0.9, umo=UMO)], now=T0 + 60, memory=mem)
+        self.assertFalse(dec.ok)
+        self.assertIn("冷却", dec.explain())
+
+    def test_quiet_blocks_proactive_not_reply(self):
+        state = make_state()
+        dec = judge(state, [Opportunity("proactive", score=0.9, umo=UMO)], now=T0, quiet=True)
+        self.assertFalse(dec.ok)
+        dec = judge(state, [Opportunity("reply", score=0.9, umo=UMO)], now=T0, quiet=True)
+        self.assertTrue(dec.ok)
+
+    def test_asleep_blocks_everything_but_reply(self):
+        state = make_state()
+        dec = judge(state, [Opportunity("photo", score=0.9, umo=UMO)], now=T0, asleep=True)
+        self.assertFalse(dec.ok)
+        dec = judge(state, [Opportunity("reply", score=0.9, umo=UMO)], now=T0, asleep=True)
+        self.assertTrue(dec.ok)
+
+    def test_schedule_behavior_blocks_proactive(self):
+        state = make_state()
+        dec = judge(state, [Opportunity("proactive", score=0.9, umo=UMO)], now=T0,
+                    behavior={"proactive": False})
+        self.assertFalse(dec.ok)
+
+    def test_bus_dedupes_same_key(self):
+        bus = OpportunityBus(clock=lambda: T0)
+        bus.raise_(Opportunity("proactive", score=0.4, umo=UMO))
+        bus.raise_(Opportunity("proactive", score=0.8, umo=UMO))
+        active = bus.active(T0)
+        self.assertEqual(len(active), 1)
+        self.assertEqual(active[0].score, 0.8)
+
+    def test_low_score_does_nothing(self):
+        state = make_state(affiliation=0.1, attachment=0.1, exploration=0.1, agency=0.1)
+        dec = judge(state, [Opportunity("photo", score=0.1, umo=UMO)], now=T0, threshold=0.9)
+        self.assertFalse(dec.ok)
+
+
+class FakeDB:
+    def __init__(self):
+        self.kv = {}
+
+    def kv_get(self, key, default=None):
+        return self.kv.get(key, default)
+
+    def kv_set(self, key, value):
+        self.kv[key] = value
+
+    def get_profile(self, uid):
+        return {"uid": uid, "name": "老周", "relation": "相恋"}
+
+
+class FakeState:
+    mood = "平静"
+
+    def snapshot(self):
+        return {
+            "date": "2026-12-04", "time": "00:25", "weekday": "四",
+            "weather_text": "晴",
+            "activity": {"activity": "窝在沙发上", "category": "rest", "zone": "home",
+                         "place": "家", "outfit": "睡衣", "hairstyle": "松散",
+                         "behavior": {"proactive": True, "photo": True, "social": True}},
+        }
+
+
+class FakeEvent:
+    unified_msg_origin = UMO
+    message_str = ""
+
+    def is_private_chat(self):
+        return True
+
+
+class FakePlugin:
+    def __init__(self):
+        self.db = FakeDB()
+        self.state = FakeState()
+        self.amo_state = None
+        self._amo_world_sync_at = 0.0
+        self.cfg = {"unified_state": True, "conversation_hold_minutes": 10,
+                    "behavior_judge_threshold": 0.5}
+
+    def cfg_bool(self, key, default=False):
+        return bool(self.cfg.get(key, default))
+
+    def cfg_int(self, key, default=0):
+        return int(self.cfg.get(key, default))
+
+    def cfg_float(self, key, default=0.0):
+        return float(self.cfg.get(key, default))
+
+    def cfg_str(self, key, default=""):
+        return str(self.cfg.get(key, default))
+
+    def _canonical_uid(self, event):
+        return "42"
+
+    def _is_talking_to_me(self, event):
+        return True
+
+    def _inner_state(self):
+        return {"pleasure": 0.6, "affiliation": 0.7, "attachment": 0.6,
+                "security": 0.6, "exploration": 0.5, "agency": 0.6}
+
+
+class WiringTest(unittest.TestCase):
+    def setUp(self):
+        self.plugin = FakePlugin()
+        self.engine = wiring.setup(self.plugin)
+        self.assertIsNotNone(self.engine)
+
+    def test_setup_can_be_disabled(self):
+        plugin = FakePlugin()
+        plugin.cfg["unified_state"] = False
+        self.assertIsNone(wiring.setup(plugin))
+
+    def test_note_user_marks_conversation(self):
+        wiring.note_user(self.plugin, FakeEvent(), "今天好累")
+        snap = wiring.snapshot(self.plugin)
+        self.assertEqual(snap["conversation"]["status"], "incoming")
+        self.assertTrue(snap["conversation"]["busy"])
+
+    def test_proactive_blocked_while_talking_reply_allowed(self):
+        wiring.note_user(self.plugin, FakeEvent(), "今天好累")
+        dec = wiring.adjudicate(self.plugin, [wiring.opportunity("proactive", score=0.9, umo=UMO)])
+        self.assertFalse(dec.ok)
+        dec = wiring.adjudicate(self.plugin, [wiring.opportunity("reply", score=0.9, umo=UMO)])
+        self.assertTrue(dec.ok)
+
+    def test_record_action_feeds_cooldown(self):
+        wiring.record_action(self.plugin, "proactive", umo=UMO, ok=True)
+        dec = wiring.adjudicate(self.plugin, [wiring.opportunity("proactive", score=0.9, umo=UMO)])
+        self.assertFalse(dec.ok)
+        self.assertIn("冷却", dec.explain())
+
+    def test_record_failed_action_does_not_mark_done(self):
+        wiring.record_action(self.plugin, "ritual:goodnight", umo=UMO, ok=False)
+        dec = wiring.adjudicate(self.plugin, [
+            wiring.opportunity("ritual:goodnight", score=0.9, umo=UMO)])
+        # 失败不写行为记忆 → 不应被冷却挡住
+        self.assertTrue(dec.ok)
+
+    def test_sleep_blocks_scene_opportunity(self):
+        wiring.sleep_changed(self.plugin, True, umo=UMO)
+        dec = wiring.adjudicate(self.plugin, [wiring.opportunity("photo", score=0.9, umo=UMO)])
+        self.assertFalse(dec.ok)
+
+
+if __name__ == "__main__":
+    unittest.main()

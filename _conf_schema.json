@@ -1723,5 +1723,23 @@
     "description": "发说说额外禁发的词（逗号分隔）",
     "hint": "内置已拦链接、长数字、金额、住址、私聊来源，这里再加你不想公开的词。",
     "default": ""
+  },
+  "unified_state": {
+    "type": "bool",
+    "description": "统一状态架构（AmoState）",
+    "default": true,
+    "hint": "对话状态/机会池/行为裁决。关掉退回各自判断的旧行为。"
+  },
+  "conversation_hold_minutes": {
+    "type": "int",
+    "description": "对话压住主动行为的窗口（分钟）",
+    "default": 10,
+    "hint": "他刚说过话的这段时间内，仪式/主动/场景机会都不抢方向盘。"
+  },
+  "behavior_judge_threshold": {
+    "type": "float",
+    "description": "行为裁决阈值",
+    "default": 0.5,
+    "hint": "低于这个分就不做。太高会变得很闷，太低会变得很吵。"
   }
 }

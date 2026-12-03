@@ -497,6 +497,16 @@ class LearnMixin:
         text = str(text or "").strip()
         if not umo or not text:
             return
+        # 2026-12-04：她的话真的发出去了 → BOT_MESSAGE。
+        # 注意只在发送成功后调用：「系统以为说了、其实没发出去」就是这么来的。
+        try:
+            try:
+                from .state_wiring import note_bot as _state_note_bot
+            except ImportError:
+                from amo_core.state_wiring import note_bot as _state_note_bot  # type: ignore
+            _state_note_bot(self, umo, text)
+        except Exception as _state_exc:
+            logger.debug("[amo] 统一状态（机器人消息）失败: %s" % _state_exc)
         last_user = ""
         try:
             saved = self._last_bot_saved.get(umo)

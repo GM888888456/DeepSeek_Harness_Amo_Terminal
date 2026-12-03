@@ -1,0 +1,301 @@
+# -*- coding: utf-8 -*-
+"""统一状态的插件接线（2026-12-04）。
+
+状态层本身不认识 AstrBot；这个模块负责：
+
+- ``setup``           插件启动时建 StateEngine（状态树 + 事件总线 + 落盘）
+- ``note_user``       他说话 → USER_MESSAGE（对话阶段、打断、世界快照）
+- ``note_bot``        她说话 → BOT_MESSAGE（**发送成功之后**才调）
+- ``busy``            这一刻有没有一段压得住主动行为的对话
+- ``adjudicate``      把机会交给 BehaviorJudge，单点裁决
+- ``record_action``   动作真的完成了才回写行为记忆
+"""
+
+from __future__ import annotations
+
+import logging
+import time
+
+try:  # AstrBot 的 logger；纯模块测试时退回标准 logging
+    from astrbot.api import logger  # type: ignore
+except Exception:  # pragma: no cover
+    logger = logging.getLogger("amo.state")
+
+from .behavior import BehaviorMemory, Opportunity, OpportunityBus, judge
+from .state import Event, StateEngine, StateStore
+from .state import transition
+from .state.domains import conversation as conversation_domain
+
+try:
+    from .state.event import (
+        ACTION_CANCELLED, ACTION_COMPLETED, ACTION_FAILED, ACTION_STARTED,
+        ACTIVITY_CHANGED, EMOTION_CHANGED, OPPORTUNITY_DECIDED,
+        RELATION_CHANGED, SCENE_CHANGED, SCHEDULE_CHANGED,
+    )
+except Exception:  # pragma: no cover
+    ACTION_CANCELLED = ACTION_COMPLETED = ACTION_FAILED = ACTION_STARTED = ""
+    ACTIVITY_CHANGED = EMOTION_CHANGED = OPPORTUNITY_DECIDED = ""
+    RELATION_CHANGED = SCENE_CHANGED = SCHEDULE_CHANGED = ""
+
+_WORLD_SYNC_GAP = 30.0
+
+
+def _now() -> float:
+    return time.time()
+
+
+def engine_of(plugin):
+    return getattr(plugin, "amo_state", None)
+
+
+def _threshold(plugin) -> float:
+    try:
+        return max(0.0, min(1.0, float(plugin.cfg_float("behavior_judge_threshold", 0.5))))
+    except Exception:
+        return 0.5
+
+
+def _hold_seconds(plugin) -> float:
+    """一段对话能压住主动行为多久（默认 10 分钟）。"""
+    try:
+        return max(60.0, float(plugin.cfg_int("conversation_hold_minutes", 10)) * 60.0)
+    except Exception:
+        return 600.0
+
+
+def setup(plugin):
+    if getattr(plugin, "amo_state", None) is not None:
+        return plugin.amo_state
+    try:
+        if not plugin.cfg_bool("unified_state", True):
+            logger.debug("[amo] 统一状态开关关闭（unified_state=false）")
+            return None
+    except Exception:
+        pass
+    db = getattr(plugin, "db", None)
+    if db is None or not callable(getattr(db, "kv_get", None)):
+        return None
+    try:
+        store = StateStore(db.kv_get, db.kv_set, clock=time.time,
+                           interval=20.0, logger=logger)
+        engine = StateEngine(store.load(), store=store, clock=time.time, logger=logger)
+    except Exception as exc:
+        logger.warning("[amo] 统一状态初始化失败: %s" % exc)
+        return None
+    plugin.amo_state = engine
+    plugin.amo_opportunities = OpportunityBus(clock=time.time)
+    try:
+        sync_world(plugin, force=True)
+        conv = conversation_domain.busy(engine.state.conversation, _now())
+        logger.info(
+            "[amo] 统一状态已就绪（schema=%s，对话=%s）"
+            % (engine.state.get("schema"), transition.label(conv.get("status") or ""))
+        )
+    except Exception as exc:
+        logger.debug("[amo] 统一状态初始同步失败: %s" % exc)
+    return engine
+
+
+# ---------------------------------------------------------------------------
+# 事实写入
+# ---------------------------------------------------------------------------
+
+def sync_world(plugin, *, force: bool = False) -> None:
+    """把 HumanState 的日程/场景/九维灌进状态树（30 秒最多一次）。"""
+    engine = engine_of(plugin)
+    state = getattr(plugin, "state", None)
+    if engine is None or state is None:
+        return
+    now = _now()
+    last = float(getattr(plugin, "_amo_world_sync_at", 0.0) or 0.0)
+    if not force and now - last < _WORLD_SYNC_GAP:
+        return
+    plugin._amo_world_sync_at = now
+    try:
+        snap = state.snapshot()
+    except Exception:
+        snap = None
+    if isinstance(snap, dict) and snap:
+        engine.emit(SCENE_CHANGED, snap=snap)
+    inner = {}
+    try:
+        inner = plugin._inner_state() or {}
+    except Exception:
+        inner = {}
+    if isinstance(inner, dict) and inner:
+        engine.emit(EMOTION_CHANGED, inner=inner, mood=str(getattr(state, "mood", "") or ""))
+
+
+def note_user(plugin, event, text) -> None:
+    engine = engine_of(plugin)
+    if engine is None:
+        return
+    try:
+        uid = plugin._canonical_uid(event)
+    except Exception:
+        uid = ""
+    umo = str(getattr(event, "unified_msg_origin", "") or "")
+    private = True
+    try:
+        private = bool(event.is_private_chat())
+    except Exception:
+        pass
+    addressed = private or bool(getattr(event, "amo_real_wake", False)) \
+        or bool(getattr(event, "amo_force_reply", False))
+    if not addressed:
+        try:
+            addressed = bool(plugin._is_talking_to_me(event))
+        except Exception:
+            addressed = False
+    profile = None
+    try:
+        profile = plugin.db.get_profile(uid) or {}
+    except Exception:
+        profile = None
+    snap = None
+    try:
+        snap = plugin.state.snapshot()
+    except Exception:
+        snap = None
+    if isinstance(snap, dict) and snap:
+        plugin._amo_world_sync_at = _now()
+    engine.note_user(umo, uid=uid, text=str(text or ""), addressed=addressed,
+                     group=not private, snap=snap, profile=profile)
+    # 他说话 → 正在进行的非对话行为被打断（不是两个系统同时跑）
+    _interrupt_if_needed(plugin, engine, umo)
+
+
+def _interrupt_if_needed(plugin, engine, umo="") -> None:
+    current = str((engine.state.behavior or {}).get("current") or "")
+    if not current:
+        return
+    from .behavior import priority
+    if priority.tier_of(current) <= priority.TIER_CURRENT:
+        return
+    info = conversation_domain.live(engine.state.conversation, umo, _now(), window=180.0)
+    if info.get("status") not in transition.LIVE:
+        return
+    engine.action(ACTION_CANCELLED, current, umo=umo, payload={"why": "interrupted"})
+    logger.debug("[amo] 行为被打断：%s（%s）" % (current, transition.label(info.get("status") or "")))
+
+
+def sleep_changed(plugin, asleep, *, umo="") -> None:
+    """她睡着/醒来：状态树里记一笔，行为裁决才知道「现在不该闹她」。"""
+    engine = engine_of(plugin)
+    if engine is None:
+        return
+    try:
+        engine.sleep(bool(asleep), umo=str(umo or ""))
+    except Exception as exc:
+        logger.debug("[amo] 统一状态（睡眠）失败: %s" % exc)
+
+
+def note_bot(plugin, umo, text="") -> None:
+    """她真的发出去了才调（在 _remember_bot_message 里）。"""
+    engine = engine_of(plugin)
+    if engine is None:
+        return
+    try:
+        engine.note_bot(umo, text=str(text or ""))
+    except Exception as exc:
+        logger.debug("[amo] 统一状态（机器人消息）失败: %s" % exc)
+
+
+def start_action(plugin, kind, *, umo="", payload=None) -> None:
+    engine = engine_of(plugin)
+    if engine is None or not kind:
+        return
+    engine.action(ACTION_STARTED, kind, umo=umo, payload=payload)
+
+
+def record_action(plugin, kind, *, umo="", ok=True, meta=None) -> None:
+    """动作完成才回写。失败也记，但「机会」本身不算做过。"""
+    engine = engine_of(plugin)
+    if engine is None or not kind:
+        return
+    engine.action(ACTION_COMPLETED if ok else ACTION_FAILED, kind, umo=umo)
+    try:
+        BehaviorMemory(engine.state.behavior, clock=time.time).note(
+            kind, now=_now(), umo=umo, ok=bool(ok), meta=meta)
+    except Exception as exc:
+        logger.debug("[amo] 行为记忆写入失败: %s" % exc)
+    if ok:
+        engine.save()
+
+
+# ---------------------------------------------------------------------------
+# 读取 / 裁决
+# ---------------------------------------------------------------------------
+
+def busy(plugin, umo="", *, window: float | None = None) -> dict:
+    engine = engine_of(plugin)
+    if engine is None:
+        return {"live": False, "status": transition.IDLE, "age": 1e9, "umo": ""}
+    window = _hold_seconds(plugin) if window is None else float(window)
+    try:
+        return conversation_domain.busy(engine.state.conversation, _now(), window=window)
+    except Exception:
+        return {"live": False, "status": transition.IDLE, "age": 1e9, "umo": ""}
+
+
+def busy_reason(plugin, umo="", *, window: float | None = None) -> str:
+    info = busy(plugin, umo, window=window)
+    if not info.get("live"):
+        return ""
+    return "他正在说话（%s，%ds 前）" % (
+        transition.label(info.get("status") or ""), int(max(0, info.get("age") or 0)))
+
+
+def opportunity(kind, *, score=0.6, source="", umo="", uid="", reason="",
+                payload=None, expires_in=0.0) -> Opportunity:
+    now = _now()
+    return Opportunity(
+        kind=kind, score=score, source=source, umo=umo, uid=uid, reason=reason,
+        payload=dict(payload or {}), created_at=now,
+        expires_at=(now + float(expires_in)) if expires_in else 0.0,
+    )
+
+
+def adjudicate(plugin, items, **kwargs):
+    """机会进池 → 单点裁决。返回 Decision（``.ok`` / ``.kind`` / ``.explain()``）。"""
+    engine = engine_of(plugin)
+    if engine is None:
+        # 没状态层时退回旧行为：不拦
+        from .behavior.judge import Decision
+        best = max((item for item in items or () if isinstance(item, Opportunity)),
+                   key=lambda item: (item.tier, -item.score), default=None)
+        return Decision(winner=None, ranked=[], rejected=[], now=_now())
+    bus = getattr(plugin, "amo_opportunities", None)
+    if bus is None:
+        bus = OpportunityBus(clock=time.time)
+        plugin.amo_opportunities = bus
+    try:
+        bus.extend(items or ())
+        pool = bus.active()
+        memory = BehaviorMemory(engine.state.behavior, clock=time.time)
+        kwargs.setdefault("threshold", _threshold(plugin))
+        kwargs.setdefault("window", _hold_seconds(plugin))
+        decision = judge(engine.state, pool, now=_now(), memory=memory, **kwargs)
+        bus.note_decision(decision)
+        bus.clear()
+        engine.emit(OPPORTUNITY_DECIDED, items=[item.to_dict() for item in decision.ranked[:6]])
+        return decision
+    except Exception as exc:
+        logger.debug("[amo] 行为裁决失败（按旧行为走）: %s" % exc)
+        from .behavior.judge import Decision
+        return Decision(winner=None, ranked=[], rejected=[], now=_now())
+
+
+def snapshot(plugin, umo="") -> dict:
+    engine = engine_of(plugin)
+    if engine is None:
+        return {}
+    try:
+        return engine.info(umo)
+    except Exception:
+        return {}
+
+
+__all__ = ["setup", "sync_world", "note_user", "note_bot", "sleep_changed", "start_action",
+           "record_action", "busy", "busy_reason", "opportunity", "adjudicate",
+           "snapshot", "engine_of"]

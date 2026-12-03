@@ -506,6 +506,16 @@ class InfraMixin:
             self._cleanup_legacy_memory_profiles()
             await asyncio.to_thread(self._merge_alias_profiles)
             self.state = HumanState(self)
+            # 2026-12-04 统一状态（P0）：一棵 AmoState + 一个事件总线。
+            # 各系统把自己的事实写进来，行为决定只有一个地方做（BehaviorJudge）。
+            try:
+                try:
+                    from . import state_wiring as _state_wiring
+                except ImportError:
+                    from amo_core import state_wiring as _state_wiring  # type: ignore
+                _state_wiring.setup(self)
+            except Exception as _state_exc:
+                logger.debug("[amo] 统一状态初始化跳过: %s" % _state_exc)
             try:
                 await self._sync_with_data_plugin()
             except Exception as exc:

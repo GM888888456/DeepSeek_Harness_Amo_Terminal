@@ -1996,6 +1996,17 @@ class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, Repl
             except Exception as exc:
                 event.amo_sender_is_lover = False
                 logger.debug("[amo] 认人失败: %s" % exc)
+            # 2026-12-04 统一状态（P1）：他这句话先写进 AmoState。
+            # 对话阶段是最高优先级之一——主动消息/仪式/游荡/拍照都读它，
+            # 不再各自猜「现在能不能打扰」。这一步在睡觉/注意力闸门之前。
+            try:
+                try:
+                    from .amo_core import state_wiring as _sw
+                except ImportError:
+                    from amo_core import state_wiring as _sw  # type: ignore
+                _sw.note_user(self, event, raw_text)
+            except Exception as _sw_exc:
+                logger.debug("[amo] 统一状态摄入失败: %s" % _sw_exc)
             # 2026-11-26：他说话了 → 社交欲掉、被在意感涨
             try:
                 # 2026-12-01：他这句话让心相动一下（以前只有"被打扰"才会动）
