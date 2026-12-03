@@ -1622,6 +1622,12 @@
     "hint": "挂在现有心跳里，不新增调度器；关掉后只会对账/缓存。",
     "default": true
   },
+  "social_follow_behavior": {
+    "type": "bool",
+    "description": "说说读日程行为",
+    "hint": "这一格写着不适合社交（睡觉/上班/路上）就不发；关掉回到只看每天条数",
+    "default": true
+  },
   "social_autopost_enabled": {
     "type": "bool",
     "description": "允许她自主发说说",

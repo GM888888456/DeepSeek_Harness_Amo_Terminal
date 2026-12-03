@@ -74,6 +74,17 @@ class SocialScheduler:
         account = self._account()
         if not account:
             return {"skipped": "no_account"}
+        # 2026-12-04：日程说这一格不适合社交（睡觉/上班/路上）就先不发；
+        # 开关默认开，关掉退回纯「每天最多几条」的旧逻辑。
+        if self.core.cfg_bool("social_follow_behavior", True):
+            try:
+                activity = self.core.plugin.state.current_activity() or {}
+                behavior = activity.get("behavior") or {}
+                if isinstance(behavior, dict) and not behavior.get("social", True):
+                    return {"skipped": "scene_not_social",
+                            "scene": str(activity.get("activity") or "")[:20]}
+            except Exception:
+                pass
         max_per_day = max(0, self.core.cfg_int("social_post_daily_max", 1))
         published = self._published_today()
         if len(published) >= max_per_day:
