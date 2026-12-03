@@ -424,6 +424,25 @@ class GroupAttention:
             return []
         return list(room.get("buffer") or [])[-max(1, int(limit or 1)):]
 
+    def status(self, *, now=None, limit=6) -> dict:
+        """面板/排查用：每个群现在的状态、剩多少窗口、刚才在聊什么。"""
+        now = self._now(now)
+        rooms = []
+        for umo, room in list(self._rooms.items())[-max(1, int(limit or 6)):]:
+            self._expire(room, now)
+            rooms.append({
+                "umo": umo,
+                "name": room.get("name") or "",
+                "state": room.get("state") or DORMANT,
+                "window_left": max(0, int(float(room.get("until") or 0) - now)),
+                "trigger": str((room.get("trigger") or {}).get("kind") or ""),
+                "trigger_text": str((room.get("trigger") or {}).get("text") or ""),
+                "last": (str(room.get("last_who") or "") + "：" + str(room.get("last_msg") or ""))[:80],
+                "preview": len(room.get("buffer") or []),
+            })
+        return {"window": int(self.window), "rooms": rooms,
+                "recent": self.recent_lines(now=now, limit=3)}
+
     def export_recent(self) -> dict:
         return {"version": 1, "items": dict(self._recent)}
 
@@ -565,6 +584,17 @@ def note_reply(plugin, umo, text) -> None:
     save_recent(plugin)
 
 
+def status(plugin) -> dict:
+    """面板读取：注意力层当前状态（拿不到就空 dict，面板不会因此报错）。"""
+    attention = getattr(plugin, "attention", None)
+    if attention is None:
+        return {}
+    try:
+        return attention.status()
+    except Exception:
+        return {}
+
+
 def prompt_extra(plugin, event, *, is_group=None) -> list:
     """给系统提示补的两块：群里的关注窗口 / 私聊里的「刚才在群里」。"""
     attention = getattr(plugin, "attention", None)
@@ -604,5 +634,5 @@ __all__ = [
     "DEFAULT_WINDOW", "DEFAULT_RECENT_TTL", "DEFAULT_PEEK_GAP",
     "GroupAttention", "keywords", "is_junk", "is_substantive", "is_question",
     "topic_hit", "short", "is_group_umo", "group_name_of",
-    "setup", "save_recent", "observe_event", "note_reply", "prompt_extra",
+    "setup", "save_recent", "observe_event", "note_reply", "prompt_extra", "status",
 ]

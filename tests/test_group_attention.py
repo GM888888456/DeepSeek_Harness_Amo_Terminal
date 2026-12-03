@@ -219,6 +219,27 @@ class PromptTest(unittest.TestCase):
         self.assertNotIn("比赛", block)
 
 
+class StatusTest(unittest.TestCase):
+    def test_status_lists_rooms(self):
+        att, _ = make()
+        att.observe(UMO, "阿墨在吗", who="老王", uid="u1",
+                    group_name="老乡群", mentions_me=True)
+        row = att.status()
+        self.assertEqual(row["window"], 180)
+        self.assertEqual(len(row["rooms"]), 1)
+        self.assertEqual(row["rooms"][0]["name"], "老乡群")
+        self.assertEqual(row["rooms"][0]["state"], G.ATTENTIVE)
+        self.assertGreater(row["rooms"][0]["window_left"], 170)
+
+    def test_status_after_expiry(self):
+        att, clock = make(window=180)
+        att.observe(UMO, "阿墨在吗", who="老王", uid="u1", mentions_me=True)
+        clock.tick(200)
+        row = att.status()
+        self.assertEqual(row["rooms"][0]["state"], G.DORMANT)
+        self.assertEqual(row["rooms"][0]["window_left"], 0)
+
+
 class KeywordTest(unittest.TestCase):
     def test_topic_hit_same_topic(self):
         self.assertTrue(G.topic_hit("重庆火锅好吃吗", "重庆的火锅排队很久"))

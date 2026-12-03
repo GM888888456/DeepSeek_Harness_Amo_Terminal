@@ -562,6 +562,19 @@ class WebApiMixin:
                    "feel": self.state.feel_snapshot() if hasattr(self.state, "feel_snapshot") else {}}
         except Exception:
             now = {}
+        # 2026-12-04：把注意力层和这一格的分镜一起露出来（只读，面板读不到就当空）
+        try:
+            try:
+                from .group_attention import status as _attn_status
+            except ImportError:
+                from amo_core.group_attention import status as _attn_status  # type: ignore
+            now["attention"] = _attn_status(self)
+        except Exception:
+            now["attention"] = {}
+        try:
+            now["scene_stage"] = self.db.kv_get("scene_stage", {}) or {}
+        except Exception:
+            now["scene_stage"] = {}
         return {"code": 0, "data": {"edges": edges, "persons": persons,
                                     "thoughts": thoughts, "now": now}}
 
