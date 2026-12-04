@@ -169,7 +169,7 @@ class StoreTest(unittest.TestCase):
         store = StateStore(kv.get, kv.set, clock=lambda: T0)
         loaded = store.load()
         self.assertEqual(loaded.world["place"], "")
-        self.assertEqual(loaded.get("schema"), 1)
+        self.assertEqual(loaded.get("schema"), 2)
 
     def test_unchanged_state_is_not_rewritten(self):
         kv = _KV()
