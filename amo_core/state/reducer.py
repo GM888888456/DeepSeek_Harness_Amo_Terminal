@@ -124,6 +124,37 @@ def reduce(state, event, *, clock=None) -> list[E.Event]:
             state.emotion["heartflow_source"] = str(event.get("source") or "heartflow")
             state.emotion["heartflow_at"] = now
 
+    elif kind == E.SCHEDULE_DATA_IMPORTED:
+        days = event.get("days")
+        context = event.get("context")
+        profile = event.get("profile")
+        if isinstance(days, dict):
+            state.schedule["days"] = copy.deepcopy(days)
+        if isinstance(context, dict):
+            state.schedule["context"] = copy.deepcopy(context)
+        if isinstance(profile, dict):
+            state.schedule["profile"] = copy.deepcopy(profile)
+        state.schedule["updated_at"] = now
+        state.data["schedule_meta"] = {
+            "legacy_imported": True,
+            "source": str(event.get("source") or "legacy_kv"),
+            "updated_at": now,
+        }
+
+    elif kind == E.SCHEDULE_DATA_CHANGED:
+        field = str(event.get("field") or "")
+        data = event.get("data")
+        if field in ("days", "context", "profile") and isinstance(data, dict):
+            state.schedule[field] = copy.deepcopy(data)
+            state.schedule["updated_at"] = now
+            meta = dict(state.data.get("schedule_meta") or {})
+            meta.update({
+                "legacy_imported": True,
+                "source": str(event.get("source") or "schedule"),
+                "updated_at": now,
+            })
+            state.data["schedule_meta"] = meta
+
     elif kind == E.SOUL_PROFILE_CHANGED:
         patch = event.get("values") or {}
         state.data["soul"] = merge_vector(state.data.get("soul"), patch, SOUL_DEFAULTS)
