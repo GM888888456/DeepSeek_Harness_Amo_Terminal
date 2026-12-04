@@ -21,6 +21,8 @@ from __future__ import annotations
 
 import copy
 
+from .vectors import SOUL_DEFAULTS, STATE_DEFAULTS
+
 SCHEMA = 1
 
 WORLD_FIELDS = (
@@ -41,6 +43,8 @@ def default_state(now: float = 0.0) -> dict:
         },
         "conversation": {"rooms": {}, "last_umo": "", "session": 0},
         "emotion": {"inner": {}, "mood": "", "at": 0.0},
+        "soul": dict(SOUL_DEFAULTS),
+        "state_vector": dict(STATE_DEFAULTS),
         "relation": {"uid": "", "name": "", "relation": "", "closeness": 0.0, "at": 0.0},
         "social": {
             "last_contact": 0.0, "ignored": 0, "pending": {},
@@ -109,6 +113,14 @@ class AmoState:
     @property
     def emotion(self) -> dict:
         return self.data["emotion"]
+
+    @property
+    def soul(self) -> dict:
+        return self.data["soul"]
+
+    @property
+    def state_vector(self) -> dict:
+        return self.data["state_vector"]
 
     @property
     def relation(self) -> dict:
