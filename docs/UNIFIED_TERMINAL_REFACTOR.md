@@ -272,3 +272,16 @@ Cutover boundary: this changes the persistence path only when the unified state 
 - The original Heartflow KV records are not deleted or overwritten. The canonical state vector continues to receive only explicitly sourced dimensions.
 
 This completes the first persistence convergence of the two largest state producers. It does not yet remove their internal calculations or retire their legacy history tables.
+
+
+### Implementation slice F — schedule persistence converges into AmoState
+
+- Added the canonical schedule domain: day snapshots, full-day detail snapshots, context, profile, version and migration metadata.
+- The one-time migration merges the old KV schedule snapshot with the old SQL schedule table. SQL rows are loaded first; the KV snapshot wins for duplicate dates.
+- `AmoDB.list_schedules()` provides a read-only enumeration for migration.
+- The shared adapter now handles `get_schedule`, `save_schedule`, `list_schedules`, `fade_schedules`, `purge_schedules`, `schedule_full_<day>`, and `schedule_version`.
+- `HumanState.db`, the plugin DB facade and Heartflow now share the adapter. Unhandled AmoDB methods are forwarded to the original DB object.
+- Retention operations now update the canonical schedule aggregate. The original SQL/KV records are retained as migration backup and are not deleted by this adapter.
+- The state schema was raised to version 2; loading a schema-1 aggregate adds the new domains while preserving unknown legacy fields.
+
+This consolidates schedule persistence and access, not the scheduling algorithms. The legacy ScheduleEngine and its segment/decision logic still need a separate behavior-level unification pass.
