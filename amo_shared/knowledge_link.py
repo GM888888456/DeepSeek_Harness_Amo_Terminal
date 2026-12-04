@@ -244,7 +244,8 @@ class KnowledgeLink:
 
     async def search_async(self, query: str, *, limit: int = 5,
                            budget_chars: int = 600, domains=None,
-                           entity_ids=None) -> dict:
+                           entity_ids=None, scope_type: str = "private",
+                           scope_entity_id: str = "", visibility=None) -> dict:
         """本地优先、远端补充的显式异步检索；不会自动注入聊天。"""
         local = self.search(query, limit=limit, budget_chars=budget_chars)
         try:
@@ -254,7 +255,8 @@ class KnowledgeLink:
                 return local
             remote = await gateway.retrieve_context(
                 query, domains=domains, entity_ids=entity_ids,
-                limit=limit, include_proposed=False,
+                scope_type=scope_type, scope_entity_id=scope_entity_id,
+                visibility=visibility, limit=limit, include_proposed=False,
             )
         except Exception as exc:
             if local.get("ok"):
