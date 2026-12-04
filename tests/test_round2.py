@@ -88,9 +88,10 @@ def test_definition_sentence_of_16_chars_is_knowledge():
 # ---------------------------------------------------------------------------
 # 面板：三张雷达并排
 # ---------------------------------------------------------------------------
-def test_three_radars_share_one_grid():
+def test_two_radars_share_one_responsive_grid():
     html = open(os.path.join(ROOT, "views", "dashboard", "index.html"), encoding="utf-8").read()
-    for canvas in ("radarInner", "radarAttention", "radarSchedule"):
+    for canvas in ("radarSoul", "radarState"):
         assert canvas in html
-    assert "radar-pair" not in html
-    assert "grid-template-columns: repeat(3, minmax(0, 1fr))" in html
+    for legacy_canvas in ("radarInner", "radarAttention", "radarSchedule"):
+        assert legacy_canvas not in html
+    assert "grid-template-columns: repeat(2, minmax(0, 1fr))" in html
