@@ -16,7 +16,7 @@ from amo_core.state import AmoState, StateEngine
 from heartflow import Desire, DIMENSIONS, EVENT_DELTAS, Heartflow, HeartflowEvent
 from amo_core.state.vectors import (
     SOUL_DIMENSIONS, STATE_DIMENSIONS, normalize_vector,
-    SOUL_DEFAULTS, STATE_DEFAULTS, state_from_heartflow,
+    SOUL_DEFAULTS, STATE_DEFAULTS, state_from_heartflow, state_from_mental,
 )
 
 
@@ -61,6 +61,33 @@ class DualVectorTest(unittest.TestCase):
         engine.emit("STATE_VECTOR_CHANGED", values=dict(STATE_DEFAULTS))
         self.assertTrue(engine.state.data["soul_meta"]["initialized"])
         self.assertTrue(engine.state.data["state_meta"]["initialized"])
+
+    def test_mental_state_is_authoritative_for_affect_and_physiology(self):
+        vector = state_from_mental({
+            "inner": {
+                "pleasure": 0.82, "security": 0.25,
+                "affiliation": 0.72, "attachment": 0.68,
+            },
+            "axes": {"stress": 0.64},
+            "physiology": {"energy": 0.31, "fatigue": 0.77},
+        })
+        self.assertEqual(vector["joy"], 0.82)
+        self.assertEqual(vector["sadness"], 0.18)
+        self.assertEqual(vector["fear"], 0.75)
+        self.assertEqual(vector["anger"], 0.64)
+        self.assertEqual(vector["energy"], 0.31)
+        self.assertEqual(vector["fatigue"], 0.77)
+        self.assertEqual(vector["intimacy"], 0.72)
+        self.assertNotIn("libido", vector)
+        self.assertNotIn("reproduction", vector)
+
+    def test_mental_state_ignores_missing_or_invalid_axes(self):
+        self.assertEqual(state_from_mental({}), {})
+        vector = state_from_mental({
+            "inner": {"pleasure": "unknown"},
+            "physiology": {"energy": True},
+        })
+        self.assertEqual(vector, {})
 
     def test_heartflow_declares_separate_human_drives(self):
         self.assertIn(Desire.LIBIDO, DIMENSIONS)
