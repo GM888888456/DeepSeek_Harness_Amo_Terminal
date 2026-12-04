@@ -261,3 +261,14 @@ Validation update for implementation slices B/C:
 - Added adapter tests for one-time import, canonical writes, legacy preservation and snapshot visibility. CI's isolated state-contract command now includes these tests.
 
 Cutover boundary: this changes the persistence path only when the unified state engine is enabled. If that engine is disabled or unavailable, the existing DB-backed MentalState path remains as a compatibility fallback. The legacy record is intentionally retained pending later backup/parity verification.
+
+
+### Implementation slice E — Heartflow shares the canonical KV aggregate
+
+- `StateBackedKV` now intercepts both `mental_state` and Heartflow's current-value/provenance keys.
+- On first access, the old Heartflow record and its dimension-provenance metadata are imported into `AmoState`; subsequent value/provenance writes update the canonical aggregate.
+- `heartflow_log` remains in the legacy KV for now because it is an event history rather than the current state snapshot.
+- During unified-state setup, the plugin's Heartflow instance and MentalState instance receive the same adapter. When unified state is disabled, both retain the old DB-backed fallback.
+- The original Heartflow KV records are not deleted or overwritten. The canonical state vector continues to receive only explicitly sourced dimensions.
+
+This completes the first persistence convergence of the two largest state producers. It does not yet remove their internal calculations or retire their legacy history tables.
