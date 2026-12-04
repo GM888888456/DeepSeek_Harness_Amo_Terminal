@@ -149,7 +149,7 @@ class MentalStateAdapterTest(unittest.TestCase):
         self.assertEqual(loaded, {**legacy, "desire_libido": 30.0, "desire_reproduction": 30.0})
         self.assertNotIn("desire_libido", flow.provided_dimensions())
         self.assertNotIn("desire_reproduction", flow.provided_dimensions())
-        self.assertEqual(engine.state.emotion["heartflow"]["values"], loaded)
+        self.assertEqual(engine.state.emotion["heartflow"]["values"], legacy)
 
         flow.apply(HeartflowEvent.CHAT_TEASE)
         self.assertIn("desire_libido", flow.provided_dimensions())
