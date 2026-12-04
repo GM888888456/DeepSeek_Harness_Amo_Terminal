@@ -257,7 +257,18 @@ class HumanState:
             logger.debug("[amo] 心相模块不可用: %s" % exc)
             return None
         try:
-            ms = MentalState(self.db)
+            store = self.db
+            engine = getattr(self.p, "amo_state", None)
+            if engine is not None:
+                try:
+                    from .state.kv_adapter import StateBackedKV
+                except ImportError:
+                    from amo_core.state.kv_adapter import StateBackedKV  # type: ignore
+                store = getattr(self.p, "_amo_state_kv", None)
+                if store is None:
+                    store = StateBackedKV(self.db, engine)
+                    self.p._amo_state_kv = store
+            ms = MentalState(store)
             ms.load()
             if getattr(ms, "fresh", False):
                 # 旧库升级：只在新库第一次建立时迁移一次，之后不再重复
