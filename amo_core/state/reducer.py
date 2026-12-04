@@ -98,10 +98,17 @@ def reduce(state, event, *, clock=None) -> list[E.Event]:
         provided = set(meta.get("provided") or ())
         if isinstance(patch, dict):
             provided.update(key for key in patch if key in SOUL_DEFAULTS)
+        source = str(event.get("source") or "runtime")
+        provenance = dict(meta.get("provenance") or {})
+        if isinstance(patch, dict):
+            for key in patch:
+                if key in SOUL_DEFAULTS:
+                    provenance[key] = {"source": source, "updated_at": now}
         meta.update({
             "provided": sorted(provided),
+            "provenance": provenance,
             "initialized": set(SOUL_DEFAULTS).issubset(provided),
-            "source": str(event.get("source") or "runtime"),
+            "source": source,
             "updated_at": now,
         })
         state.data["soul_meta"] = meta
@@ -113,10 +120,17 @@ def reduce(state, event, *, clock=None) -> list[E.Event]:
         provided = set(meta.get("provided") or ())
         if isinstance(patch, dict):
             provided.update(key for key in patch if key in STATE_DEFAULTS)
+        source = str(event.get("source") or "runtime")
+        provenance = dict(meta.get("provenance") or {})
+        if isinstance(patch, dict):
+            for key in patch:
+                if key in STATE_DEFAULTS:
+                    provenance[key] = {"source": source, "updated_at": now}
         meta.update({
             "provided": sorted(provided),
+            "provenance": provenance,
             "initialized": set(STATE_DEFAULTS).issubset(provided),
-            "source": str(event.get("source") or "runtime"),
+            "source": source,
             "updated_at": now,
         })
         state.data["state_meta"] = meta
