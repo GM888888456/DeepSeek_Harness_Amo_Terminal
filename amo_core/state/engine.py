@@ -50,7 +50,7 @@ class StateEngine:
             )
             persisted = self.store.save(self.state, force=force_persist)
             if force_persist and not persisted:
-                raise RuntimeError("failed to persist canonical MentalState snapshot")
+                raise RuntimeError("failed to persist imported canonical state snapshot")
         return processed
 
     def note_user(self, umo, *, uid="", text="", addressed=False, group=False, snap=None, profile=None):
