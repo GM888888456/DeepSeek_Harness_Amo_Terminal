@@ -248,6 +248,24 @@ class FailureTest(MigrationCase):
         self.assertIs(again.init(), KnowledgeDBState.FAILED)
         self.assertIn("checksum", " ".join(again.errors))
 
+    def test_migration_ledger_gap_refused(self):
+        manager = self.ready()
+        manager.db.execute("DELETE FROM schema_migrations WHERE version=1")
+        manager.close()
+
+        again = self.manager()
+        self.assertIs(again.init(), KnowledgeDBState.FAILED)
+        self.assertIn("版本不连续", " ".join(again.errors))
+
+    def test_migration_name_tampering_refused(self):
+        manager = self.ready()
+        manager.db.execute("UPDATE schema_migrations SET name='forged' WHERE version=1")
+        manager.close()
+
+        again = self.manager()
+        self.assertIs(again.init(), KnowledgeDBState.FAILED)
+        self.assertIn("名称与代码不一致", " ".join(again.errors))
+
     def test_unknown_applied_migration_refused(self):
         manager = self.ready(migrations=CHAIN_NEXT)
         manager.close()
