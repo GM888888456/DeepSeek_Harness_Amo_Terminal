@@ -83,8 +83,10 @@ from .service import KnowledgeService
 from .learning_engine import LearningEngine
 from .scheduler import LearningScheduler, RetryPolicy
 from .retriever import Retriever, package, sanitize_for_injection
+from .data_platform import AmoDataGateway
 
 __all__ = [
+    "AmoDataGateway",
     "DB_NAME",
     "DEFAULT_DIR_NAME",
     "ENUM_REGISTRY",
