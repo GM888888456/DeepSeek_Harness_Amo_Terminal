@@ -75,6 +75,8 @@ class Desire(_StrEnum):
     TONGUE = "desire_tongue"  # 舌：想吃想喝
     BODY = "desire_body"      # 身：想被抱、想亲近
     MIND = "desire_mind"      # 意：想被理解、想有共鸣
+    LIBIDO = "desire_libido"   # 性欲：独立于普通亲密需求的性驱动力
+    REPRODUCTION = "desire_reproduction"  # 繁衍欲望：对生育/延续生命的动机
 
 
 class HeartflowEvent(_StrEnum):
