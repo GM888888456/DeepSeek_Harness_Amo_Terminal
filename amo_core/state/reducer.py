@@ -93,9 +93,17 @@ def reduce(state, event, *, clock=None) -> list[E.Event]:
 
     elif kind == E.SOUL_PROFILE_CHANGED:
         state.data["soul"] = merge_vector(state.data.get("soul"), event.get("values") or {}, SOUL_DEFAULTS)
+        state.data["soul_meta"] = {
+            "initialized": True, "source": str(event.get("source") or "runtime"),
+            "updated_at": now,
+        }
 
     elif kind == E.STATE_VECTOR_CHANGED:
         state.data["state_vector"] = merge_vector(state.data.get("state_vector"), event.get("values") or {}, STATE_DEFAULTS)
+        state.data["state_meta"] = {
+            "initialized": True, "source": str(event.get("source") or "runtime"),
+            "updated_at": now,
+        }
 
     elif kind == E.RELATION_CHANGED:
         relation_domain.sync(state.relation, event.get("profile") or {}, now=now)
