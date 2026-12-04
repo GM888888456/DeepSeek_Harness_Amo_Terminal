@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import copy
+import math
 import random
 from datetime import date
 
@@ -19,11 +20,16 @@ DEFAULT_ROUTINE = {
 def normalize_routine(value):
     source = value if isinstance(value, dict) else {}
     routine = dict(source)
-    routine["adaptive_timing"] = bool(source.get("adaptive_timing", True))
+    adaptive = source.get("adaptive_timing", True)
+    if isinstance(adaptive, str):
+        adaptive = adaptive.strip().lower() not in ("0", "false", "off", "no", "disabled")
+    routine["adaptive_timing"] = bool(adaptive)
     raw_range = source.get("day_shift_range_min", DEFAULT_ROUTINE["day_shift_range_min"])
+    if not isinstance(raw_range, (list, tuple)) or len(raw_range) != 2:
+        raw_range = DEFAULT_ROUTINE["day_shift_range_min"]
     try:
         low, high = int(raw_range[0]), int(raw_range[1])
-    except (TypeError, ValueError, IndexError, KeyError):
+    except (TypeError, ValueError):
         low, high = DEFAULT_ROUTINE["day_shift_range_min"]
     low = max(-90, min(90, low))
     high = max(-90, min(90, high))
@@ -32,6 +38,8 @@ def normalize_routine(value):
     routine["day_shift_range_min"] = [low, high]
     try:
         probability = float(source.get("social_probability", DEFAULT_ROUTINE["social_probability"]))
+        if not math.isfinite(probability):
+            raise ValueError("non-finite social probability")
     except (TypeError, ValueError):
         probability = DEFAULT_ROUTINE["social_probability"]
     routine["social_probability"] = max(0.0, min(1.0, probability))
