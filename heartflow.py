@@ -364,9 +364,11 @@ class Heartflow:
     """数值仓库 + 纯加减法。调用方负责决定「发生了什么」。"""
 
     KEY = "heartflow"
+    PROVENANCE_KEY = "heartflow_dimensions_v1"
 
     def __init__(self, db, clock=None):
         self.db = db
+        self._provided_dimensions = None
         # 时区和终端一致：容器是 UTC，直接 datetime.now() 会让「此刻的基线」
         # 和「今天」都差 8 小时（H019）。插件构造时会把 _clock_now 传进来。
         self._clock = clock
@@ -394,12 +396,38 @@ class Heartflow:
             except (TypeError, ValueError):
                 value = BASELINE
             values[dim.value] = clamp(value)
+        # 旧库没有 provenance 时，只承认原始记录里确实存在的维度。
+        # 新增的 libido/reproduction 不会因为 load() 补默认值而被伪装成真实数据。
+        try:
+            metadata = self.db.kv_get(self.PROVENANCE_KEY, None)
+        except Exception:
+            metadata = None
+        if isinstance(metadata, dict) and metadata.get("schema") == 1:
+            supplied = metadata.get("provided") or []
+            self._provided_dimensions = {
+                str(name) for name in supplied
+                if str(name) in _DIM_BY_NAME
+            }
+        else:
+            raw_keys = set(raw.keys()) if isinstance(raw, dict) else set()
+            self._provided_dimensions = raw_keys.intersection(_DIM_BY_NAME)
         return values
+
+    def provided_dimensions(self) -> frozenset:
+        """返回有持久化来源的维度；不把自动补齐的默认值算作事实。"""
+        if self._provided_dimensions is None:
+            self.load()
+        return frozenset(self._provided_dimensions or ())
 
     def save(self, values: dict) -> dict:
         clean = {dim.value: clamp(values.get(dim.value, BASELINE)) for dim in DIMENSIONS}
         try:
             self.db.kv_set(self.KEY, clean)
+            if self._provided_dimensions is not None:
+                self.db.kv_set(self.PROVENANCE_KEY, {
+                    "schema": 1,
+                    "provided": sorted(self._provided_dimensions),
+                })
         except Exception:
             pass
         return clean
@@ -558,6 +586,11 @@ class Heartflow:
 
     def _apply_steps(self, values: dict, merged: dict) -> dict:
         """把一组增量落到数值上：饱和、六欲硬顶、夹边，保存后返回。"""
+        if self._provided_dimensions is None:
+            self.load()
+        self._provided_dimensions.update(
+            name for name in merged if name in _DIM_BY_NAME
+        )
         for name, step in merged.items():
             current = values[name]
             dim = _dim_of(name)
@@ -697,8 +730,10 @@ class Heartflow:
         try:
             if hunger is not None:
                 values[Physiology.HUNGER.value] = clamp(float(hunger))
+                self._provided_dimensions.add(Physiology.HUNGER.value)
             if energy is not None:
                 values[Physiology.ENERGY.value] = clamp(float(energy))
+                self._provided_dimensions.add(Physiology.ENERGY.value)
         except (TypeError, ValueError):
             return values
         return self.save(values)
@@ -747,6 +782,7 @@ _NAMES = {
     Emotion.LOVE: "爱", Emotion.DISGUST: "恶", Emotion.SURPRISE: "惊",
     Desire.EYE: "眼", Desire.EAR: "耳", Desire.NOSE: "鼻", Desire.TONGUE: "舌",
     Desire.BODY: "身", Desire.MIND: "意",
+    Desire.LIBIDO: "性欲", Desire.REPRODUCTION: "繁衍欲望",
 }
 
 
