@@ -198,7 +198,7 @@ def reduce(state, event, *, clock=None) -> list[E.Event]:
             if key not in SOUL_DEFAULTS:
                 continue
             if not _valid_vector_value(patch.get(key)):
-                verified.discard(key)
+                # 无效 patch 被 merge_vector 忽略；保留上一次有效值及其证据。
                 continue
             record = evidence.get(key)
             if not isinstance(record, dict):
