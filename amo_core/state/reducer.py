@@ -101,6 +101,29 @@ def reduce(state, event, *, clock=None) -> list[E.Event]:
             )
             state.emotion["mental_state_at"] = now
 
+    elif kind == E.HEARTFLOW_SNAPSHOT_IMPORTED:
+        values = event.get("values")
+        provenance = event.get("provenance")
+        if isinstance(values, dict):
+            state.emotion["heartflow"] = {
+                "values": copy.deepcopy(values),
+                "provenance": copy.deepcopy(provenance) if isinstance(provenance, dict) else {},
+            }
+            state.emotion["heartflow_source"] = str(event.get("source") or "legacy_kv")
+            state.emotion["heartflow_at"] = now
+
+    elif kind == E.HEARTFLOW_SNAPSHOT_CHANGED:
+        field = str(event.get("field") or "")
+        data = event.get("data")
+        current = state.emotion.setdefault("heartflow", {"values": {}, "provenance": {}})
+        if field == "values" and isinstance(data, dict):
+            current["values"] = copy.deepcopy(data)
+        elif field == "provenance" and isinstance(data, dict):
+            current["provenance"] = copy.deepcopy(data)
+        if field in ("values", "provenance"):
+            state.emotion["heartflow_source"] = str(event.get("source") or "heartflow")
+            state.emotion["heartflow_at"] = now
+
     elif kind == E.SOUL_PROFILE_CHANGED:
         patch = event.get("values") or {}
         state.data["soul"] = merge_vector(state.data.get("soul"), patch, SOUL_DEFAULTS)
