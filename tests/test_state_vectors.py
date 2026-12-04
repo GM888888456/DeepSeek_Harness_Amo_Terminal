@@ -62,8 +62,9 @@ class DualVectorTest(unittest.TestCase):
         self.assertTrue(engine.state.data["soul_meta"]["initialized"])
         self.assertTrue(engine.state.data["state_meta"]["initialized"])
 
-    def test_mental_state_is_authoritative_for_affect_and_physiology(self):
+    def test_mental_state_projects_only_explicit_dominant_emotion(self):
         vector = state_from_mental({
+            "emotion": {"state": "低落", "intensity": 0.73},
             "inner": {
                 "pleasure": 0.82, "security": 0.25,
                 "affiliation": 0.72, "attachment": 0.68,
@@ -71,15 +72,35 @@ class DualVectorTest(unittest.TestCase):
             "axes": {"stress": 0.64},
             "physiology": {"energy": 0.31, "fatigue": 0.77},
         })
-        self.assertEqual(vector["joy"], 0.82)
-        self.assertEqual(vector["sadness"], 0.18)
-        self.assertEqual(vector["fear"], 0.75)
-        self.assertEqual(vector["anger"], 0.64)
+        self.assertEqual(vector["sadness"], 0.73)
+        # 高愉悦/低安全/高压力本身不能推断喜悦、恐惧或愤怒。
+        self.assertNotIn("joy", vector)
+        self.assertNotIn("fear", vector)
+        self.assertNotIn("anger", vector)
         self.assertEqual(vector["energy"], 0.31)
         self.assertEqual(vector["fatigue"], 0.77)
         self.assertEqual(vector["intimacy"], 0.72)
         self.assertNotIn("libido", vector)
         self.assertNotIn("reproduction", vector)
+
+    def test_mental_state_maps_only_matching_emotion_labels(self):
+        self.assertEqual(
+            state_from_mental({"emotion": {"state": "愉悦", "intensity": 0.66}}),
+            {"joy": 0.66},
+        )
+        self.assertEqual(
+            state_from_mental({"emotion": {"state": "烦躁", "intensity": 0.81}}),
+            {"anger": 0.81},
+        )
+        self.assertEqual(
+            state_from_mental({"emotion": {"state": "紧张", "intensity": 0.70}}),
+            {},
+        )
+        # 无效强度不能污染向量。
+        self.assertEqual(
+            state_from_mental({"emotion": {"state": "低落", "intensity": float("nan")}}),
+            {},
+        )
 
     def test_mental_state_ignores_missing_or_invalid_axes(self):
         self.assertEqual(state_from_mental({}), {})
