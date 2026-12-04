@@ -20,6 +20,7 @@ from uuid import UUID
 _ALLOWED_PRECISION = {"YEAR", "TERM", "MONTH", "DAY", "DATETIME", "RANGE"}
 _ALLOWED_CLARITY = {"VAGUE", "PARTIAL", "CLEAR", "PRECISE", "UNKNOWN"}
 _ALLOWED_VERIFICATION = {"PROPOSED", "UNCONFIRMED", "OBSERVED", "INFERRED"}
+_ALLOWED_VISIBILITY = {"PRIVATE", "RELATIONSHIP", "GROUP", "PUBLIC"}
 
 
 class AmoDataGateway:
@@ -108,7 +109,7 @@ class AmoDataGateway:
         return {}
 
     def memory_payload(self, entry: dict, *, scope_type: str = "",
-                       source_ref: str = "") -> dict[str, Any]:
+                       source_ref: str = "", scope_entity_id: str = "") -> dict[str, Any]:
         """Map a local AKC row to the platform's append-only MemoryCreateRequest."""
         row = dict(entry or {})
         content = str(row.get("content") or "").strip()
@@ -137,6 +138,17 @@ class AmoDataGateway:
             verification = "UNCONFIRMED"
 
         effective_scope = str(scope_type or row.get("scope_type") or "private").lower()
+        if effective_scope not in {"private", "group"}:
+            raise ValueError("unsupported memory scope: %s" % effective_scope)
+        participants = [self.owner_entity_id]
+        if effective_scope == "group":
+            try:
+                group_entity_id = str(UUID(str(scope_entity_id)))
+            except (TypeError, ValueError, AttributeError):
+                raise ValueError("group memory requires a registered group entity UUID")
+            if group_entity_id == self.owner_entity_id:
+                raise ValueError("group entity must differ from owner entity")
+            participants.append(group_entity_id)
         visibility = "GROUP" if effective_scope == "group" else "PRIVATE"
         event_start = self._aware_datetime(meta.get("event_start"))
         event_end = self._aware_datetime(meta.get("event_end"))
@@ -192,7 +204,7 @@ class AmoDataGateway:
             "clarity": clarity,
             "importance": importance,
             "emotional_context": emotional_context,
-            "participants": [self.owner_entity_id],
+            "participants": participants,
             "visibility": visibility,
             "verification": verification,
             "confidence": confidence,
@@ -208,26 +220,50 @@ class AmoDataGateway:
         return {"ok": True, "data": result}
 
     async def retrieve_context(self, query: str, *, domains=None, entity_ids=None,
-                               limit: int = 12, include_proposed: bool = False,
+                               scope_type: str = "private", scope_entity_id: str = "",
+                               visibility=None, limit: int = 12,
+                               include_proposed: bool = False,
                                time_from=None, time_to=None) -> dict[str, Any]:
         if not self.enabled:
             return {"items": [], "count": 0, "retrieval_mode": "disabled"}
         query = str(query or "").strip()[:4000]
         if not query:
             return {"items": [], "count": 0, "retrieval_mode": "empty_query"}
+        scope = str(scope_type or "private").lower()
+        if scope not in {"private", "group"}:
+            raise ValueError("unsupported retrieval scope: %s" % scope)
         ids = []
         extra_ids = entity_ids if isinstance(entity_ids, (list, tuple, set)) else []
-        for value in [self.owner_entity_id, *extra_ids]:
+        if scope == "group":
+            try:
+                anchor_id = str(UUID(str(scope_entity_id)))
+            except (TypeError, ValueError, AttributeError):
+                raise ValueError("group retrieval requires a registered group entity UUID")
+            anchors = [anchor_id, *extra_ids]
+            default_visibility = ["GROUP", "PUBLIC"]
+        else:
+            anchors = [self.owner_entity_id, *extra_ids]
+            default_visibility = ["PRIVATE", "RELATIONSHIP", "PUBLIC"]
+        for value in anchors:
             try:
                 normalized = str(UUID(str(value)))
             except (TypeError, ValueError, AttributeError):
                 continue
             if normalized not in ids:
                 ids.append(normalized)
+        requested_visibility = (
+            [str(item).upper() for item in visibility]
+            if isinstance(visibility, (list, tuple, set)) else default_visibility
+        )
+        if not requested_visibility or any(item not in _ALLOWED_VISIBILITY for item in requested_visibility):
+            raise ValueError("invalid retrieval visibility filter")
+        if scope == "group" and any(item not in {"GROUP", "PUBLIC"} for item in requested_visibility):
+            raise ValueError("group retrieval cannot include private or relationship memories")
         payload = {
             "query": query,
             "domains": [str(x)[:60] for x in (domains if isinstance(domains, (list, tuple, set)) else []) if str(x).strip()][:30],
             "entity_ids": ids[:50],
+            "visibility": list(dict.fromkeys(requested_visibility)),
             "limit": max(1, min(50, int(limit))),
             "include_proposed": bool(include_proposed),
         }
@@ -241,10 +277,13 @@ class AmoDataGateway:
             return await client.retrieve_context(**payload)
 
     async def create_memory(self, entry: dict, *, scope_type: str = "",
-                            source_ref: str = "") -> dict[str, Any]:
+                            source_ref: str = "", scope_entity_id: str = "") -> dict[str, Any]:
         if not self.enabled:
             raise RuntimeError(self.config_error or "Amo data gateway is not configured")
-        payload = self.memory_payload(entry, scope_type=scope_type, source_ref=source_ref)
+        payload = self.memory_payload(
+            entry, scope_type=scope_type, source_ref=source_ref,
+            scope_entity_id=scope_entity_id,
+        )
         async with self._client() as client:
             return await client.create_memory(**payload)
 
