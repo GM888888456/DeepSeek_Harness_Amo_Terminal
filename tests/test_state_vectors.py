@@ -40,6 +40,8 @@ class DualVectorTest(unittest.TestCase):
         self.assertEqual(engine.state.state_vector["libido"], 0.82)
         self.assertEqual(engine.state.state_vector["reproduction"], 0.0)
         self.assertEqual(engine.state.state_vector["energy"], STATE_DEFAULTS["energy"])
+        self.assertTrue(engine.state.data["soul_meta"]["initialized"])
+        self.assertTrue(engine.state.data["state_meta"]["initialized"])
 
     def test_bad_numbers_do_not_corrupt_vector(self):
         vector = normalize_vector({
@@ -62,6 +64,8 @@ class DualVectorTest(unittest.TestCase):
         self.assertEqual(state.world["place"], "家")
         self.assertEqual(state.soul, SOUL_DEFAULTS)
         self.assertEqual(state.state_vector, STATE_DEFAULTS)
+        self.assertFalse(state.data["soul_meta"]["initialized"])
+        self.assertFalse(state.data["state_meta"]["initialized"])
 
 
 if __name__ == "__main__":
