@@ -135,6 +135,17 @@ class JudgeTest(unittest.TestCase):
         dec = judge(state, [Opportunity("photo", score=0.1, umo=UMO)], now=T0, threshold=0.9)
         self.assertFalse(dec.ok)
 
+    def test_expired_higher_tier_does_not_penalize_live_opportunity(self):
+        state = make_state()
+        live = Opportunity("photo", score=0.8, umo=UMO)
+        baseline = judge(state, [live], now=T0 + 10)
+        expired_reply = Opportunity("reply", score=1.0, umo=UMO, expires_at=T0 + 5)
+        with_expired = judge(state, [expired_reply, live], now=T0 + 10)
+        self.assertAlmostEqual(
+            with_expired.ranked[0].score, baseline.ranked[0].score, places=6
+        )
+        self.assertIn({"kind": "reply", "why": "过期"}, with_expired.rejected)
+
 
 class SignalTest(unittest.TestCase):
     def test_quiet_and_asleep_kill_timing(self):
