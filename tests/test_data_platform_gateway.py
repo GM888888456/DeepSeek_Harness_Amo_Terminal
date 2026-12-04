@@ -1,0 +1,135 @@
+# -*- coding: utf-8 -*-
+import asyncio
+import json
+import unittest
+from uuid import uuid4
+
+from amo_core.knowledge.data_platform import AmoDataGateway
+
+
+class FakeClient:
+    def __init__(self, base_url, token, *, timeout=8.0):
+        self.base_url = base_url
+        self.token = token
+        self.timeout = timeout
+        self.calls = []
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, exc_type, exc, traceback):
+        return None
+
+    async def health(self):
+        return {"status": "ready"}
+
+    async def retrieve_context(self, **query):
+        self.calls.append(("retrieve", query))
+        return {
+            "items": [{
+                "id": "remote-1", "domain": "persona", "title": "角色设定",
+                "body": "她重视承诺。", "verification": "OBSERVED",
+                "source_ref": "terminal:knowledge:abc",
+            }],
+            "count": 1, "request_id": "req-1",
+        }
+
+    async def create_memory(self, **record):
+        self.calls.append(("create", record))
+        return {"id": str(uuid4()), "verification": record["verification"]}
+
+
+class AmoDataGatewayTests(unittest.TestCase):
+    def setUp(self):
+        self.owner = str(uuid4())
+        self.clients = []
+
+        def factory(base_url, token, *, timeout=8.0):
+            client = FakeClient(base_url, token, timeout=timeout)
+            self.clients.append(client)
+            return client
+
+        self.gateway = AmoDataGateway(
+            "https://data.example.test", "test-token", self.owner,
+            client_factory=factory,
+        )
+
+    def test_gateway_requires_all_credentials_and_valid_owner_uuid(self):
+        self.assertFalse(AmoDataGateway("https://data.example.test", "token", "").enabled)
+        self.assertFalse(AmoDataGateway("https://data.example.test", "token", "not-a-uuid").enabled)
+        self.assertTrue(self.gateway.enabled)
+
+    def test_memory_payload_maps_scope_verification_and_event_time(self):
+        entry = {
+            "id": "local-entry-1",
+            "content": "Amo答应在下周完成项目交接。",
+            "category": "persona",
+            "title": "项目承诺",
+            "summary": "下周完成项目交接",
+            "status": "active",
+            "verification_level": "inferred",
+            "confidence": 0.83,
+            "metadata": json.dumps({
+                "event_start": "2026-12-05T10:00:00+08:00",
+                "event_end": "2026-12-06T18:00:00+08:00",
+                "clarity": "PRECISE",
+                "importance": 88,
+                "emotional_context": {"mood": "determined"},
+            }),
+        }
+        payload = self.gateway.memory_payload(entry, scope_type="group")
+        self.assertEqual(payload["owner_entity_id"], self.owner)
+        self.assertEqual(payload["participants"], [self.owner])
+        self.assertEqual(payload["domain"], "persona")
+        self.assertEqual(payload["visibility"], "GROUP")
+        self.assertEqual(payload["verification"], "INFERRED")
+        self.assertEqual(payload["event_precision"], "RANGE")
+        self.assertEqual(payload["importance"], 88)
+        self.assertEqual(payload["clarity"], "PRECISE")
+        self.assertEqual(payload["emotional_context"], {"mood": "determined"})
+        self.assertTrue(payload["idempotency_key"].startswith("terminal:knowledge:"))
+        self.assertEqual(
+            payload["idempotency_key"],
+            self.gateway.memory_payload(entry, scope_type="group")["idempotency_key"],
+        )
+
+    def test_create_memory_uses_shared_sdk_contract(self):
+        entry = {"id": "local-2", "content": "长期记忆内容", "category": "general"}
+        result = asyncio.run(self.gateway.create_memory(entry))
+        self.assertEqual(result["verification"], "UNCONFIRMED")
+        method, payload = self.clients[0].calls[0]
+        self.assertEqual(method, "create")
+        self.assertEqual(payload["owner_entity_id"], self.owner)
+        self.assertEqual(payload["event_precision"], "TERM")
+        self.assertEqual(payload["visibility"], "PRIVATE")
+
+    def test_retrieval_always_scopes_to_owner_and_bounds_query(self):
+        result = asyncio.run(self.gateway.retrieve_context(
+            "  需要回忆的上下文  ", domains=["persona", "relationship"],
+            entity_ids=["not-a-uuid"], limit=99,
+        ))
+        self.assertEqual(result["count"], 1)
+        method, query = self.clients[0].calls[0]
+        self.assertEqual(method, "retrieve")
+        self.assertEqual(query["query"], "需要回忆的上下文")
+        self.assertEqual(query["domains"], ["persona", "relationship"])
+        self.assertEqual(query["entity_ids"], [self.owner])
+        self.assertEqual(query["limit"], 50)
+        self.assertFalse(query["include_proposed"])
+
+    def test_invalid_naive_event_time_is_not_sent(self):
+        entry = {
+            "id": "local-3", "content": "内容",
+            "metadata": {"event_start": "2026-12-05T10:00:00"},
+        }
+        payload = self.gateway.memory_payload(entry)
+        self.assertEqual(payload["event_precision"], "TERM")
+        self.assertIsNone(payload["event_start"])
+
+    def test_content_over_platform_limit_is_rejected_not_truncated(self):
+        with self.assertRaisesRegex(ValueError, "exceeds data-platform limit"):
+            self.gateway.memory_payload({"content": "x" * 30001})
+
+
+if __name__ == "__main__":
+    unittest.main()
