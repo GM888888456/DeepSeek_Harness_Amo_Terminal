@@ -276,6 +276,27 @@ class FailureTest(MigrationCase):
         self.assertTrue(any("高于本插件支持" in item or "不认识" in item
                             for item in older.errors), older.errors)
 
+    def test_backup_when_only_non_entry_business_data_exists(self):
+        first = self.ready()
+        first.db.insert("learning_tasks", {
+            "id": "task-only",
+            "created_at": 100,
+            "updated_at": 100,
+        })
+        first.close()
+
+        upgraded = self.ready(migrations=CHAIN_NEXT)
+        self.assertEqual(upgraded.db.count("learning_tasks"), 1)
+        backups = self.backups()
+        self.assertTrue(backups, "即使没有 knowledge_entries，也必须备份业务数据")
+        probe = sqlite3.connect(os.path.join(
+            self.root, "plugin_data", kdb.DEFAULT_DIR_NAME, "backups", backups[-1]))
+        try:
+            self.assertEqual(
+                probe.execute("SELECT COUNT(*) FROM learning_tasks").fetchone()[0], 1)
+        finally:
+            probe.close()
+
     def test_no_backup_when_database_is_empty(self):
         manager = self.ready(migrations=CHAIN_NEXT)
         self.assertEqual(manager.schema_version, NEXT)
