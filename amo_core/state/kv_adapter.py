@@ -267,6 +267,11 @@ class StateBackedKV:
             self.engine.emit(
                 "SCHEDULE_DATA_CHANGED", field="full", data=full, source="schedule_retention",
             )
+        # 保留旧 SQL 表原有的保留期行为，避免切换后旧备份无限增长。
+        try:
+            self.legacy_store.fade_schedules(days)
+        except Exception:
+            pass
 
     def purge_schedules(self, days=14):
         schedule = self.ensure_schedule_imported()
@@ -289,6 +294,11 @@ class StateBackedKV:
             self.engine.emit(
                 "SCHEDULE_DATA_CHANGED", field="full", data=full, source="schedule_retention",
             )
+        # 与旧实现保持相同的 SQL 日程保留期；仅清理超出保留期的历史行。
+        try:
+            self.legacy_store.purge_schedules(days)
+        except Exception:
+            pass
 
     def __getattr__(self, name):
         # 其余 AmoDB 查询/写入方法原样透传，避免替换 KV 门面破坏旧调用方。
