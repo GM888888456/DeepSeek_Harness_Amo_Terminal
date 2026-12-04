@@ -109,9 +109,11 @@ def state_from_mental(snapshot):
     raw = {}
 
     def number(value):
+        import math
         if isinstance(value, bool) or not isinstance(value, (int, float)):
             return None
-        return float(value)
+        parsed = float(value)
+        return parsed if math.isfinite(parsed) else None
 
     def put(target, value):
         parsed = number(value)
