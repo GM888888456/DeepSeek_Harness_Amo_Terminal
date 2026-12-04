@@ -303,3 +303,17 @@ Validation after schedule persistence convergence:
 - Invalid ranges, non-finite probabilities and malformed controls are normalized safely.
 
 Scope boundary: this is the first adaptive layer, not a full constraint solver. Work, meal, sleep and commute windows are still based on existing segment templates; the next scheduling pass should turn those into profile-driven time windows and explicit hard constraints.
+
+
+### Implementation slice D — MentalState becomes the affect/physiology authority
+
+The canonical live-state vector now has explicit producer ownership:
+
+- `MentalState.inner` supplies pleasure, security, affiliation and attachment.
+- `MentalState.axes.stress` supplies anger/stress.
+- `MentalState.physiology` supplies energy and fatigue.
+- Derived sadness/fear are projections of pleasure/security; intimacy is the stronger of affiliation/attachment.
+- Heartflow continues to supply separately tracked libido and reproduction drives, and its legacy affect values remain a compatibility fallback when MentalState is unavailable.
+- Synchronization order is deliberate: Heartflow imports legacy coverage first, then MentalState overwrites the affect/physiology dimensions it owns. Per-axis provenance therefore identifies the winning producer.
+
+The adapter accepts partial snapshots and rejects malformed/non-finite values without discarding other valid dimensions. This is a staged ownership boundary; the legacy Heartflow engine has not yet been deleted.
