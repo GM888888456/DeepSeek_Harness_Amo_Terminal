@@ -13,6 +13,7 @@
 
 from __future__ import annotations
 
+import copy
 import logging
 import time
 
@@ -147,6 +148,19 @@ def _bind_canonical_kv(plugin, engine, db=None):
         if adapter is None or getattr(adapter, "engine", None) is not engine:
             adapter = StateBackedKV(db, engine)
             plugin._amo_state_kv = adapter
+        # 把旧日程一次性导入；重启后以 AmoState 中的版本覆盖 HumanState 早期读到的旧 KV。
+        schedule = adapter.ensure_schedule_imported()
+        state = getattr(plugin, "state", None)
+        if state is not None:
+            state.db = adapter
+            try:
+                state.schedule = state._sanitize_schedule(schedule.get("days") or {})
+            except Exception:
+                state.schedule = copy.deepcopy(schedule.get("days") or {})
+            state.schedule_ctx = copy.deepcopy(schedule.get("context") or {})
+            state.schedule_profile = copy.deepcopy(schedule.get("profile") or {})
+        # 插件级 DB 门面也换成兼容代理：未迁移的 AmoDB 方法仍透传。
+        plugin.db = adapter
         feelings = getattr(plugin, "feelings", None)
         if feelings is not None:
             feelings.db = adapter
