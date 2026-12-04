@@ -70,6 +70,11 @@ def snapshot(state, *, umo="", now=None, bus=None) -> dict:
             "busy_umo": busy.get("umo") or "",
             "turns": int((conversation_domain.room(conv, target).get("user_turns") or 0)) if target else 0,
         },
+        "schedule": {
+            "day_count": len(state.schedule.get("days") or {}),
+            "updated_at": round(float(state.schedule.get("updated_at") or 0.0), 3),
+            "legacy_imported": bool((state.get("schedule_meta") or {}).get("legacy_imported")),
+        },
         "emotion": {
             "mood": state.emotion.get("mood") or "",
             "inner": dict(state.emotion.get("inner") or {}),
