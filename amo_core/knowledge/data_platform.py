@@ -1,0 +1,240 @@
+# -*- coding: utf-8 -*-
+"""Amo Cognitive Data Platform gateway.
+
+The local AKC remains the fast local cache/fallback. This gateway is the explicit,
+async boundary to the shared PostgreSQL data platform; it never opens a database
+connection and never enables itself without all three environment settings.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+from datetime import datetime
+from typing import Any
+from uuid import UUID
+
+
+_ALLOWED_PRECISION = {"YEAR", "TERM", "MONTH", "DAY", "DATETIME", "RANGE"}
+_ALLOWED_CLARITY = {"VAGUE", "PARTIAL", "CLEAR", "PRECISE", "UNKNOWN"}
+_ALLOWED_VERIFICATION = {"PROPOSED", "UNCONFIRMED", "OBSERVED", "INFERRED"}
+
+
+class AmoDataGateway:
+    def __init__(
+        self,
+        base_url: str = "",
+        token: str = "",
+        owner_entity_id: str = "",
+        *,
+        timeout: float = 8.0,
+        client_factory=None,
+        logger=None,
+    ):
+        self.base_url = str(base_url or "").strip().rstrip("/")
+        self.token = str(token or "").strip()
+        self.timeout = max(1.0, min(60.0, float(timeout or 8.0)))
+        self.client_factory = client_factory
+        self.logger = logger
+        try:
+            self.owner_entity_id = str(UUID(str(owner_entity_id)))
+            self.config_error = ""
+        except (TypeError, ValueError, AttributeError):
+            self.owner_entity_id = ""
+            self.config_error = "AMO_DATA_OWNER_ENTITY_ID must be a UUID"
+
+    @classmethod
+    def from_env(cls, *, logger=None, client_factory=None):
+        try:
+            timeout = float(os.environ.get("AMO_DATA_TIMEOUT", "8"))
+        except (TypeError, ValueError):
+            timeout = 8.0
+        return cls(
+            os.environ.get("AMO_DATA_API_URL", ""),
+            os.environ.get("AMO_DATA_API_TOKEN", ""),
+            os.environ.get("AMO_DATA_OWNER_ENTITY_ID", ""),
+            timeout=timeout,
+            client_factory=client_factory,
+            logger=logger,
+        )
+
+    @property
+    def enabled(self) -> bool:
+        return bool(self.base_url and self.token and self.owner_entity_id)
+
+    def _client(self):
+        if self.client_factory is not None:
+            return self.client_factory(self.base_url, self.token, timeout=self.timeout)
+        try:
+            from amo_data_client import AmoDataClient
+        except ImportError as exc:
+            raise RuntimeError(
+                "Amo data SDK is not installed; install requirements-amo-data.txt"
+            ) from exc
+        return AmoDataClient(self.base_url, self.token, timeout=self.timeout)
+
+    @staticmethod
+    def _aware_datetime(value):
+        if isinstance(value, str):
+            try:
+                value = datetime.fromisoformat(value.replace("Z", "+00:00"))
+            except ValueError:
+                return None
+        if not isinstance(value, datetime):
+            return None
+        if value.tzinfo is None or value.utcoffset() is None:
+            return None
+        return value.isoformat()
+
+    @staticmethod
+    def _metadata(row):
+        value = row.get("metadata") if isinstance(row, dict) else None
+        if isinstance(value, dict):
+            return value
+        if isinstance(value, str) and value.strip():
+            try:
+                parsed = json.loads(value)
+                return parsed if isinstance(parsed, dict) else {}
+            except (TypeError, ValueError):
+                return {}
+        return {}
+
+    def memory_payload(self, entry: dict, *, scope_type: str = "private",
+                       source_ref: str = "") -> dict[str, Any]:
+        """Map a local AKC row to the platform's append-only MemoryCreateRequest."""
+        row = dict(entry or {})
+        content = str(row.get("content") or "").strip()
+        if not content:
+            raise ValueError("memory content is empty")
+        if len(content) > 30000:
+            raise ValueError("memory content exceeds data-platform limit (30000 chars)")
+        if not self.owner_entity_id:
+            raise RuntimeError(self.config_error or "owner entity is not configured")
+
+        meta = self._metadata(row)
+        category = str(row.get("category") or "general").strip().lower()[:60] or "general"
+        domain = str(meta.get("domain") or category).strip().lower()[:60] or "general"
+        memory_type = str(meta.get("memory_type") or category).strip()[:60] or "general"
+        status = str(row.get("status") or "").lower()
+        level = str(row.get("verification_level") or "").upper()
+        if status in ("candidate", "unverified", "proposed") or level == "PROPOSED":
+            verification = "PROPOSED"
+        elif level in _ALLOWED_VERIFICATION:
+            verification = level
+        elif level in ("VERIFIED", "MULTI_SOURCE", "MULTIPLE_SOURCES"):
+            verification = "OBSERVED"
+        elif "INFER" in level:
+            verification = "INFERRED"
+        else:
+            verification = "UNCONFIRMED"
+
+        visibility = "GROUP" if str(scope_type or row.get("scope_type") or "").lower() == "group" else "PRIVATE"
+        event_start = self._aware_datetime(meta.get("event_start"))
+        event_end = self._aware_datetime(meta.get("event_end"))
+        precision = str(meta.get("event_precision") or "").upper()
+        if precision not in _ALLOWED_PRECISION:
+            precision = "RANGE" if event_start and event_end else (
+                "DATETIME" if event_start else "TERM"
+            )
+        if not event_start:
+            event_end = None
+            if precision in ("DATETIME", "RANGE"):
+                precision = "TERM"
+        elif event_end and event_end < event_start:
+            event_start, event_end, precision = None, None, "TERM"
+
+        try:
+            importance = max(0, min(100, int(meta.get("importance", 50))))
+        except (TypeError, ValueError):
+            importance = 50
+        try:
+            confidence = max(0.0, min(1.0, float(row.get("confidence", 0.5))))
+        except (TypeError, ValueError):
+            confidence = 0.5
+        clarity = str(meta.get("clarity") or "UNKNOWN").upper()
+        if clarity not in _ALLOWED_CLARITY:
+            clarity = "UNKNOWN"
+        emotional_context = meta.get("emotional_context")
+        if not isinstance(emotional_context, dict):
+            emotional_context = {}
+
+        entry_id = str(row.get("id") or "").strip()
+        stable_ref = str(source_ref or row.get("source_id") or (
+            "terminal:knowledge:" + entry_id if entry_id else ""
+        ))[:500] or None
+        stable_id = entry_id or stable_ref or hashlib.sha256(content.encode("utf-8")).hexdigest()
+        idempotency_key = "terminal:knowledge:" + hashlib.sha256(
+            stable_id.encode("utf-8")
+        ).hexdigest()
+
+        return {
+            "owner_entity_id": self.owner_entity_id,
+            "memory_type": memory_type,
+            "domain": domain,
+            "title": str(row.get("title") or row.get("topic") or "")[:300],
+            "summary": str(row.get("summary") or "")[:2000],
+            "content": content,
+            "event_precision": precision,
+            "event_start": event_start,
+            "event_end": event_end,
+            "clarity": clarity,
+            "importance": importance,
+            "emotional_context": emotional_context,
+            "participants": [self.owner_entity_id],
+            "visibility": visibility,
+            "verification": verification,
+            "confidence": confidence,
+            "source_ref": stable_ref,
+            "idempotency_key": idempotency_key,
+        }
+
+    async def health(self) -> dict[str, Any]:
+        if not self.enabled:
+            return {"ok": False, "reason": self.config_error or "gateway_not_configured"}
+        async with self._client() as client:
+            result = await client.health()
+        return {"ok": True, "data": result}
+
+    async def retrieve_context(self, query: str, *, domains=None, entity_ids=None,
+                               limit: int = 12, include_proposed: bool = False,
+                               time_from=None, time_to=None) -> dict[str, Any]:
+        if not self.enabled:
+            return {"items": [], "count": 0, "retrieval_mode": "disabled"}
+        query = str(query or "").strip()[:4000]
+        if not query:
+            return {"items": [], "count": 0, "retrieval_mode": "empty_query"}
+        ids = []
+        for value in [self.owner_entity_id, *(entity_ids or [])]:
+            try:
+                normalized = str(UUID(str(value)))
+            except (TypeError, ValueError, AttributeError):
+                continue
+            if normalized not in ids:
+                ids.append(normalized)
+        payload = {
+            "query": query,
+            "domains": [str(x)[:60] for x in (domains or []) if str(x).strip()][:30],
+            "entity_ids": ids[:50],
+            "limit": max(1, min(50, int(limit))),
+            "include_proposed": bool(include_proposed),
+        }
+        start = self._aware_datetime(time_from)
+        end = self._aware_datetime(time_to)
+        if start:
+            payload["time_from"] = start
+        if end:
+            payload["time_to"] = end
+        async with self._client() as client:
+            return await client.retrieve_context(**payload)
+
+    async def create_memory(self, entry: dict, *, scope_type: str = "private",
+                            source_ref: str = "") -> dict[str, Any]:
+        if not self.enabled:
+            raise RuntimeError(self.config_error or "Amo data gateway is not configured")
+        payload = self.memory_payload(entry, scope_type=scope_type, source_ref=source_ref)
+        async with self._client() as client:
+            return await client.create_memory(**payload)
+
+
+__all__ = ["AmoDataGateway"]
