@@ -108,24 +108,31 @@ def state_from_mental(snapshot):
     axes = source.get("axes") if isinstance(source.get("axes"), dict) else {}
     raw = {}
 
-    def put(target, value):
+    def number(value):
         if isinstance(value, bool) or not isinstance(value, (int, float)):
-            return
-        raw[target] = float(value)
+            return None
+        return float(value)
 
-    put("joy", inner.get("pleasure"))
+    def put(target, value):
+        parsed = number(value)
+        if parsed is not None:
+            raw[target] = parsed
+
+    pleasure = number(inner.get("pleasure"))
+    security = number(inner.get("security"))
+    affiliation = number(inner.get("affiliation"))
+    attachment = number(inner.get("attachment"))
+    put("joy", pleasure)
     put("anger", axes.get("stress"))
-    if "pleasure" in inner:
-        raw["sadness"] = 1.0 - float(inner["pleasure"])
-    if "security" in inner:
-        raw["fear"] = 1.0 - float(inner["security"])
+    if pleasure is not None:
+        raw["sadness"] = 1.0 - pleasure
+    if security is not None:
+        raw["fear"] = 1.0 - security
     put("energy", physiology.get("energy"))
     put("fatigue", physiology.get("fatigue"))
-    if "affiliation" in inner or "attachment" in inner:
-        raw["intimacy"] = max(
-            float(inner.get("affiliation", 0.0)),
-            float(inner.get("attachment", 0.0)),
-        )
+    intimacy_values = [value for value in (affiliation, attachment) if value is not None]
+    if intimacy_values:
+        raw["intimacy"] = max(intimacy_values)
     return normalize_vector(raw, {key: STATE_DEFAULTS[key] for key in raw}) if raw else {}
 
 
