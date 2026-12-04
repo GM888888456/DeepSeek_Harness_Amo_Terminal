@@ -172,6 +172,21 @@ def setup(plugin):
 # 事实写入
 # ---------------------------------------------------------------------------
 
+def _sync_heartflow_vector(plugin, engine=None) -> None:
+    """把 Heartflow 当前完整快照同步到唯一的当下状态向量。"""
+    engine = engine or engine_of(plugin)
+    if engine is None:
+        return
+    try:
+        feelings = getattr(plugin, "feelings", None)
+        values = feelings.values() if feelings is not None else {}
+        vector = state_from_heartflow(values)
+        if vector:
+            engine.update_state_vector(vector, source="heartflow")
+    except Exception as exc:
+        logger.debug("[amo] 当下状态向量同步失败: %s" % exc)
+
+
 def sync_world(plugin, *, force: bool = False) -> None:
     """把 HumanState 的日程/场景/九维灌进状态树（30 秒最多一次）。"""
     engine = engine_of(plugin)
@@ -201,14 +216,7 @@ def sync_world(plugin, *, force: bool = False) -> None:
         inner = {}
     if isinstance(inner, dict) and inner:
         engine.emit(EMOTION_CHANGED, inner=inner, mood=str(getattr(state, "mood", "") or ""))
-    try:
-        feelings = getattr(plugin, "feelings", None)
-        values = feelings.values() if feelings is not None else {}
-        vector = state_from_heartflow(values)
-        if vector:
-            engine.update_state_vector(vector, source="heartflow")
-    except Exception as exc:
-        logger.debug("[amo] 当下状态向量同步失败: %s" % exc)
+    _sync_heartflow_vector(plugin, engine)
     # 睡着 / 醒来：以前只有「他让我去睡」和早上自然醒才写事件，晚上自动入睡
     # 永远不记，状态树里的 asleep 一直是 None。每 30 秒对一次账。
     if asleep_now is not None:
@@ -260,6 +268,7 @@ def note_user(plugin, event, text) -> None:
         plugin._amo_world_sync_at = _now()
     engine.note_user(umo, uid=uid, text=str(text or ""), addressed=addressed,
                      group=not private, snap=snap, profile=profile)
+    _sync_heartflow_vector(plugin, engine)
     # 他说话 → 正在进行的非对话行为被打断（不是两个系统同时跑）
     _interrupt_if_needed(plugin, engine, umo)
     try:
@@ -315,6 +324,7 @@ def note_bot(plugin, umo, text="") -> None:
         return
     try:
         engine.note_bot(umo, text=str(text or ""))
+        _sync_heartflow_vector(plugin, engine)
     except Exception as exc:
         logger.debug("[amo] 统一状态（机器人消息）失败: %s" % exc)
 
