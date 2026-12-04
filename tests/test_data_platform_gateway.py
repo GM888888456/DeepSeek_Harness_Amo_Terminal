@@ -95,6 +95,34 @@ class AmoDataGatewayTests(unittest.TestCase):
             self.gateway.memory_payload(entry, scope_type="group")["idempotency_key"],
         )
 
+    def test_group_memory_requires_registered_group_entity(self):
+        entry = {"id": "group-entry", "content": "群内约定只在本群有效。"}
+        with self.assertRaisesRegex(ValueError, "registered group entity"):
+            self.gateway.memory_payload(entry, scope_type="group")
+        group_id = str(uuid4())
+        payload = self.gateway.memory_payload(
+            entry, scope_type="group", scope_entity_id=group_id
+        )
+        self.assertEqual(payload["visibility"], "GROUP")
+        self.assertEqual(payload["participants"], [self.owner, group_id])
+
+    def test_group_retrieval_is_anchored_to_group_not_owner(self):
+        group_id = str(uuid4())
+        asyncio.run(self.gateway.retrieve_context(
+            "群内约定", scope_type="group", scope_entity_id=group_id
+        ))
+        method, query = self.clients[0].calls[0]
+        self.assertEqual(method, "retrieve")
+        self.assertEqual(query["entity_ids"], [group_id])
+        self.assertEqual(query["visibility"], ["GROUP", "PUBLIC"])
+
+    def test_group_retrieval_rejects_private_visibility(self):
+        with self.assertRaisesRegex(ValueError, "cannot include private"):
+            asyncio.run(self.gateway.retrieve_context(
+                "群内约定", scope_type="group", scope_entity_id=str(uuid4()),
+                visibility=["GROUP", "PRIVATE"],
+            ))
+
     def test_create_memory_uses_shared_sdk_contract(self):
         entry = {"id": "local-2", "content": "长期记忆内容", "category": "general"}
         result = asyncio.run(self.gateway.create_memory(entry))
