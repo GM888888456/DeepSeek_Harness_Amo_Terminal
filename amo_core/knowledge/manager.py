@@ -176,6 +176,7 @@ class KnowledgeManager:
             "integrity": "unknown",
             "journal_mode": "",
             "foreign_keys": False,
+            "foreign_key_violations": [],
             "missing_tables": list(schema.TABLES),
             "errors": list(self.errors),
         }
@@ -185,6 +186,7 @@ class KnowledgeManager:
             report["integrity"] = self.db.integrity_check()
             report["journal_mode"] = self.db.journal_mode()
             report["foreign_keys"] = self.db.foreign_keys_enabled()
+            report["foreign_key_violations"] = self.db.foreign_key_check()
             present = set(self.db.table_names())
             report["missing_tables"] = [t for t in schema.TABLES if t not in present]
         except sqlite3.Error as exc:
@@ -362,6 +364,13 @@ class KnowledgeManager:
                 pass
         if not self.db.foreign_keys_enabled():
             raise migration_mod.MigrationError("PRAGMA foreign_keys 没打开，拒绝以无外键状态运行")
+        violations = self.db.foreign_key_check()
+        if violations:
+            preview = violations[:5]
+            raise migration_mod.MigrationError(
+                "数据库存在 %d 条外键完整性违规（前 5 条：%s），拒绝继续运行。"
+                % (len(violations), preview)
+            )
 
     def _has_any_data(self) -> bool:
         try:
