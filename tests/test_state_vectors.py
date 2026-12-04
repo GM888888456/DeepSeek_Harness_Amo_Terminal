@@ -40,6 +40,13 @@ class DualVectorTest(unittest.TestCase):
         self.assertEqual(engine.state.state_vector["libido"], 0.82)
         self.assertEqual(engine.state.state_vector["reproduction"], 0.0)
         self.assertEqual(engine.state.state_vector["energy"], STATE_DEFAULTS["energy"])
+        self.assertFalse(engine.state.data["soul_meta"]["initialized"])
+        self.assertFalse(engine.state.data["state_meta"]["initialized"])
+
+    def test_full_vectors_are_marked_initialized_only_when_complete(self):
+        engine = StateEngine(AmoState(), clock=lambda: 1700000000.0)
+        engine.emit("SOUL_PROFILE_CHANGED", values=dict(SOUL_DEFAULTS))
+        engine.emit("STATE_VECTOR_CHANGED", values=dict(STATE_DEFAULTS))
         self.assertTrue(engine.state.data["soul_meta"]["initialized"])
         self.assertTrue(engine.state.data["state_meta"]["initialized"])
 
