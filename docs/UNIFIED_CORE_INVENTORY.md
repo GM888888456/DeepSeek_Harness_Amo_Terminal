@@ -103,11 +103,3 @@ The refactor branch now has a single `AmoState` persistence owner for:
 The shared KV adapter is installed during unified-state setup and forwards non-migrated AmoDB methods. Schema-1 state is upgraded in memory to schema 2. No legacy rows or keys are deleted in this phase.
 
 Still outstanding: scheduler algorithm consolidation, memory lifecycle and Cognitive Data Platform integration, relationship/finance/medical/market runtime migration, backup/restore parity checks, and formal legacy-store retirement.
-
-
-### New work after the initial inventory
-
-- State persistence: `AmoState` schema 2 now owns soul/live vectors, MentalState, Heartflow snapshots and schedule data. The adapter routes old KV/SQL access into the aggregate.
-- Schedule behavior: `schedule_policy.py` adds deterministic per-day timing variation and probabilistic social evenings. The schedule cache version was bumped to `backbone-v14` so existing plans are regenerated.
-- Knowledge initialization: manifest writes now use unique temporary files plus atomic replace, fixing a race when multiple KnowledgeManager instances initialize concurrently.
-- Remaining schedule work: convert fixed segment templates into profile-driven wake/work/meal/commute windows with hard constraints; the current timing policy is intentionally only the first adaptive layer.
