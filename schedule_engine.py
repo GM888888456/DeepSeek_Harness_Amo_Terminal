@@ -37,6 +37,11 @@ from datetime import date, datetime, timedelta
 from astrbot.api import logger
 
 try:
+    from .schedule_policy import apply_routine_timing, normalize_routine
+except ImportError:
+    from schedule_policy import apply_routine_timing, normalize_routine
+
+try:
     from .schedule_holiday import (
         is_long_holiday,
         pick_amusement_spot,
@@ -608,7 +613,7 @@ class ScheduleEngine:
             # 不再从 CITY_POOL 随机编一个；旧档案里的城市也不沿用（否则「清空城市」清不掉）
             city = ""
         if cached.get("city") and cached.get("city") != city:
-            cached = {}
+            cached = {"routine": cached.get("routine") or {}}
 
         home = str(self.p.cfg_str("schedule_home", "") or "").strip()
         if not home:
@@ -653,6 +658,7 @@ class ScheduleEngine:
             "home": home,
             "workplace": workplace,
             "car": car,
+            "routine": normalize_routine(cached.get("routine") or {}),
         }
         try:
             if cached != base:
@@ -1292,6 +1298,7 @@ class ScheduleEngine:
             # 工作日的「临时加班」以前只改文案、不改骨架：突发事件写着「今天回不去了」，
             # 日程却还是 18:00 下班回家。这里让骨架真的晚走。
             segments = self._workday_segments(ctx, overtime=(event_kind == "overtime"))
+        segments = apply_routine_timing(segments, ctx)
         items = self._expand(segments, ctx)
         items = self._fill_activities(items, ctx)
         items = self._smooth_moods(items, ctx)
