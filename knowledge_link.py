@@ -19,10 +19,10 @@ import sys as _sys
 _LOG = _logging.getLogger(__name__)
 
 #: 期望的公共实现版本：低于这个数就当「过旧」，降级
-NEED = 1
+NEED = 2
 #: 加载成功后必须存在的名字
 PUBLIC = ('SHIM_VERSION', 'KnowledgeLink', 'available', 'counters',
-          'get_link', 'remember', 'search', 'stats')
+          'get_link', 'remember', 'search', 'search_async', 'stats')
 #: sys.modules 里的唯一名字：五个插件拿到的是同一个对象
 _SHARED_NAME = "amo_shared_knowledge_link"
 #: 终端插件的目录名（改名、多版本都认）
@@ -135,6 +135,9 @@ else:
         def search(self, query, **kwargs):
             return {"ok": False, "items": [], "text": "", "reason": _WHY}
 
+        async def search_async(self, query, **kwargs):
+            return {"ok": False, "items": [], "text": "", "reason": _WHY}
+
         def stats(self):
             return {"ok": False, "reason": _WHY}
 
@@ -147,6 +150,9 @@ else:
     def search(query, **kwargs):
         return {"ok": False, "items": [], "text": "", "reason": _WHY}
 
+    async def search_async(query, **kwargs):
+        return {"ok": False, "items": [], "text": "", "reason": _WHY}
+
     def available(plugin=None, module="terminal"):
         return False
 
@@ -157,4 +163,4 @@ else:
         return {}
 
     __all__ = ["SHIM_SOURCE", "KnowledgeLink", "available", "counters",
-               "get_link", "remember", "search", "stats"]
+               "get_link", "remember", "search", "search_async", "stats"]
