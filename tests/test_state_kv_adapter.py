@@ -184,6 +184,45 @@ class MentalStateAdapterTest(unittest.TestCase):
         self.assertIs(plugin.feelings.db, adapter)
         self.assertIs(adapter.engine, engine)
 
+    def test_schedule_legacy_keys_import_and_write_to_aggregate(self):
+        legacy_days = {"2026-12-05": [{"start": "09:00", "end": "10:00", "activity": "工作"}]}
+        legacy_context = {"2026-12-05": {"weather": "晴"}}
+        legacy_profile = {"city": "金华", "workday": ["09:00", "18:00"]}
+        db = MemoryKV({
+            "schedule": legacy_days,
+            "schedule_ctx": legacy_context,
+            "schedule_profile": legacy_profile,
+        })
+        clock = lambda: 1700000000.0
+        state_store = StateStore(db.kv_get, db.kv_set, clock=clock, interval=0)
+        engine = StateEngine(state_store.load(), store=state_store, clock=clock)
+        adapter = StateBackedKV(db, engine)
+
+        self.assertEqual(adapter.kv_get("schedule"), legacy_days)
+        self.assertEqual(adapter.kv_get("schedule_ctx"), legacy_context)
+        self.assertEqual(adapter.kv_get("schedule_profile"), legacy_profile)
+        self.assertTrue(engine.state.get("schedule_meta")["legacy_imported"])
+
+        updated = {"2026-12-05": [{"start": "10:00", "end": "11:00", "activity": "开会"}]}
+        adapter.kv_set("schedule", updated)
+        self.assertEqual(engine.state.schedule["days"], updated)
+        self.assertEqual(db.data["schedule"], legacy_days)
+
+        engine.save(force=True)
+        reloaded_store = StateStore(db.kv_get, db.kv_set, clock=clock, interval=0)
+        reloaded_engine = StateEngine(reloaded_store.load(), store=reloaded_store, clock=clock)
+        reloaded_adapter = StateBackedKV(db, reloaded_engine)
+        self.assertEqual(reloaded_adapter.kv_get("schedule"), updated)
+
+    def test_adapter_forwards_non_kv_amo_db_methods(self):
+        class StoreWithMethod(MemoryKV):
+            def get_schedule(self, day):
+                return [{"day": day}]
+        db = StoreWithMethod()
+        engine = StateEngine(AmoState(), clock=lambda: 1700000000.0)
+        adapter = StateBackedKV(db, engine)
+        self.assertEqual(adapter.get_schedule("2026-12-05"), [{"day": "2026-12-05"}])
+
     def test_invalid_snapshot_is_not_written(self):
         db = MemoryKV()
         engine = StateEngine(AmoState(), clock=lambda: 1700000000.0)
