@@ -15,6 +15,7 @@ if ROOT not in sys.path:
 from amo_core.state import AmoState, StateEngine, StateStore
 from amo_core.state.kv_adapter import StateBackedKV
 from amo_core.mental_state import MentalState
+from amo_core.state_wiring import _bind_canonical_kv
 from heartflow import Desire, DIMENSIONS, Heartflow, HeartflowEvent
 
 
@@ -169,6 +170,19 @@ class MentalStateAdapterTest(unittest.TestCase):
         reloaded_flow = Heartflow(StateBackedKV(db, reloaded_engine), clock=clock)
         self.assertEqual(reloaded_flow.values(), flow.values())
         self.assertIn("desire_libido", reloaded_flow.provided_dimensions())
+
+    def test_plugin_binding_shares_one_adapter_with_heartflow(self):
+        db = MemoryKV()
+        class Plugin:
+            pass
+        plugin = Plugin()
+        plugin.db = db
+        plugin.feelings = Heartflow(db)
+        engine = StateEngine(AmoState(), clock=lambda: 1700000000.0)
+        adapter = _bind_canonical_kv(plugin, engine)
+        self.assertIs(plugin._amo_state_kv, adapter)
+        self.assertIs(plugin.feelings.db, adapter)
+        self.assertIs(adapter.engine, engine)
 
     def test_invalid_snapshot_is_not_written(self):
         db = MemoryKV()
