@@ -63,6 +63,36 @@ def merge_vector(current, patch, defaults):
     return normalize_vector(merged, defaults)
 
 
+def state_from_heartflow(values):
+    """将 Heartflow 的 0..100 生理/情绪/欲望快照映射为规范状态向量。
+
+    libido 与 reproduction 必须由 Heartflow 明确提供；不从亲密需求臆测性欲或繁衍欲。
+    """
+    source = values if isinstance(values, dict) else {}
+    required = (
+        "joy", "anger", "sadness", "fear", "energy", "desire_body",
+        "desire_libido", "desire_reproduction",
+    )
+    if any(key not in source for key in required):
+        return {}
+    try:
+        energy = float(source["energy"])
+        raw = {
+            "joy": float(source["joy"]) / 100.0,
+            "anger": float(source["anger"]) / 100.0,
+            "sadness": float(source["sadness"]) / 100.0,
+            "fear": float(source["fear"]) / 100.0,
+            "energy": energy / 100.0,
+            "fatigue": 1.0 - energy / 100.0,
+            "intimacy": float(source["desire_body"]) / 100.0,
+            "libido": float(source["desire_libido"]) / 100.0,
+            "reproduction": float(source["desire_reproduction"]) / 100.0,
+        }
+    except (TypeError, ValueError):
+        return {}
+    return normalize_vector(raw, STATE_DEFAULTS)
+
+
 def radar_items(values, dimensions):
     vector = normalize_vector(values, dict((key, 0.5) for key, _ in dimensions))
     return [
@@ -73,5 +103,5 @@ def radar_items(values, dimensions):
 
 __all__ = [
     "SOUL_DIMENSIONS", "STATE_DIMENSIONS", "SOUL_DEFAULTS", "STATE_DEFAULTS",
-    "normalize_vector", "merge_vector", "radar_items",
+    "normalize_vector", "merge_vector", "state_from_heartflow", "radar_items",
 ]
