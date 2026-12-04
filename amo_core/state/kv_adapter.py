@@ -12,6 +12,12 @@ from __future__ import annotations
 
 import copy
 import json
+from datetime import timedelta
+
+try:
+    from ..timeutil import _now
+except ImportError:
+    from amo_core.timeutil import _now  # type: ignore
 
 
 MENTAL_STATE_KEY = "mental_state"
@@ -60,16 +66,37 @@ class StateBackedKV:
         if meta.get("legacy_imported"):
             return self.engine.state.schedule
         try:
-            days = self.legacy_store.kv_get("schedule", {}) or {}
+            sql_days = self.legacy_store.list_schedules()
+            if not isinstance(sql_days, dict):
+                sql_days = {}
+        except Exception:
+            sql_days = {}
+        try:
+            kv_days = self.legacy_store.kv_get("schedule", {}) or {}
             context = self.legacy_store.kv_get("schedule_ctx", {}) or {}
             profile = self.legacy_store.kv_get("schedule_profile", {}) or {}
+            version = self.legacy_store.kv_get("schedule_version", "") or ""
         except Exception:
-            days, context, profile = {}, {}, {}
+            kv_days, context, profile, version = {}, {}, {}, ""
+        # SQL 日程表先合并，KV 快照覆盖同日旧版本。
+        days = dict(sql_days)
+        if isinstance(kv_days, dict):
+            days.update(kv_days)
+        full = {}
+        for day in days:
+            try:
+                items = self.legacy_store.kv_get("schedule_full_" + str(day), None)
+            except Exception:
+                items = None
+            if isinstance(items, list):
+                full[str(day)] = items
         self.engine.emit(
             "SCHEDULE_DATA_IMPORTED",
             days=days if isinstance(days, dict) else {},
             context=context if isinstance(context, dict) else {},
             profile=profile if isinstance(profile, dict) else {},
+            full=full,
+            version=str(version),
             source="legacy_kv",
         )
         return self.engine.state.schedule
@@ -113,6 +140,17 @@ class StateBackedKV:
             schedule = self.ensure_schedule_imported()
             value = schedule.get(SCHEDULE_KEYS[key], {})
             return copy.deepcopy(value) if isinstance(value, dict) else default
+
+        if key.startswith("schedule_full_"):
+            schedule = self.ensure_schedule_imported()
+            day = key[len("schedule_full_"):]
+            value = (schedule.get("full") or {}).get(day)
+            return copy.deepcopy(value) if isinstance(value, list) else default
+
+        if key == "schedule_version":
+            self.ensure_schedule_imported()
+            meta = self.engine.state.get("schedule_meta") or {}
+            return str(meta.get("version") or default or "")
 
         return self.legacy_store.kv_get(key, default)
 
@@ -161,7 +199,82 @@ class StateBackedKV:
             )
             return None
 
+        if key.startswith("schedule_full_"):
+            if not isinstance(value, list):
+                raise ValueError("full schedule snapshot must be a list")
+            self.ensure_schedule_imported()
+            self.engine.emit(
+                "SCHEDULE_DATA_CHANGED",
+                field="full_day",
+                day=key[len("schedule_full_"):],
+                data=value,
+                source="schedule",
+            )
+            return None
+
+        if key == "schedule_version":
+            self.ensure_schedule_imported()
+            self.engine.emit(
+                "SCHEDULE_DATA_CHANGED",
+                field="version",
+                data=str(value or ""),
+                source="schedule",
+            )
+            return None
+
         return self.legacy_store.kv_set(key, value)
+
+    def get_schedule(self, day):
+        schedule = self.ensure_schedule_imported()
+        value = (schedule.get("days") or {}).get(str(day))
+        return copy.deepcopy(value) if isinstance(value, list) else None
+
+    def save_schedule(self, day, items):
+        schedule = self.ensure_schedule_imported()
+        days = copy.deepcopy(schedule.get("days") or {})
+        days[str(day)] = copy.deepcopy(items) if isinstance(items, list) else []
+        self.engine.emit(
+            "SCHEDULE_DATA_CHANGED", field="days", data=days, source="schedule_sql",
+        )
+
+    def list_schedules(self):
+        schedule = self.ensure_schedule_imported()
+        return copy.deepcopy(schedule.get("days") or {})
+
+    def fade_schedules(self, days=7):
+        schedule = self.ensure_schedule_imported()
+        cutoff = (_now().date() - timedelta(days=max(1, int(days)))).isoformat()
+        full = copy.deepcopy(schedule.get("full") or {})
+        changed = False
+        for day, items in list(full.items()):
+            if str(day) < cutoff and isinstance(items, list):
+                for item in items:
+                    if isinstance(item, dict):
+                        item.pop("detail", None)
+                changed = True
+        if changed:
+            self.engine.emit(
+                "SCHEDULE_DATA_CHANGED", field="full", data=full, source="schedule_retention",
+            )
+
+    def purge_schedules(self, days=14):
+        schedule = self.ensure_schedule_imported()
+        cutoff = (_now().date() - timedelta(days=max(1, int(days)))).isoformat()
+        day_map = copy.deepcopy(schedule.get("days") or {})
+        full = copy.deepcopy(schedule.get("full") or {})
+        changed = False
+        for day in list(day_map):
+            if str(day) < cutoff:
+                day_map.pop(day, None)
+                full.pop(day, None)
+                changed = True
+        if changed:
+            self.engine.emit(
+                "SCHEDULE_DATA_CHANGED", field="days", data=day_map, source="schedule_retention",
+            )
+            self.engine.emit(
+                "SCHEDULE_DATA_CHANGED", field="full", data=full, source="schedule_retention",
+            )
 
     def __getattr__(self, name):
         # 其余 AmoDB 查询/写入方法原样透传，避免替换 KV 门面破坏旧调用方。
