@@ -330,3 +330,17 @@ The adapter accepts partial snapshots and rejects malformed/non-finite values wi
 Validation note:
 - The first CI run for the explicit emotion mapping found two stale test expectations (62 passed, 2 failed); the assertions have since been aligned with the intentional zeroing of mutually exclusive dominant-emotion axes.
 - Subsequent partial-coverage and dashboard changes are committed on the feature branch. A CI run covering the final branch head is still required; do not treat this slice as fully validated until that run passes.
+
+
+### Soul calibration contract — evidence before scoring
+
+The soul radar is not a personality quiz and must not be initialized by filling nine neutral-looking numbers.
+
+- A soul value may be stored as a candidate, but it is visible in the calibrated radar only when that dimension has a traceable evidence reference, an allowed evidence method, and confidence at or above 0.60.
+- Supported evidence methods are `explicit`, `user_confirmed`, `observed` and `derived`. A free-form LLM impression without a stable evidence reference is not sufficient.
+- Per-dimension provenance records source, timestamp, evidence reference, method and confidence. Raw chat text is not copied into the radar snapshot.
+- A value-only update invalidates that dimension's verified marker; changing a score without re-attaching its evidence cannot silently retain old verification.
+- Coverage counts verified dimensions, not merely dimensions with a stored numeric placeholder. The radar remains partial until all nine dimensions are supported.
+- Evidence confidence is separate from the dimension value: confidence says how well-supported the estimate is, not how strong the personality trait is.
+
+This is the storage and audit contract. The actual source adapters that translate persona, long-term memories, relationships and observed behavior into dimension-specific evidence remain a separate implementation step; no numeric soul profile is fabricated in this slice.
