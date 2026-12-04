@@ -96,7 +96,7 @@ class AmoDataGatewayTests(unittest.TestCase):
         self.assertTrue(payload["idempotency_key"].startswith("terminal:knowledge:"))
         self.assertEqual(
             payload["idempotency_key"],
-            self.gateway.memory_payload(entry, scope_type="group")["idempotency_key"],
+            self.gateway.memory_payload(entry, scope_type="group", scope_entity_id=group_id)["idempotency_key"],
         )
 
     def test_group_memory_requires_registered_group_entity(self):
