@@ -43,6 +43,15 @@ class DualVectorTest(unittest.TestCase):
         self.assertFalse(engine.state.data["soul_meta"]["initialized"])
         self.assertFalse(engine.state.data["state_meta"]["initialized"])
 
+    def test_engine_has_explicit_vector_update_methods(self):
+        engine = StateEngine(AmoState(), clock=lambda: 1700000000.0)
+        engine.update_soul({"empathy": 0.8}, source="profile")
+        engine.update_state_vector({"joy": 0.9}, source="heartflow")
+        self.assertEqual(engine.state.soul["empathy"], 0.8)
+        self.assertEqual(engine.state.state_vector["joy"], 0.9)
+        self.assertEqual(engine.state.data["soul_meta"]["source"], "profile")
+        self.assertEqual(engine.state.data["state_meta"]["source"], "heartflow")
+
     def test_full_vectors_are_marked_initialized_only_when_complete(self):
         engine = StateEngine(AmoState(), clock=lambda: 1700000000.0)
         engine.emit("SOUL_PROFILE_CHANGED", values=dict(SOUL_DEFAULTS))
