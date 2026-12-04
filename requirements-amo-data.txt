@@ -1,0 +1,1 @@
+git+https://github.com/GM888888456/DeepSeek_Harness_Amo_data.git@9f107123e4cf6e3b15d142153c2cbfac627b5ec9#subdirectory=sdk/python
