@@ -59,8 +59,14 @@ class DualVectorTest(unittest.TestCase):
         engine = StateEngine(AmoState(), clock=lambda: 1700000000.0)
         engine.emit("SOUL_PROFILE_CHANGED", values=dict(SOUL_DEFAULTS))
         engine.emit("STATE_VECTOR_CHANGED", values=dict(STATE_DEFAULTS))
-        self.assertTrue(engine.state.data["soul_meta"]["initialized"])
+        self.assertFalse(engine.state.data["soul_meta"]["initialized"])
         self.assertTrue(engine.state.data["state_meta"]["initialized"])
+        evidence = {
+            key: {"ref": "persona:" + key, "method": "explicit", "confidence": 0.95}
+            for key in SOUL_DEFAULTS
+        }
+        engine.update_soul(dict(SOUL_DEFAULTS), source="persona", evidence=evidence)
+        self.assertTrue(engine.state.data["soul_meta"]["initialized"])
 
     def test_mental_state_projects_only_explicit_dominant_emotion(self):
         vector = state_from_mental({
@@ -226,6 +232,35 @@ class DualVectorTest(unittest.TestCase):
         self.assertEqual(vector["joy"], STATE_DEFAULTS["joy"])
         self.assertEqual(vector["anger"], STATE_DEFAULTS["anger"])
         self.assertEqual(vector["fear"], STATE_DEFAULTS["fear"])
+
+    def test_soul_radar_requires_traceable_evidence_per_dimension(self):
+        engine = StateEngine(AmoState(), clock=lambda: 1700000000.0)
+        engine.update_soul(
+            {"empathy": 0.84},
+            source="persona",
+            evidence={"empathy": {
+                "ref": "persona:empathy", "method": "explicit", "confidence": 0.91,
+            }},
+        )
+        soul = engine.info()["soul"]
+        self.assertTrue(soul["has_data"])
+        self.assertFalse(soul["initialized"])
+        self.assertEqual(soul["coverage"], 1)
+        self.assertEqual(soul["values"], {"empathy": 0.84})
+        self.assertEqual(
+            soul["provenance"]["empathy"]["evidence_ref"], "persona:empathy"
+        )
+        # 未达到可信门槛的推断不能算入覆盖率。
+        engine.update_soul(
+            {"morality": 0.95},
+            source="llm_inference",
+            evidence={"morality": {
+                "ref": "chat:123", "method": "derived", "confidence": 0.42,
+            }},
+        )
+        soul = engine.info()["soul"]
+        self.assertEqual(soul["coverage"], 1)
+        self.assertNotIn("morality", soul["values"])
 
     def test_uninitialized_soul_radar_does_not_expose_placeholder_values(self):
         engine = StateEngine(AmoState(), clock=lambda: 1700000000.0)
