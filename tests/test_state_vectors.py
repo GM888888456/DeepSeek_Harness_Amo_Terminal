@@ -85,6 +85,17 @@ class DualVectorTest(unittest.TestCase):
         self.assertNotIn("libido", vector)
         self.assertNotIn("reproduction", vector)
 
+    def test_new_heartflow_install_has_explicit_baseline_dimensions(self):
+        class EmptyKV:
+            def kv_get(self, key, default=None):
+                return default
+            def kv_set(self, key, value):
+                pass
+        flow = Heartflow(EmptyKV())
+        flow.load()
+        self.assertIn("desire_libido", flow.provided_dimensions())
+        self.assertIn("desire_reproduction", flow.provided_dimensions())
+
     def test_heartflow_old_database_does_not_claim_new_dimensions(self):
         class MemoryKV:
             def __init__(self):
