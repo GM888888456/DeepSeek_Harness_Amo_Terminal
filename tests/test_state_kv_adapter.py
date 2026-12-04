@@ -213,12 +213,13 @@ class MentalStateAdapterTest(unittest.TestCase):
             "schedule_full_2026-12-04": [{"hour": "08", "detail": "历史详情"}],
             "schedule_version": "legacy-v3",
         })
+        merged_days = {**sql_days, **legacy_days}
         clock = lambda: 1700000000.0
         state_store = StateStore(db.kv_get, db.kv_set, clock=clock, interval=0)
         engine = StateEngine(state_store.load(), store=state_store, clock=clock)
         adapter = StateBackedKV(db, engine)
 
-        self.assertEqual(adapter.kv_get("schedule"), legacy_days)
+        self.assertEqual(adapter.kv_get("schedule"), merged_days)
         self.assertEqual(adapter.kv_get("schedule_ctx"), legacy_context)
         self.assertEqual(adapter.kv_get("schedule_profile"), legacy_profile)
         self.assertEqual(adapter.kv_get("schedule_version"), "legacy-v3")
