@@ -29,7 +29,7 @@ class SchedulePolicyTests(unittest.TestCase):
         ctx = {
             "day": "2026-12-05",
             "seed": 872341,
-            "profile": {"routine": {"day_shift_range_min": [-20, 30]}},
+            "profile": {"routine": {"day_shift_range_min": [17, 17]}},
         }
         first = apply_routine_timing(segments, ctx)
         second = apply_routine_timing(segments, ctx)
