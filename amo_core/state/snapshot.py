@@ -11,6 +11,14 @@ from .domains import activity as activity_domain
 from .domains import conversation as conversation_domain
 
 
+def _safe_float(value, default=0.0):
+    try:
+        result = float(value)
+        return result if result == result and abs(result) != float("inf") else default
+    except (TypeError, ValueError):
+        return default
+
+
 def _mental_state_summary(data: dict) -> dict:
     """只暴露当前状态摘要，不把旧库里的原始附加字段透传到 WebAPI。"""
     if not isinstance(data, dict) or not data:
@@ -20,15 +28,15 @@ def _mental_state_summary(data: dict) -> dict:
     physiology = data.get("physiology") if isinstance(data.get("physiology"), dict) else {}
     return {
         "state": str(emotion.get("state") or ""),
-        "intensity": round(float(emotion.get("intensity") or 0.0), 3),
-        "trend": int(emotion.get("trend") or 0),
+        "intensity": round(_safe_float(emotion.get("intensity")), 3),
+        "trend": int(_safe_float(emotion.get("trend"))),
         "inner": dict(inner),
         "physiology": {
-            key: round(float(physiology[key]), 3)
+            key: round(_safe_float(physiology[key]), 3)
             for key in ("energy", "fatigue", "hunger", "sleepiness", "pain")
             if isinstance(physiology.get(key), (int, float))
         },
-        "schema_version": int(data.get("schema_version") or data.get("version") or 0),
+        "schema_version": int(_safe_float(data.get("schema_version") or data.get("version"))),
     }
 
 
