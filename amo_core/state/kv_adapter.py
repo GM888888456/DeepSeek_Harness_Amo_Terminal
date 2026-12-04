@@ -167,6 +167,16 @@ class StateBackedKV:
         # 其余 AmoDB 查询/写入方法原样透传，避免替换 KV 门面破坏旧调用方。
         return getattr(self.legacy_store, name)
 
+    def __setattr__(self, name, value):
+        if name in ("legacy_store", "engine"):
+            object.__setattr__(self, name, value)
+            return
+        legacy = self.__dict__.get("legacy_store")
+        if legacy is not None and hasattr(legacy, name):
+            setattr(legacy, name, value)
+            return
+        object.__setattr__(self, name, value)
+
 
 __all__ = [
     "StateBackedKV", "MENTAL_STATE_KEY", "HEARTFLOW_KEY",
