@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import time
 
-from .event import Event, EventBus
+from .event import (
+    Event, EventBus, MENTAL_STATE_SNAPSHOT_IMPORTED, MENTAL_STATE_SNAPSHOT_CHANGED,
+)
 from .model import AmoState
 from .reducer import reduce
 
@@ -41,7 +43,12 @@ class StateEngine:
         processed = self.bus.emit(event, self.state)
         if self.store is not None:
             self.store.mark_dirty()
-            self.store.save(self.state)
+            force_persist = event.kind in (
+                MENTAL_STATE_SNAPSHOT_IMPORTED, MENTAL_STATE_SNAPSHOT_CHANGED,
+            )
+            persisted = self.store.save(self.state, force=force_persist)
+            if force_persist and not persisted:
+                raise RuntimeError("failed to persist canonical MentalState snapshot")
         return processed
 
     def note_user(self, umo, *, uid="", text="", addressed=False, group=False, snap=None, profile=None):
