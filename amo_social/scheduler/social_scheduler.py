@@ -182,21 +182,24 @@ class SocialScheduler:
         identity = self.core.manager.identity(account, refresh=True)
         if identity is None:
             return {"skipped": "no_identity"}
-        min_days = max(1, self.core.cfg_int("social_nickname_min_days", 45))
+        # 2026-12-04 用户口径：昵称跟名字不是一回事，别人一周改两三次也正常，
+        # 别再拿天数把她挡在模型外面。天数只当信息喂给她自己判断；
+        # 配置 >0 时才当硬下限（默认 0 = 不限）。
+        min_days = max(0, self.core.cfg_int("social_nickname_min_days", 0))
         changes = [event for event in self.core.identity_repo.events(
             account, limit=20, event_types=["nickname_changed"]) if event.get("status") == "done"]
         baseline_ts = float(changes[0].get("created_ts") or 0) if changes else 0.0
         if not baseline_ts:
-            # 刚建身份也算起点：不能上线第一天就自己改名
             boot = self.core.identity_repo.events(account, limit=5,
                                                   event_types=["identity_created"])
             if boot:
                 baseline_ts = float(boot[0].get("created_ts") or 0)
-        if baseline_ts and (time.time() - baseline_ts) < min_days * 86400:
-            return {"skipped": "floor", "days_left": round(
-                (min_days * 86400 - (time.time() - baseline_ts)) / 86400, 1)}
-        decision = await self.core.decision.decide_nickname(identity, self.core.life_lines())
-        if not decision.change or decision.confidence < 0.75:
+        days_since = round((time.time() - baseline_ts) / 86400, 1) if baseline_ts else None
+        if min_days and days_since is not None and days_since < min_days:
+            return {"skipped": "floor", "days_left": round(min_days - days_since, 1)}
+        decision = await self.core.decision.decide_nickname(
+            identity, self.core.life_lines(), days_since=days_since)
+        if not decision.change:
             return {"action": "skip", "reason": decision.reason,
                     "confidence": decision.confidence}
         valid, why = NicknameManager.validate(decision.nickname)
@@ -204,5 +207,9 @@ class SocialScheduler:
             return {"skipped": "invalid", "reason": why, "nickname": decision.nickname}
         result = await self.core.change_nickname(
             decision.nickname, source="self_initiated", reason=decision.reason,
-            request_id="self-nick:%s:%s" % (account, self.core.today_key()))
+            request_id="self-nick:%s:%s:%s" % (
+                account, self.core.today_key(), decision.nickname))
+        if not getattr(result, "ok", False) and getattr(result, "status", "") == "unavailable":
+            # 刚重启那一轮 OneBot 还没连上：别把 6 小时的窗口白烧掉，下一轮再问
+            self._last_nickname_check = 0.0
         return result.to_dict()

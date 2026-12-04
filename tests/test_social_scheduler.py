@@ -95,7 +95,7 @@ class FakeDecision:
     async def decide_interaction(self, feed, identity):
         return self.interact
 
-    async def decide_nickname(self, identity, life_lines):
+    async def decide_nickname(self, identity, life_lines, days_since=None):
         return self.nickname
 
 
@@ -197,21 +197,36 @@ class SchedulerTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["interactions"][0]["skipped"], "own_feed")
         self.assertEqual([c for c in self.bot.calls if c[0] == "like_qzone"], [])
 
-    async def test_nickname_change_and_floor(self):
+    async def test_nickname_can_change_any_time(self):
+        """2026-12-04 用户口径：昵称跟名字不一样，随时能换，没有天数下限。"""
         await self.bootstrap()
-        # 身份刚建立时不许改名；把创建时间往前拨 100 天再测
-        self.core.db.execute(
-            "UPDATE amo_identity_events SET created_ts=? WHERE event_type='identity_created'",
-            (time.time() - 100 * 86400,))
-        self.core.db.commit()
         self.core.decision = FakeDecision(
             nickname=NicknameDecision(True, "沫沫", "想换个更短的", 0.9))
         result = await self.core.scheduler.tick()
         self.assertEqual(result["nickname"]["status"], "changed")
         self.assertEqual(self.bot.nickname, "沫沫")
+        # 同一天接着再换一次也得能换（request_id 不能再把一天锁成一次）
         self.reset_timers()
+        self.core.decision = FakeDecision(
+            nickname=NicknameDecision(True, "沫酱", "又想换了", 0.9))
         second = await self.core.scheduler.tick()
-        self.assertEqual(second["nickname"]["skipped"], "floor")
+        self.assertEqual(second["nickname"]["status"], "changed")
+        self.assertEqual(self.bot.nickname, "沫酱")
+
+    async def test_nickname_floor_only_when_configured(self):
+        """留一个 opt-in 的硬下限：只有显式配了 >0 天才拦。"""
+        await self.bootstrap()
+        self.core.db.execute(
+            "UPDATE amo_identity_events SET created_ts=? WHERE event_type='identity_created'",
+            (time.time() - 3 * 86400,))
+        self.core.db.commit()
+        real = self.plugin.cfg_int
+        self.plugin.cfg_int = lambda key, default=0: 45 if key == "social_nickname_min_days" else real(key, default)
+        self.core.decision = FakeDecision(
+            nickname=NicknameDecision(True, "沫沫", "想换", 0.9))
+        result = await self.core.scheduler.tick()
+        self.assertEqual(result["nickname"]["skipped"], "floor")
+        self.assertEqual(self.bot.nickname, "晓辞沫")
 
     async def test_nickname_invalid_is_not_applied(self):
         await self.bootstrap()

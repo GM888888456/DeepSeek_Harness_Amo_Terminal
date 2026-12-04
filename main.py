@@ -754,6 +754,102 @@ class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, Repl
         )
         return str(result or "语音处理完成。")
 
+    @filter.llm_tool(name="amo_rename_me")
+    async def amo_rename_me(self, event: AstrMessageEvent, nickname: str = "") -> str:
+        """改掉自己的 QQ 昵称，改完所有人的好友列表里立刻就是新名字。
+
+        昵称本来就是个随时能换的东西，跟名字不一样。想换就直接调用，不用等他同意，
+        也不用非得有什么理由；他提起来、或者你自己看这个名字不顺眼了，都能换。
+        要换就调用这个工具真的去改，不要只在聊天里说“我要改名叫什么”却什么都不做。
+        别拿它改别人的名字，也别为了玩连着改。
+
+        Args:
+            nickname(string): 新的 QQ 昵称，2~12 个字，只能是中文/字母/数字，不能有链接、@ 或长串数字。
+        """
+        await self._ensure_ready()
+        name = str(nickname or "").strip()
+        if not name:
+            return "没给新昵称，这轮什么都没改。"
+        core = self._social_core()
+        if core is None:
+            return "身份库没加载起来，改不了昵称；直接用文字回复，别说你已经改了。"
+        if not self.cfg_bool("social_nickname_autonomy", True):
+            return "自主改名现在是关着的，改不了；直接告诉用户没改成。"
+        try:
+            try:
+                from .amo_social.identity.nickname_manager import NicknameManager
+            except ImportError:
+                from amo_social.identity.nickname_manager import NicknameManager  # type: ignore
+            valid, why = NicknameManager.validate(name)
+        except Exception as exc:
+            logger.warning("[amo] 昵称校验没跑起来: %s", exc)
+            return "昵称校验出错了，这轮没改；直接用文字回复。"
+        if not valid:
+            return "这个名字改不了：%s。换一个再来，或者直接用文字跟他讲。" % why
+        try:
+            result = await core.change_nickname(
+                name, source="self_initiated", reason="她自己想改",
+                request_id="tool-nick:%s:%s" % (core.self_uid or "na", now_ts()))
+        except Exception as exc:
+            logger.warning("[amo] 改昵称失败: %s", exc)
+            return "改昵称的时候出错了，没改成；别跟他说已经改了。"
+        if getattr(result, "ok", False):
+            logger.info("[amo] 她自己把昵称改成了「%s」", name)
+            if getattr(result, "status", "") == "noop":
+                return "QQ 上本来就叫「%s」了。" % name
+            return "昵称已经改成「%s」了，别人那边立刻就是新名字。" % name
+        return "这次没改成（%s），别跟他说改好了。" % (
+            getattr(result, "reason", "") or getattr(result, "status", "") or "未知原因")
+
+    @filter.llm_tool(name="amo_set_my_avatar")
+    async def amo_set_my_avatar(self, event: AstrMessageEvent, prompt: str = "") -> str:
+        """换掉自己的 QQ 头像，换完好友列表和群里立刻就是新头像。
+
+        头像过一阵就该换换，想换就直接调用，不用等他提，也不用找理由。
+        调用后会按她现在的状态生成一张新头像，真的换上去，还会发一张给他看看。
+        别连着天天换，也别拿别人的照片当头像。
+
+        Args:
+            prompt(string): 可选的画面要求，例如“侧光、浅笑、穿米色毛衣”。不写就按她现在的状态来。
+        """
+        await self._ensure_ready()
+        core = self._social_core()
+        if core is None:
+            return "身份库没加载起来，换不了头像；直接用文字回复，别说已经换了。"
+        umo = str(getattr(event, "unified_msg_origin", "") or "")
+        uid = str(self._canonical_uid(event) or "")
+        scene = self._activity_snapshot(umo) if umo else {}
+        if not isinstance(scene, dict):
+            scene = {}
+        try:
+            base = self._image_share_prompt(scene)
+        except Exception:
+            base = "自拍，自然光，看向镜头"
+        final_prompt = base + "，头像用，正脸特写，方形构图，背景干净"
+        extra = str(prompt or "").strip()
+        if extra:
+            final_prompt += "，" + extra
+        try:
+            data = await self._image_bytes(
+                final_prompt, umo=umo, uid=uid, selfie=True, scene=scene)
+        except Exception as exc:
+            logger.warning("[amo] 生成头像失败: %s", exc)
+            data = None
+        if not data:
+            return "这次头像没生成出来，直接用文字告诉他没换成，别说已经换了。"
+        result = await core.change_avatar(data)
+        if not result.get("ok"):
+            return "头像生成好了但没换上去（%s）；别跟他说换好了。" % (
+                result.get("reason") or "未知原因")
+        try:
+            await self._send_image_to_umo(
+                umo, data, text="新头像，怎么样",
+                quote_id=self._event_message_id(event),
+                label="头像", prompt=final_prompt, scene=scene)
+        except Exception as exc:
+            logger.debug("[amo] 头像预览发送失败: %s", exc)
+        return "头像已经换好了，也发给他看了一眼。"
+
     @filter.command("speak", alias={"语音"})
     async def cmd_speak(self, event: AstrMessageEvent):
         speech = self._speech()

@@ -128,6 +128,22 @@ class SocialCoreTest(unittest.IsolatedAsyncioTestCase):
                                        text="我觉得晓辞沫那个名字挺好听")
         self.assertIn("以前的名字", line)
 
+    async def test_change_avatar_through_core(self):
+        await self.core.tick(force=True)
+        result = await self.core.change_avatar(b"fakepng")
+        self.assertTrue(result["ok"])
+        posts = [c for c in self.bot.calls if c[0] == "set_qq_avatar"]
+        self.assertEqual(len(posts), 1)
+        self.assertTrue(str(posts[0][1].get("file") or "").startswith("base64://"))
+        # 换完就把计时归零
+        self.assertLess(self.core.avatar_age_days(), 1)
+
+    async def test_avatar_age_falls_back_to_identity(self):
+        await self.core.tick(force=True)
+        days = self.core.avatar_age_days()
+        self.assertIsNotNone(days)
+        self.assertLess(days, 1)
+
     async def test_change_nickname_through_core(self):
         await self.core.tick(force=True)
         result = await self.core.change_nickname("沫沫", source="self_initiated",

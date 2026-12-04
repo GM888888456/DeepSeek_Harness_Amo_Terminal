@@ -63,6 +63,10 @@ class QQProfileClient:
     async def set_nickname(self, nickname) -> Any:
         return await self.call("set_qq_profile", nickname=str(nickname))
 
+    async def set_avatar(self, file) -> Any:
+        """NapCat set_qq_avatar：file 收「路径 / URL / base64://」，其它格式它会报错。"""
+        return await self.call("set_qq_avatar", file=str(file))
+
 
 class IdentitySync:
     #: 默认 10 分钟对一次账；插件配置可以改

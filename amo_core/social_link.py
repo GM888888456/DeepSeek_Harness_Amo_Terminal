@@ -83,6 +83,25 @@ class SocialLinkMixin:
             return ""
         return core.identity_line(uid, qq_nick, persona_name, text=text)
 
+    def _social_avatar_line(self) -> str:
+        """头像用太久了才给一行提示（不常驻，换完就消失）。"""
+        try:
+            core = self._social_core()
+            if core is None:
+                return ""
+            days = core.avatar_age_days()
+            try:
+                limit = int(self.cfg_int("social_avatar_nudge_days", 21) or 21)
+            except Exception:
+                limit = 21
+            if not days or days < max(1, limit):
+                return ""
+            return ("【你的头像】这张用了 %d 天了，想换就用 amo_set_my_avatar 换一张，"
+                    "不用等他提。" % int(days))
+        except Exception as exc:
+            logger.debug("[amo] 头像提示失败: %s" % exc)
+            return ""
+
     # ---------- 每条消息 ----------
     def _social_note_message(self, event):
         """记下 OneBot 客户端 + 自己 QQ 号；他明确让改名时丢后台执行。"""

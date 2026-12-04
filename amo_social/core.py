@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+import base64
 import logging
 import os
 import time
@@ -230,6 +231,46 @@ class SocialCore:
         # 注意：不改 bot_name。人格名叫什么归人格管，QQ 昵称只是账号昵称，
         # 两个混在一起会让「你是谁」那行自相矛盾。
         return result
+
+    async def change_avatar(self, image_bytes) -> dict:
+        """换 QQ 头像：base64 直接丢给 NapCat，成功后记下时间（给「用太久了」用）。"""
+        uid = self.self_uid
+        if not uid:
+            return {"ok": False, "reason": "还不知道自己的 QQ 号"}
+        raw = bytes(image_bytes or b"")
+        if not raw:
+            return {"ok": False, "reason": "没有图片数据"}
+        try:
+            await self.client.set_avatar(
+                "base64://" + base64.b64encode(raw).decode("ascii"))
+        except Exception as exc:
+            logger.warning("[social] 换头像失败: %s", exc)
+            return {"ok": False, "reason": "调用失败：%s" % exc}
+        try:
+            self.social_repo.kv_set("avatar_changed_ts", time.time())
+        except Exception as exc:
+            logger.debug("[social] 记头像时间失败: %s", exc)
+        logger.info("[social] 头像已换（%d 字节）", len(raw))
+        return {"ok": True, "bytes": len(raw)}
+
+    def avatar_age_days(self):
+        """这张头像用了多少天；没记录过就按建身份那天算，都没有就 None。"""
+        ts = 0.0
+        try:
+            ts = float(self.social_repo.kv_get("avatar_changed_ts", 0) or 0)
+        except Exception:
+            ts = 0.0
+        if not ts:
+            try:
+                boot = (self.identity_repo.events(self.self_uid, limit=1,
+                                                 event_types=["identity_created"])
+                        if self.self_uid else [])
+                ts = float(boot[0].get("created_ts") or 0) if boot else 0.0
+            except Exception:
+                ts = 0.0
+        if not ts:
+            return None
+        return round((time.time() - ts) / 86400, 1)
 
     async def _llm_call(self, kind, system, prompt) -> str:
         llm = getattr(self.plugin, "llm", None)

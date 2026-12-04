@@ -673,6 +673,11 @@ class ContextMixin:
                 text=(event.message_str or ""))
         except Exception as _soc_ctx_exc:
             logger.debug("[amo] 身份行注入失败: %s" % _soc_ctx_exc)
+        _social_avatar_line = ""
+        try:
+            _social_avatar_line = self._social_avatar_line()
+        except Exception as _soc_av_exc:
+            logger.debug("[amo] 头像行注入失败: %s" % _soc_av_exc)
         alias = str(profile.get("alias") or "").strip()
         sender_nick = str(event.get_sender_name() or profile.get("name") or uid).strip()
         plat = self._platform_label(self._platform_of(event))
@@ -744,6 +749,7 @@ class ContextMixin:
             "【你是谁】角色本名 " + self_name + "（账号昵称 " + self_qq_nick
             + "，群名片 " + self_display + "，UID " + (self_uid or "未知") + "，问哪个答哪个）。",
             *([_social_identity_line] if _social_identity_line else []),
+            *([_social_avatar_line] if _social_avatar_line else []),
             "【对方】QQ昵称 " + self._clean_call_name(sender_nick, uid)
             + "，UID " + uid + "；你叫他「" + (_call_name or "你") + "」"
             + ("，他叫你「" + _pet_names + "」" if _pet_names else "") + "。",

@@ -1706,6 +1706,12 @@
     "hint": "默认 2 条。",
     "default": 2
   },
+  "social_avatar_nudge_days": {
+    "type": "int",
+    "description": "头像用多少天后开始提醒她可以换",
+    "hint": "默认 21 天。只在上线时给一行提示，换不换她自己定，不是硬限制。",
+    "default": 21
+  },
   "social_nickname_autonomy": {
     "type": "bool",
     "description": "允许她自己决定改 QQ 昵称",
@@ -1714,9 +1720,9 @@
   },
   "social_nickname_min_days": {
     "type": "int",
-    "description": "两次自主改名至少隔多少天",
-    "hint": "默认 45 天。",
-    "default": 45
+    "description": "自主改名最少隔几天（0 = 不限制）",
+    "hint": "默认 0：昵称跟名字不是一回事，随时能换。填 >0 才会真的按天数拦。",
+    "default": 0
   },
   "social_privacy_extra_words": {
     "type": "string",
