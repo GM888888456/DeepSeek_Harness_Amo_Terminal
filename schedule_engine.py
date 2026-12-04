@@ -811,7 +811,7 @@ class ScheduleEngine:
 
         feel_now = {key: clamp(feel.get(key, FEEL_BASE[key])) for key in FEEL_KEYS}
         return {
-            "version": "backbone-v5",
+            "version": "backbone-v6",
             "day": day,
             "meta": dict(meta or {}),
             "weather": dict(weather or {}),
