@@ -1,0 +1,68 @@
+# -*- coding: utf-8 -*-
+"""Canonical soul/state dual-vector contract tests."""
+
+from __future__ import annotations
+
+import os
+import sys
+import unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if ROOT not in sys.path:
+    sys.path.insert(0, ROOT)
+
+from amo_core.state import AmoState, StateEngine
+from amo_core.state.vectors import (
+    SOUL_DIMENSIONS, STATE_DIMENSIONS, normalize_vector,
+    SOUL_DEFAULTS, STATE_DEFAULTS,
+)
+
+
+class DualVectorTest(unittest.TestCase):
+    def test_defaults_have_two_nine_axis_vectors(self):
+        state = AmoState()
+        self.assertEqual(len(state.soul), 9)
+        self.assertEqual(len(state.state_vector), 9)
+        self.assertEqual(len(SOUL_DIMENSIONS), 9)
+        self.assertEqual(len(STATE_DIMENSIONS), 9)
+
+    def test_vector_updates_are_partial_and_bounded(self):
+        engine = StateEngine(AmoState(), clock=lambda: 1700000000.0)
+        engine.emit("SOUL_PROFILE_CHANGED", values={
+            "empathy": 0.91, "morality": 1.4, "unknown": 0.99,
+        })
+        engine.emit("STATE_VECTOR_CHANGED", values={
+            "libido": 0.82, "reproduction": -0.5, "joy": 0.7,
+        })
+        self.assertEqual(engine.state.soul["empathy"], 0.91)
+        self.assertEqual(engine.state.soul["morality"], 1.0)
+        self.assertNotIn("unknown", engine.state.soul)
+        self.assertEqual(engine.state.state_vector["libido"], 0.82)
+        self.assertEqual(engine.state.state_vector["reproduction"], 0.0)
+        self.assertEqual(engine.state.state_vector["energy"], STATE_DEFAULTS["energy"])
+
+    def test_bad_numbers_do_not_corrupt_vector(self):
+        vector = normalize_vector({
+            "joy": float("nan"), "anger": float("inf"), "fear": True,
+        }, STATE_DEFAULTS)
+        self.assertEqual(vector["joy"], STATE_DEFAULTS["joy"])
+        self.assertEqual(vector["anger"], STATE_DEFAULTS["anger"])
+        self.assertEqual(vector["fear"], STATE_DEFAULTS["fear"])
+
+    def test_snapshot_exposes_two_radar_payloads(self):
+        engine = StateEngine(AmoState(), clock=lambda: 1700000000.0)
+        snap = engine.info()
+        self.assertEqual(len(snap["soul"]["radar"]), 9)
+        self.assertEqual(len(snap["state_vector"]["radar"]), 9)
+        self.assertEqual(snap["state_vector"]["radar"][7]["key"], "libido")
+        self.assertEqual(snap["soul"]["radar"][6]["key"], "morality")
+
+    def test_old_state_loads_with_vector_defaults(self):
+        state = AmoState({"world": {"place": "家"}})
+        self.assertEqual(state.world["place"], "家")
+        self.assertEqual(state.soul, SOUL_DEFAULTS)
+        self.assertEqual(state.state_vector, STATE_DEFAULTS)
+
+
+if __name__ == "__main__":
+    unittest.main()
