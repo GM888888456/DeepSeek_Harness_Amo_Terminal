@@ -90,3 +90,16 @@ Not verified in this session:
 - actual migration parity or production behavior.
 
 No production server, database, plugin installation, live config or user data has been changed.
+
+
+## Current implementation status — canonical state convergence
+
+The refactor branch now has a single `AmoState` persistence owner for:
+- Soul and live-state vectors, including per-axis provenance.
+- MentalState snapshots (legacy KV is read-only after import).
+- Heartflow current values and drive-dimension provenance (legacy KV is read-only after import; event log remains legacy).
+- Schedule day/full snapshots, context, profile and version (legacy KV/SQL are read-only migration sources through the adapter).
+
+The shared KV adapter is installed during unified-state setup and forwards non-migrated AmoDB methods. Schema-1 state is upgraded in memory to schema 2. No legacy rows or keys are deleted in this phase.
+
+Still outstanding: scheduler algorithm consolidation, memory lifecycle and Cognitive Data Platform integration, relationship/finance/medical/market runtime migration, backup/restore parity checks, and formal legacy-store retirement.
