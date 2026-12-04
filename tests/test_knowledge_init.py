@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+import glob
 import os
 import shutil
 import sqlite3
@@ -127,6 +128,7 @@ class FirstInitTest(ManagerCase):
         manager = self.ready()
         self.assertTrue(os.path.isfile(manager.manifest_path))
         self.assertFalse(os.path.exists(manager.manifest_path + ".tmp"))
+        self.assertEqual(glob.glob(manager.manifest_path + ".*.tmp"), [])
         payload = json.load(open(manager.manifest_path, encoding="utf-8"))
         self.assertEqual(payload["app"], "AKC")
         self.assertEqual(payload["schema_version"], migmod.HEAD_VERSION)
