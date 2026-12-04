@@ -1962,8 +1962,16 @@
       const stateVector = (unified.state_vector && unified.state_vector.values) || {};
       const soulCap = document.getElementById("radarSoulCap");
       if (soulCap) {
+        const soulMeta = unified.soul || {};
         const top = topOf(labelsOf(SOUL_AXES), soul);
-        soulCap.textContent = "灵魂 · " + (unified.soul && unified.soul.initialized ? (top ? "主导 " + top : "已建立") : "待校准");
+        const coverage = Number(soulMeta.coverage || 0);
+        const total = Number(soulMeta.dimension_count || SOUL_AXES.length);
+        const status = soulMeta.complete
+          ? (top ? "主导 " + top : "已建立")
+          : soulMeta.has_data
+            ? "部分校准 " + coverage + "/" + total
+            : "待校准";
+        soulCap.textContent = "灵魂 · " + status;
       }
       const stateCap = document.getElementById("radarStateCap");
       if (stateCap) {
