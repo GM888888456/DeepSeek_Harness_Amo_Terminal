@@ -6,6 +6,7 @@ from __future__ import annotations
 import time
 
 from . import transition
+from .vectors import SOUL_DIMENSIONS, STATE_DIMENSIONS, radar_items
 from .domains import activity as activity_domain
 from .domains import conversation as conversation_domain
 
@@ -43,6 +44,14 @@ def snapshot(state, *, umo="", now=None, bus=None) -> dict:
         "emotion": {
             "mood": state.emotion.get("mood") or "",
             "inner": dict(state.emotion.get("inner") or {}),
+        },
+        "soul": {
+            "values": dict(state.get("soul") or {}),
+            "radar": radar_items(state.get("soul"), SOUL_DIMENSIONS),
+        },
+        "state_vector": {
+            "values": dict(state.get("state_vector") or {}),
+            "radar": radar_items(state.get("state_vector"), STATE_DIMENSIONS),
         },
         "relation": dict(state.relation),
         "social": {
