@@ -221,3 +221,25 @@ The dual-radar slice now also has a live-state adapter:
 - Partial soul/state updates track which dimensions have actually been supplied. The dashboard does not render a calibrated polygon until all nine dimensions are present.
 
 This is still an adapter, not the final cognitive model: the Heartflow engine remains a legacy producer until the later single-owner migration is complete.
+
+
+### Implementation slice B — provenance-safe Heartflow migration (2026-12-05)
+
+- Heartflow persists a dimension-provenance record alongside its legacy values.
+- Existing databases infer provenance only from keys that were actually stored. Missing `desire_libido` and `desire_reproduction` are not treated as real measurements merely because `load()` supplies fallback values.
+- A fresh installation starts from an explicit model baseline; an existing database migrates incrementally as real events update the two new drives.
+- The canonical adapter emits partial state-vector patches. Existing values remain intact, and the canonical vector becomes initialized only after all nine axes have genuine provenance.
+- Tests cover fresh install, old database, explicit drive events, and incremental migration into `AmoState`.
+
+No production KV data was read or changed. The migration runs lazily when the updated plugin is deployed and processes its own existing Heartflow record without deleting it.
+
+### Implementation slice C — per-dimension provenance
+
+The canonical state aggregate now records provenance for every calibrated soul/state axis, not merely a single last-updated source:
+
+- Each axis records the producer/source and its update timestamp.
+- Partial patches retain the provenance of untouched dimensions.
+- The aggregate initialization flag is derived from complete axis coverage.
+- Read-only snapshots expose per-axis provenance to the dashboard/API without exposing raw chat text.
+
+This is the audit trail required before merging multiple legacy producers. It lets us identify which subsystem supplied each value and prevents an adapter from silently overwriting unrelated dimensions.
