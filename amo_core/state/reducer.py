@@ -12,6 +12,7 @@ import time
 
 from . import event as E
 from . import transition
+from .vectors import SOUL_DEFAULTS, STATE_DEFAULTS, merge_vector
 from .domains import activity as activity_domain
 from .domains import behavior as behavior_domain
 from .domains import conversation as conversation_domain
@@ -89,6 +90,12 @@ def reduce(state, event, *, clock=None) -> list[E.Event]:
     elif kind == E.EMOTION_CHANGED:
         emotion_domain.sync(state.emotion, event.get("inner") or {},
                             mood=str(event.get("mood") or ""), now=now)
+
+    elif kind == E.SOUL_PROFILE_CHANGED:
+        state.data["soul"] = merge_vector(state.data.get("soul"), event.get("values") or {}, SOUL_DEFAULTS)
+
+    elif kind == E.STATE_VECTOR_CHANGED:
+        state.data["state_vector"] = merge_vector(state.data.get("state_vector"), event.get("values") or {}, STATE_DEFAULTS)
 
     elif kind == E.RELATION_CHANGED:
         relation_domain.sync(state.relation, event.get("profile") or {}, now=now)
