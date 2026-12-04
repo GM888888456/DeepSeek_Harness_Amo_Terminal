@@ -110,6 +110,28 @@ class MentalStateAdapterTest(unittest.TestCase):
         self.assertEqual(engine.state.emotion["mental_state"]["emotion"]["state"], "低落")
         self.assertFalse(mental._dirty)
 
+    def test_failed_canonical_write_keeps_mental_state_dirty(self):
+        class BrokenKV(MemoryKV):
+            def kv_set(self, key, value):
+                if key == "amo_state_v1":
+                    raise OSError("disk full")
+                super().kv_set(key, value)
+
+        db = BrokenKV()
+        clock = lambda: 1700000000.0
+        state_store = StateStore(db.kv_get, db.kv_set, clock=clock, interval=0)
+        engine = StateEngine(state_store.load(), store=state_store, clock=clock)
+        adapter = StateBackedKV(db, engine)
+        mental = MentalState(adapter, now=clock)
+        mental.data = {
+            "version": 3, "schema_version": 3,
+            "emotion": {"state": "低落", "intensity": 0.61},
+            "inner": {"pleasure": 0.28},
+        }
+        mental._dirty = True
+        self.assertFalse(mental.flush())
+        self.assertTrue(mental._dirty)
+
     def test_invalid_snapshot_is_not_written(self):
         db = MemoryKV()
         engine = StateEngine(AmoState(), clock=lambda: 1700000000.0)
