@@ -33,6 +33,7 @@ __all__ = [
     "get_link",
     "remember",
     "search",
+    "search_async",
     "stats",
 ]
 
@@ -241,6 +242,81 @@ class KnowledgeLink:
         return {"ok": True, "items": out.get("items") or [], "text": out.get("text") or "",
                 "chars": out.get("chars") or 0}
 
+    async def search_async(self, query: str, *, limit: int = 5,
+                           budget_chars: int = 600, domains=None,
+                           entity_ids=None) -> dict:
+        """本地优先、远端补充的显式异步检索；不会自动注入聊天。"""
+        local = self.search(query, limit=limit, budget_chars=budget_chars)
+        try:
+            from amo_core.knowledge import AmoDataGateway
+            gateway = AmoDataGateway.from_env(logger=self.logger)
+            if not gateway.enabled:
+                return local
+            remote = await gateway.retrieve_context(
+                query, domains=domains, entity_ids=entity_ids,
+                limit=limit, include_proposed=False,
+            )
+        except Exception as exc:
+            if local.get("ok"):
+                local["remote_error"] = "%s: %s" % (type(exc).__name__, exc)
+                return local
+            local["remote_error"] = "%s: %s" % (type(exc).__name__, exc)
+            return local
+
+        local_items = list(local.get("items") or [])
+        combined_items = list(local_items)
+        text = str(local.get("text") or "")
+        budget = max(0, int(budget_chars))
+        seen = set()
+        for item in local_items:
+            if isinstance(item, dict):
+                body = str(item.get("content") or item.get("body") or item.get("title") or "")
+                if body:
+                    seen.add(body.strip().casefold())
+        remote_added = 0
+        for item in remote.get("items") or []:
+            if not isinstance(item, dict):
+                continue
+            body = str(item.get("body") or "").strip()
+            title = str(item.get("title") or "").strip()
+            key = (title + "\n" + body).strip().casefold()
+            if not body or key in seen or body.casefold() in seen:
+                continue
+            block = "[%s · %s] %s\n%s" % (
+                str(item.get("domain") or "memory"),
+                str(item.get("verification") or "UNCONFIRMED"),
+                title or "记忆",
+                body,
+            )
+            remaining = budget - len(text)
+            if remaining <= 0:
+                break
+            if len(block) > remaining:
+                block = block[:remaining]
+            if text:
+                text += "\n\n"
+                remaining = budget - len(text)
+                if remaining <= 0:
+                    break
+                block = block[:remaining]
+            text += block
+            combined_items.append(item)
+            seen.add(key)
+            seen.add(body.casefold())
+            remote_added += 1
+
+        return {
+            "ok": bool(local.get("ok") or remote_added or remote.get("count")),
+            "items": combined_items,
+            "text": text,
+            "chars": len(text),
+            "source": "hybrid" if remote_added and local_items else (
+                "amo_data" if remote_added else "local"
+            ),
+            "remote_count": int(remote.get("count") or 0),
+            "remote_request_id": str(remote.get("request_id") or ""),
+        }
+
     def stats(self) -> dict:
         manager, service, engine = _runtime()
         if service is None:
@@ -273,6 +349,10 @@ def remember(text, *, plugin=None, module: str = "terminal", **kwargs) -> dict:
 
 def search(query, *, plugin=None, module: str = "terminal", **kwargs) -> dict:
     return get_link(plugin, module).search(query, **kwargs)
+
+
+async def search_async(query, *, plugin=None, module: str = "terminal", **kwargs) -> dict:
+    return await get_link(plugin, module).search_async(query, **kwargs)
 
 
 def available(plugin=None, module: str = "terminal") -> bool:
