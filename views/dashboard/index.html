@@ -1941,8 +1941,8 @@
       const unified = (lastData && lastData.unified_state) || {};
       const soul = unified.soul || {};
       const state = unified.state_vector || {};
-      drawAxes("radarSoul", SOUL_AXES, soul.values || {});
-      drawAxes("radarState", STATE_AXES, state.values || {});
+      drawAxes("radarSoul", SOUL_AXES, soul.initialized ? (soul.values || {}) : {});
+      drawAxes("radarState", STATE_AXES, state.initialized ? (state.values || {}) : {});
     }
 
     function renderHero() {
@@ -1962,12 +1962,12 @@
       const soulCap = document.getElementById("radarSoulCap");
       if (soulCap) {
         const top = topOf(labelsOf(SOUL_AXES), soul);
-        soulCap.textContent = "灵魂 · " + (top ? "主导 " + top : "待校准");
+        soulCap.textContent = "灵魂 · " + (unified.soul && unified.soul.initialized ? (top ? "主导 " + top : "已建立") : "待校准");
       }
       const stateCap = document.getElementById("radarStateCap");
       if (stateCap) {
         const top = topOf(labelsOf(STATE_AXES), stateVector);
-        stateCap.textContent = "当下状态 · " + (top ? "主导 " + top : "等待状态数据");
+        stateCap.textContent = "当下状态 · " + (unified.state_vector && unified.state_vector.initialized ? (top ? "主导 " + top : "已接入") : "等待状态数据");
       }
     }
 
