@@ -84,7 +84,11 @@ class DualVectorTest(unittest.TestCase):
     def test_mental_state_ignores_missing_or_invalid_axes(self):
         self.assertEqual(state_from_mental({}), {})
         vector = state_from_mental({
-            "inner": {"pleasure": "unknown"},
+            "inner": {
+                "pleasure": "unknown", "security": "unknown",
+                "attachment": "unknown", "affiliation": True,
+            },
+            "axes": {"stress": float("nan")},
             "physiology": {"energy": True},
         })
         self.assertEqual(vector, {})
