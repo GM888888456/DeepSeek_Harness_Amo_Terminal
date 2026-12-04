@@ -285,3 +285,10 @@ This completes the first persistence convergence of the two largest state produc
 - The state schema was raised to version 2; loading a schema-1 aggregate adds the new domains while preserving unknown legacy fields.
 
 This consolidates schedule persistence and access, not the scheduling algorithms. The legacy ScheduleEngine and its segment/decision logic still need a separate behavior-level unification pass.
+
+
+Validation after schedule persistence convergence:
+
+- GitHub Actions run `47432514575`: isolated state contract **50 passed**; repository-wide suite **914 passed**, 17 subtests passed, 2 warnings.
+- This run includes the canonical schedule adapter, SQL/KV import, schedule full-day keys, schedule version, and retention operations.
+- A subsequent test-only commit adds an assertion that `HumanState` is rebound to the canonical schedule during setup; its CI run is pending.
