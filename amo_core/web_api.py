@@ -762,9 +762,19 @@ class WebApiMixin:
             schedule_drive = self._schedule_drive(mental)
         except Exception as exc:
             logger.debug("[amo] 日程驱动跳过: %s" % exc)
+        unified_state = {}
+        try:
+            try:
+                from . import state_wiring as _sw
+            except ImportError:
+                from amo_core import state_wiring as _sw  # type: ignore
+            unified_state = _sw.snapshot(self)
+        except Exception as exc:
+            logger.debug("[amo] 双雷达状态快照跳过: %s" % exc)
         return {"code": 0, "data": {"mental": mental, "heartflow": heartflow,
                                     "attention": attention,
-                                    "schedule_drive": schedule_drive}}
+                                    "schedule_drive": schedule_drive,
+                                    "unified_state": unified_state}}
 
     async def api_knowledge(self):
         """面板「自主学习数据库」：只读 AKC。
