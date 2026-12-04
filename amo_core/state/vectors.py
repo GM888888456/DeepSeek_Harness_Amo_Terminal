@@ -7,6 +7,8 @@ soul 是相对稳定的人格/社会约束基线；state 是随事件变化的�
 
 from __future__ import annotations
 
+import math
+
 SOUL_DIMENSIONS = (
     ("identity", "自我认同"),
     ("autonomy", "自主性"),
@@ -56,10 +58,18 @@ def normalize_vector(values, defaults):
 
 
 def merge_vector(current, patch, defaults):
-    """局部更新不清空其他维度；未知键不进入规范向量。"""
+    """局部更新不清空其他维度；无效值/未知键均忽略，保留上一有效值。"""
     merged = dict(current) if isinstance(current, dict) else dict(defaults)
     if isinstance(patch, dict):
-        merged.update({key: value for key, value in patch.items() if key in defaults})
+        for key, value in patch.items():
+            if key not in defaults or isinstance(value, bool) or not isinstance(value, (int, float)):
+                continue
+            try:
+                if not math.isfinite(float(value)):
+                    continue
+            except (TypeError, ValueError, OverflowError):
+                continue
+            merged[key] = value
     return normalize_vector(merged, defaults)
 
 
