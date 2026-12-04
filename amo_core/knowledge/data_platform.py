@@ -259,6 +259,8 @@ class AmoDataGateway:
             raise ValueError("invalid retrieval visibility filter")
         if scope == "group" and any(item not in {"GROUP", "PUBLIC"} for item in requested_visibility):
             raise ValueError("group retrieval cannot include private or relationship memories")
+        if scope == "private" and "GROUP" in requested_visibility:
+            raise ValueError("group visibility requires an explicit group retrieval scope")
         payload = {
             "query": query,
             "domains": [str(x)[:60] for x in (domains if isinstance(domains, (list, tuple, set)) else []) if str(x).strip()][:30],
