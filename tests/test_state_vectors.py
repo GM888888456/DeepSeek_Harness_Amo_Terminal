@@ -227,6 +227,14 @@ class DualVectorTest(unittest.TestCase):
         self.assertEqual(vector["anger"], STATE_DEFAULTS["anger"])
         self.assertEqual(vector["fear"], STATE_DEFAULTS["fear"])
 
+    def test_uninitialized_soul_radar_does_not_expose_placeholder_values(self):
+        engine = StateEngine(AmoState(), clock=lambda: 1700000000.0)
+        soul = engine.info()["soul"]
+        self.assertFalse(soul["initialized"])
+        self.assertFalse(soul["has_data"])
+        self.assertEqual(soul["values"], {})
+        self.assertEqual({item["value"] for item in soul["radar"]}, {0.0})
+
     def test_partial_state_vector_is_visible_without_faking_missing_axes(self):
         engine = StateEngine(AmoState(), clock=lambda: 1700000000.0)
         engine.update_state_vector({"joy": 0.73}, source="mental_state")
