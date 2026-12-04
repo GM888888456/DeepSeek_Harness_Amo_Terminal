@@ -119,6 +119,37 @@ class DualVectorTest(unittest.TestCase):
         flow.apply(HeartflowEvent.PHYSIOLOGY_HORMONAL_SHIFT)
         self.assertIn("desire_reproduction", flow.provided_dimensions())
 
+    def test_legacy_heartflow_migrates_incrementally_into_canonical_state(self):
+        class MemoryKV:
+            def __init__(self):
+                self.data = {"heartflow": {
+                    dim.value: 30.0 for dim in DIMENSIONS
+                    if dim not in (Desire.LIBIDO, Desire.REPRODUCTION)
+                }}
+            def kv_get(self, key, default=None):
+                return self.data.get(key, default)
+            def kv_set(self, key, value):
+                self.data[key] = value
+
+        flow = Heartflow(MemoryKV())
+        engine = StateEngine(AmoState(), clock=lambda: 1700000000.0)
+        flow.load()
+        engine.update_state_vector(
+            state_from_heartflow(flow.values(), provided=flow.provided_dimensions()),
+            source="heartflow-migration",
+        )
+        self.assertFalse(engine.state.data["state_meta"]["initialized"])
+        self.assertNotIn("libido", engine.state.data["state_meta"]["provided"])
+        flow.apply(HeartflowEvent.CHAT_TEASE)
+        flow.apply(HeartflowEvent.PHYSIOLOGY_HORMONAL_SHIFT)
+        engine.update_state_vector(
+            state_from_heartflow(flow.values(), provided=flow.provided_dimensions()),
+            source="heartflow",
+        )
+        self.assertTrue(engine.state.data["state_meta"]["initialized"])
+        self.assertIn("libido", engine.state.data["state_meta"]["provided"])
+        self.assertIn("reproduction", engine.state.data["state_meta"]["provided"])
+
     def test_heartflow_mapping_requires_explicit_libido_and_reproduction(self):
         raw = {
             "joy": 70, "anger": 10, "sadness": 20, "fear": 5,
