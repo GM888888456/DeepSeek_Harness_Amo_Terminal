@@ -152,7 +152,8 @@ def state_from_mental(snapshot):
 
 
 def radar_items(values, dimensions):
-    vector = normalize_vector(values, dict((key, 0.5) for key, _ in dimensions))
+    # 未提供的维度代表未知，不用 0.5 伪装成中性值。
+    vector = normalize_vector(values, dict((key, 0.0) for key, _ in dimensions))
     return [
         {"key": key, "label": label, "value": vector[key]}
         for key, label in dimensions
