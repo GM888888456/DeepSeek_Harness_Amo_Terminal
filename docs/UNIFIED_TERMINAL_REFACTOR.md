@@ -292,3 +292,14 @@ Validation after schedule persistence convergence:
 - GitHub Actions run `47432514575`: isolated state contract **50 passed**; repository-wide suite **914 passed**, 17 subtests passed, 2 warnings.
 - This run includes the canonical schedule adapter, SQL/KV import, schedule full-day keys, schedule version, and retention operations.
 - A subsequent test-only commit adds an assertion that `HumanState` is rebound to the canonical schedule during setup; its CI run is pending.
+
+
+### Implementation slice G — first adaptive schedule policy
+
+- Added `schedule_policy.py` as a separate, deterministic policy layer.
+- The profile now persists a `routine` object. By default, daily timing gets a stable per-date offset in the range -20 to +30 minutes; repeated generation for the same day/seed produces the same plan.
+- Social evenings no longer use a fixed Tuesday/Thursday rule. They use a profile probability (default 0.28), or an explicit `social_days` override.
+- The policy is applied before hourly expansion, so it changes the actual skeleton rather than only the generated text.
+- Invalid ranges, non-finite probabilities and malformed controls are normalized safely.
+
+Scope boundary: this is the first adaptive layer, not a full constraint solver. Work, meal, sleep and commute windows are still based on existing segment templates; the next scheduling pass should turn those into profile-driven time windows and explicit hard constraints.
