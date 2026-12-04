@@ -47,8 +47,14 @@ def default_state(now: float = 0.0) -> dict:
         "emotion": {"inner": {}, "mood": "", "mental_state": {}, "heartflow": {"values": {}, "provenance": {}}, "at": 0.0},
         "soul": dict(SOUL_DEFAULTS),
         "state_vector": dict(STATE_DEFAULTS),
-        "soul_meta": {"initialized": False, "provided": [], "provenance": {}, "source": "", "updated_at": 0.0},
-        "state_meta": {"initialized": False, "provided": [], "provenance": {}, "source": "", "updated_at": 0.0},
+        "soul_meta": {
+            "initialized": False, "has_data": False, "complete": False, "coverage": 0,
+            "provided": [], "verified": [], "provenance": {}, "source": "", "updated_at": 0.0,
+        },
+        "state_meta": {
+            "initialized": False, "has_data": False, "complete": False, "coverage": 0,
+            "provided": [], "provenance": {}, "source": "", "updated_at": 0.0,
+        },
         "relation": {"uid": "", "name": "", "relation": "", "closeness": 0.0, "at": 0.0},
         "social": {
             "last_contact": 0.0, "ignored": 0, "pending": {},
