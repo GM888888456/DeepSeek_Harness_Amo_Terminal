@@ -37,7 +37,7 @@ __all__ = [
     "stats",
 ]
 
-SHIM_VERSION = 1
+SHIM_VERSION = 2
 
 #: 模块结果统一用这个来源类型（enums.KnowledgeSourceType 里有 module_result? 没有就落到 tool）
 SOURCE_TYPE = "tool"
