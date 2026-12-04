@@ -17,6 +17,7 @@ import json
 MENTAL_STATE_KEY = "mental_state"
 HEARTFLOW_KEY = "heartflow"
 HEARTFLOW_PROVENANCE_KEY = "heartflow_dimensions_v1"
+SCHEDULE_KEYS = {"schedule": "days", "schedule_ctx": "context", "schedule_profile": "profile"}
 
 
 class StateBackedKV:
@@ -53,6 +54,26 @@ class StateBackedKV:
             }
         return current if isinstance(current, dict) else {}
 
+    def ensure_schedule_imported(self):
+        """首次从旧 KV 导入日程三件套；之后始终以 AmoState 为准。"""
+        meta = self.engine.state.get("schedule_meta") or {}
+        if meta.get("legacy_imported"):
+            return self.engine.state.schedule
+        try:
+            days = self.legacy_store.kv_get("schedule", {}) or {}
+            context = self.legacy_store.kv_get("schedule_ctx", {}) or {}
+            profile = self.legacy_store.kv_get("schedule_profile", {}) or {}
+        except Exception:
+            days, context, profile = {}, {}, {}
+        self.engine.emit(
+            "SCHEDULE_DATA_IMPORTED",
+            days=days if isinstance(days, dict) else {},
+            context=context if isinstance(context, dict) else {},
+            profile=profile if isinstance(profile, dict) else {},
+            source="legacy_kv",
+        )
+        return self.engine.state.schedule
+
     def kv_get(self, key, default=None):
         key = str(key)
         if key == MENTAL_STATE_KEY:
@@ -86,6 +107,11 @@ class StateBackedKV:
             value = current.get(field) if isinstance(current, dict) else None
             if isinstance(value, dict) and value:
                 return copy.deepcopy(value)
+            return copy.deepcopy(value) if isinstance(value, dict) else default
+
+        if key in SCHEDULE_KEYS:
+            schedule = self.ensure_schedule_imported()
+            value = schedule.get(SCHEDULE_KEYS[key], {})
             return copy.deepcopy(value) if isinstance(value, dict) else default
 
         return self.legacy_store.kv_get(key, default)
@@ -124,10 +150,25 @@ class StateBackedKV:
             )
             return None
 
+        if key in SCHEDULE_KEYS:
+            if not isinstance(value, dict):
+                raise ValueError("schedule state fields must be dictionaries")
+            self.engine.emit(
+                "SCHEDULE_DATA_CHANGED",
+                field=SCHEDULE_KEYS[key],
+                data=value,
+                source="schedule",
+            )
+            return None
+
         return self.legacy_store.kv_set(key, value)
+
+    def __getattr__(self, name):
+        # 其余 AmoDB 查询/写入方法原样透传，避免替换 KV 门面破坏旧调用方。
+        return getattr(self.legacy_store, name)
 
 
 __all__ = [
     "StateBackedKV", "MENTAL_STATE_KEY", "HEARTFLOW_KEY",
-    "HEARTFLOW_PROVENANCE_KEY",
+    "HEARTFLOW_PROVENANCE_KEY", "SCHEDULE_KEYS",
 ]
