@@ -188,6 +188,30 @@ class AmoDataGatewayTests(unittest.TestCase):
         self.assertTrue(result["text"].startswith("本地记忆"))
         self.assertIn("远端补充内容", result["text"])
 
+    def test_knowledge_link_forwards_explicit_group_scope_to_remote(self):
+        captured = {}
+
+        class RemoteGateway:
+            enabled = True
+            async def retrieve_context(self, query, **kwargs):
+                captured.update(kwargs)
+                return {"items": [], "count": 0, "request_id": "req-group"}
+
+        link = KnowledgeLink(module="terminal")
+        link.search = lambda query, **kwargs: {
+            "ok": True, "items": [], "text": "", "chars": 0,
+        }
+        group_id = str(uuid4())
+        with patch("amo_core.knowledge.AmoDataGateway.from_env", return_value=RemoteGateway()):
+            result = asyncio.run(link.search_async(
+                "群聊上下文", scope_type="group", scope_entity_id=group_id,
+                visibility=["GROUP", "PUBLIC"],
+            ))
+        self.assertTrue(result["ok"])
+        self.assertEqual(captured["scope_type"], "group")
+        self.assertEqual(captured["scope_entity_id"], group_id)
+        self.assertEqual(captured["visibility"], ["GROUP", "PUBLIC"])
+
     def test_content_over_platform_limit_is_rejected_not_truncated(self):
         with self.assertRaisesRegex(ValueError, "exceeds data-platform limit"):
             self.gateway.memory_payload({"content": "x" * 30001})
