@@ -2,9 +2,11 @@
 import asyncio
 import json
 import unittest
+from unittest.mock import patch
 from uuid import uuid4
 
 from amo_core.knowledge.data_platform import AmoDataGateway
+from amo_shared.knowledge_link import KnowledgeLink
 
 
 class FakeClient:
@@ -125,6 +127,32 @@ class AmoDataGatewayTests(unittest.TestCase):
         payload = self.gateway.memory_payload(entry)
         self.assertEqual(payload["event_precision"], "TERM")
         self.assertIsNone(payload["event_start"])
+
+    def test_shared_knowledge_link_search_is_local_first_and_remote_opt_in(self):
+        class RemoteGateway:
+            enabled = True
+            async def retrieve_context(self, query, **kwargs):
+                return {
+                    "items": [{
+                        "id": "remote-2", "domain": "persona",
+                        "title": "远端记忆", "body": "这是远端补充内容。",
+                        "verification": "OBSERVED",
+                    }],
+                    "count": 1, "request_id": "req-remote",
+                }
+        link = KnowledgeLink(module="terminal")
+        link.search = lambda query, **kwargs: {
+            "ok": True, "items": [{"content": "本地记忆"}],
+            "text": "本地记忆", "chars": 4,
+        }
+        with patch("amo_core.knowledge.AmoDataGateway.from_env", return_value=RemoteGateway()):
+            result = asyncio.run(link.search_async("记忆", budget_chars=200))
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["source"], "hybrid")
+        self.assertEqual(len(result["items"]), 2)
+        self.assertLessEqual(result["chars"], 200)
+        self.assertTrue(result["text"].startswith("本地记忆"))
+        self.assertIn("远端补充内容", result["text"])
 
     def test_content_over_platform_limit_is_rejected_not_truncated(self):
         with self.assertRaisesRegex(ValueError, "exceeds data-platform limit"):
