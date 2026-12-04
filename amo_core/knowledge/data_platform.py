@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 from datetime import datetime
 from typing import Any
@@ -34,7 +35,13 @@ class AmoDataGateway:
     ):
         self.base_url = str(base_url or "").strip().rstrip("/")
         self.token = str(token or "").strip()
-        self.timeout = max(1.0, min(60.0, float(timeout or 8.0)))
+        try:
+            parsed_timeout = float(timeout or 8.0)
+            if not math.isfinite(parsed_timeout):
+                parsed_timeout = 8.0
+        except (TypeError, ValueError):
+            parsed_timeout = 8.0
+        self.timeout = max(1.0, min(60.0, parsed_timeout))
         self.client_factory = client_factory
         self.logger = logger
         try:
@@ -141,7 +148,7 @@ class AmoDataGateway:
             event_end = None
             if precision in ("DATETIME", "RANGE"):
                 precision = "TERM"
-        elif event_end and event_end < event_start:
+        elif event_end and datetime.fromisoformat(event_end) < datetime.fromisoformat(event_start):
             event_start, event_end, precision = None, None, "TERM"
 
         try:
@@ -149,7 +156,10 @@ class AmoDataGateway:
         except (TypeError, ValueError):
             importance = 50
         try:
-            confidence = max(0.0, min(1.0, float(row.get("confidence", 0.5))))
+            confidence = float(row.get("confidence", 0.5))
+            if not math.isfinite(confidence):
+                confidence = 0.5
+            confidence = max(0.0, min(1.0, confidence))
         except (TypeError, ValueError):
             confidence = 0.5
         clarity = str(meta.get("clarity") or "UNKNOWN").upper()
@@ -205,7 +215,8 @@ class AmoDataGateway:
         if not query:
             return {"items": [], "count": 0, "retrieval_mode": "empty_query"}
         ids = []
-        for value in [self.owner_entity_id, *(entity_ids or [])]:
+        extra_ids = entity_ids if isinstance(entity_ids, (list, tuple, set)) else []
+        for value in [self.owner_entity_id, *extra_ids]:
             try:
                 normalized = str(UUID(str(value)))
             except (TypeError, ValueError, AttributeError):
@@ -214,7 +225,7 @@ class AmoDataGateway:
                 ids.append(normalized)
         payload = {
             "query": query,
-            "domains": [str(x)[:60] for x in (domains or []) if str(x).strip()][:30],
+            "domains": [str(x)[:60] for x in (domains if isinstance(domains, (list, tuple, set)) else []) if str(x).strip()][:30],
             "entity_ids": ids[:50],
             "limit": max(1, min(50, int(limit))),
             "include_proposed": bool(include_proposed),
