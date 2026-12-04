@@ -208,3 +208,16 @@ Validation:
 - No production database, live plugin, legacy KV, or standalone plugin has been changed or removed.
 
 Important boundary: this slice establishes the canonical data contract and UI/API path. It does **not** yet migrate the legacy Heartflow/MentalState/HumanState writers into these vectors, nor does it complete scheduler, memory, relationship, finance, medical, or market consolidation. Those require explicit adapters and parity tests before cutover.
+
+
+### Follow-up — live Heartflow adapter
+
+The dual-radar slice now also has a live-state adapter:
+
+- Heartflow models `desire_libido` and `desire_reproduction` as distinct dimensions; neither is inferred from ordinary physical intimacy.
+- `state_from_heartflow()` maps the complete 0..100 Heartflow snapshot to the normalized nine-axis live-state vector.
+- The adapter refuses to mark the vector initialized unless Heartflow explicitly supplies both new drives and the other required axes.
+- `state_wiring` synchronizes the vector during world sync and after user/bot conversation turns.
+- Partial soul/state updates track which dimensions have actually been supplied. The dashboard does not render a calibrated polygon until all nine dimensions are present.
+
+This is still an adapter, not the final cognitive model: the Heartflow engine remains a legacy producer until the later single-owner migration is complete.
