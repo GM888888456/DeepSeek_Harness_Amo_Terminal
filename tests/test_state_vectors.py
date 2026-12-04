@@ -12,6 +12,7 @@ if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
 from amo_core.state import AmoState, StateEngine
+from heartflow import Desire, DIMENSIONS, EVENT_DELTAS, HeartflowEvent
 from amo_core.state.vectors import (
     SOUL_DIMENSIONS, STATE_DIMENSIONS, normalize_vector,
     SOUL_DEFAULTS, STATE_DEFAULTS, state_from_heartflow,
@@ -58,6 +59,14 @@ class DualVectorTest(unittest.TestCase):
         engine.emit("STATE_VECTOR_CHANGED", values=dict(STATE_DEFAULTS))
         self.assertTrue(engine.state.data["soul_meta"]["initialized"])
         self.assertTrue(engine.state.data["state_meta"]["initialized"])
+
+    def test_heartflow_declares_separate_human_drives(self):
+        self.assertIn(Desire.LIBIDO, DIMENSIONS)
+        self.assertIn(Desire.REPRODUCTION, DIMENSIONS)
+        self.assertGreater(EVENT_DELTAS[HeartflowEvent.CHAT_TEASE][Desire.LIBIDO], 0)
+        self.assertGreater(
+            EVENT_DELTAS[HeartflowEvent.PHYSIOLOGY_HORMONAL_SHIFT][Desire.REPRODUCTION], 0
+        )
 
     def test_heartflow_mapping_requires_explicit_libido_and_reproduction(self):
         raw = {
