@@ -265,10 +265,13 @@ class AmoDataGateway:
             "query": query,
             "domains": [str(x)[:60] for x in (domains if isinstance(domains, (list, tuple, set)) else []) if str(x).strip()][:30],
             "entity_ids": ids[:50],
+            "scope_type": "GROUP" if scope == "group" else "PRIVATE",
             "visibility": list(dict.fromkeys(requested_visibility)),
             "limit": max(1, min(50, int(limit))),
             "include_proposed": bool(include_proposed),
         }
+        if scope == "group":
+            payload["scope_entity_id"] = anchor_id
         start = self._aware_datetime(time_from)
         end = self._aware_datetime(time_to)
         if start:
