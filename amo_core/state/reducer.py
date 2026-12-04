@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import copy
 import time
 
 from . import event as E
@@ -90,6 +91,15 @@ def reduce(state, event, *, clock=None) -> list[E.Event]:
     elif kind == E.EMOTION_CHANGED:
         emotion_domain.sync(state.emotion, event.get("inner") or {},
                             mood=str(event.get("mood") or ""), now=now)
+
+    elif kind in (E.MENTAL_STATE_SNAPSHOT_IMPORTED, E.MENTAL_STATE_SNAPSHOT_CHANGED):
+        data = event.get("data")
+        if isinstance(data, dict) and isinstance(data.get("emotion"), dict):
+            state.emotion["mental_state"] = copy.deepcopy(data)
+            state.emotion["mental_state_source"] = str(
+                event.get("source") or ("legacy_kv" if kind == E.MENTAL_STATE_SNAPSHOT_IMPORTED else "mental_state")
+            )
+            state.emotion["mental_state_at"] = now
 
     elif kind == E.SOUL_PROFILE_CHANGED:
         patch = event.get("values") or {}
