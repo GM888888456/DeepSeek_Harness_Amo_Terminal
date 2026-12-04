@@ -115,6 +115,30 @@ class FirstInitTest(ManagerCase):
         self.assertEqual(report["missing_tables"], [])
         self.assertEqual(report["state"], "ready")
 
+    def test_foreign_key_orphans_block_startup(self):
+        manager = self.ready()
+        path = manager.db_path
+        manager.close()
+
+        # 模拟外部工具/旧版本绕过 FK 写入孤儿来源记录。
+        raw = sqlite3.connect(path)
+        try:
+            raw.execute("PRAGMA foreign_keys=OFF")
+            raw.execute(
+                "INSERT INTO knowledge_sources "
+                "(id, knowledge_id, source_type, collected_at) "
+                "VALUES ('orphan-source', 'missing-entry', 'private_chat', 1)"
+            )
+            raw.commit()
+        finally:
+            raw.close()
+
+        again = self.manager()
+        self.assertIs(again.init(), KnowledgeDBState.FAILED)
+        self.assertIn("外键完整性违规", " ".join(again.errors))
+        report = again.health_check()
+        self.assertTrue(report["foreign_key_violations"])
+
     def test_enum_registry_seeded_once(self):
         manager = self.ready()
         expected = sum(len(values(enum_cls)) for _, enum_cls in ENUM_REGISTRY)
