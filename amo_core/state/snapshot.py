@@ -48,6 +48,14 @@ def snapshot(state, *, umo="", now=None, bus=None) -> dict:
         "status": transition.IDLE, "age": 1e9, "live": False, "umo": "",
     }
     busy = conversation_domain.busy(conv, now)
+    soul_meta = state.get("soul_meta") or {}
+    soul_dimensions = {key for key, _ in SOUL_DIMENSIONS}
+    soul_verified = set(soul_meta.get("verified") or ()) & soul_dimensions
+    state_meta = state.get("state_meta") or {}
+    state_dimensions = {key for key, _ in STATE_DIMENSIONS}
+    state_provided = set(state_meta.get("provided") or ()) & state_dimensions
+    soul_complete = soul_dimensions.issubset(soul_verified)
+    state_complete = state_dimensions.issubset(state_provided)
     return {
         "updated_at": round(float(state.get("updated_at") or 0.0), 3),
         "world": dict(state.world),
@@ -85,39 +93,36 @@ def snapshot(state, *, umo="", now=None, bus=None) -> dict:
         "soul": {
             "values": {
                 key: value for key, value in (state.get("soul") or {}).items()
-                if key in set((state.get("soul_meta") or {}).get("verified") or ())
+                if key in soul_verified
             },
-            "initialized": set((state.get("soul_meta") or {}).get("verified") or ())
-                            >= set(key for key, _ in SOUL_DIMENSIONS),
-            "has_data": bool((state.get("soul_meta") or {}).get("verified")),
-            "complete": set((state.get("soul_meta") or {}).get("verified") or ())
-                        >= set(key for key, _ in SOUL_DIMENSIONS),
-            "coverage": len((state.get("soul_meta") or {}).get("verified") or ()),
+            "initialized": soul_complete,
+            "has_data": bool(soul_verified),
+            "complete": soul_complete,
+            "coverage": len(soul_verified),
             "dimension_count": len(SOUL_DIMENSIONS),
-            "provided": list((state.get("soul_meta") or {}).get("provided") or ()),
-            "verified": list((state.get("soul_meta") or {}).get("verified") or ()),
-            "provenance": dict((state.get("soul_meta") or {}).get("provenance") or {}),
+            "provided": list((soul_meta.get("provided") or ())),
+            "verified": sorted(soul_verified),
+            "provenance": dict(soul_meta.get("provenance") or {}),
             "radar": radar_items({
                 key: value for key, value in (state.get("soul") or {}).items()
-                if key in set((state.get("soul_meta") or {}).get("verified") or ())
+                if key in soul_verified
             }, SOUL_DIMENSIONS),
         },
         "state_vector": {
             "values": {
                 key: value for key, value in (state.get("state_vector") or {}).items()
-                if key in set((state.get("state_meta") or {}).get("provided") or ())
+                if key in state_provided
             },
-            "initialized": bool((state.get("state_meta") or {}).get("initialized")),
-            "has_data": bool((state.get("state_meta") or {}).get("has_data")
-                             or (state.get("state_meta") or {}).get("provided")),
-            "complete": bool((state.get("state_meta") or {}).get("complete")
-                             or (state.get("state_meta") or {}).get("initialized")),
-            "coverage": len((state.get("state_meta") or {}).get("provided") or ()),
+            "initialized": state_complete,
+            "has_data": bool(state_provided),
+            "complete": state_complete,
+            "coverage": len(state_provided),
             "dimension_count": len(STATE_DIMENSIONS),
-            "provenance": dict((state.get("state_meta") or {}).get("provenance") or {}),
+            "provided": sorted(state_provided),
+            "provenance": dict(state_meta.get("provenance") or {}),
             "radar": radar_items({
                 key: value for key, value in (state.get("state_vector") or {}).items()
-                if key in set((state.get("state_meta") or {}).get("provided") or ())
+                if key in state_provided
             }, STATE_DIMENSIONS),
         },
         "relation": dict(state.relation),
