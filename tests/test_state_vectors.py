@@ -257,13 +257,17 @@ class DualVectorTest(unittest.TestCase):
             }},
         )
         engine.update_state_vector({"fear": float("nan")}, source="mental_state")
+        engine.update_state_vector({"energy": 0.88}, source="valid_source")
+        engine.update_state_vector({"energy": float("nan")}, source="broken_source")
         soul = engine.info()["soul"]
         state = engine.info()["state_vector"]
         self.assertNotIn("morality", soul["provided"])
         self.assertNotIn("morality", soul["verified"])
         self.assertFalse(soul["has_data"])
         self.assertNotIn("fear", state["provenance"])
-        self.assertFalse(state["has_data"])
+        self.assertEqual(state["values"]["energy"], 0.88)
+        self.assertEqual(state["provenance"]["energy"]["source"], "valid_source")
+        self.assertTrue(state["has_data"])
 
     def test_soul_radar_requires_traceable_evidence_per_dimension(self):
         engine = StateEngine(AmoState(), clock=lambda: 1700000000.0)
