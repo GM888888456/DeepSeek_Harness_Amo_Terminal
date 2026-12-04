@@ -12,7 +12,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
-from amo_core.state import AmoState, StateEngine
+from amo_core.state import AmoState, StateEngine, StateStore
 from amo_core.state.kv_adapter import StateBackedKV
 
 
@@ -65,6 +65,32 @@ class MentalStateAdapterTest(unittest.TestCase):
         self.assertEqual(engine.state.emotion["mental_state"], updated)
         self.assertEqual(engine.state.emotion["mental_state_source"], "mental_state")
         self.assertEqual(db.data["mental_state"], legacy)
+
+    def test_mental_state_writes_are_durably_saved_under_amo_state_key(self):
+        legacy = {
+            "version": 3,
+            "emotion": {"state": "平静", "intensity": 0.32},
+            "inner": {"pleasure": 0.55},
+        }
+        db = MemoryKV({"mental_state": legacy})
+        clock = lambda: 1700000000.0
+        state_store = StateStore(db.kv_get, db.kv_set, clock=clock, interval=0)
+        engine = StateEngine(state_store.load(), store=state_store, clock=clock)
+        adapter = StateBackedKV(db, engine)
+        adapter.kv_get("mental_state")
+        updated = {
+            "version": 3,
+            "emotion": {"state": "愉悦", "intensity": 0.71},
+            "inner": {"pleasure": 0.82},
+        }
+        adapter.kv_set("mental_state", updated)
+        self.assertEqual(db.data["amo_state_v1"]["emotion"]["mental_state"], updated)
+        self.assertEqual(db.data["mental_state"], legacy)
+
+        reloaded_store = StateStore(db.kv_get, db.kv_set, clock=clock, interval=0)
+        reloaded_engine = StateEngine(reloaded_store.load(), store=reloaded_store, clock=clock)
+        reloaded_adapter = StateBackedKV(db, reloaded_engine)
+        self.assertEqual(reloaded_adapter.kv_get("mental_state"), updated)
 
     def test_invalid_snapshot_is_not_written(self):
         db = MemoryKV()
