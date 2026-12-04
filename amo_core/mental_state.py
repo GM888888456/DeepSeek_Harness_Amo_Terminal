@@ -476,6 +476,12 @@ class MentalState:
             return False
         return bool(self.save())
 
+    def flush(self):
+        """卸载/关机时只补写未保存的状态，避免丢失最后一段变化。"""
+        if not (self._dirty or self._major):
+            return False
+        return self.maybe_save(force=True)
+
     @staticmethod
     def _merge(base, patch):
         """浅合并：缺字段补默认值，多字段保留（前向兼容）。"""
