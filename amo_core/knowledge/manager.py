@@ -21,6 +21,7 @@ import os
 import sqlite3
 import threading
 import time
+import tempfile
 
 from . import migrations as migration_mod
 from . import schema
@@ -429,8 +430,22 @@ class KnowledgeManager:
 
     def _write_manifest(self) -> str:
         payload = self.manifest()
-        tmp = self.manifest_path + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as handle:
-            json.dump(payload, handle, ensure_ascii=False, indent=2, sort_keys=True)
-        os.replace(tmp, self.manifest_path)
-        return self.manifest_path
+        # 多个 KnowledgeManager 可并发启动；固定的 manifest.json.tmp 会互相覆盖，
+        # 某个线程 os.replace 后，另一个线程就会遇到 FileNotFoundError。
+        fd, tmp = tempfile.mkstemp(
+            prefix=MANIFEST_NAME + ".",
+            suffix=".tmp",
+            dir=self.data_dir,
+        )
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                json.dump(payload, handle, ensure_ascii=False, indent=2, sort_keys=True)
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.replace(tmp, self.manifest_path)
+            return self.manifest_path
+        finally:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
