@@ -134,8 +134,10 @@ def _hold_seconds(plugin) -> float:
 
 
 def setup(plugin):
-    if getattr(plugin, "amo_state", None) is not None:
-        return plugin.amo_state
+    existing = getattr(plugin, "amo_state", None)
+    if existing is not None:
+        _bind_canonical_kv(plugin, existing)
+        return existing
     try:
         if not plugin.cfg_bool("unified_state", True):
             logger.debug("[amo] 统一状态开关关闭（unified_state=false）")
@@ -154,6 +156,7 @@ def setup(plugin):
         return None
     plugin.amo_state = engine
     plugin.amo_opportunities = OpportunityBus(clock=time.time)
+    _bind_canonical_kv(plugin, engine, db=db)
     try:
         sync_world(plugin, force=True)
         _migrate_social(plugin)
