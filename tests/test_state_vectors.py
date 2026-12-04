@@ -53,6 +53,7 @@ class DualVectorTest(unittest.TestCase):
         self.assertEqual(engine.state.state_vector["joy"], 0.9)
         self.assertEqual(engine.state.data["soul_meta"]["source"], "profile")
         self.assertEqual(engine.state.data["state_meta"]["source"], "heartflow")
+        self.assertEqual(engine.state.data["state_meta"]["provenance"]["joy"]["source"], "heartflow")
 
     def test_full_vectors_are_marked_initialized_only_when_complete(self):
         engine = StateEngine(AmoState(), clock=lambda: 1700000000.0)
@@ -149,6 +150,8 @@ class DualVectorTest(unittest.TestCase):
         self.assertTrue(engine.state.data["state_meta"]["initialized"])
         self.assertIn("libido", engine.state.data["state_meta"]["provided"])
         self.assertIn("reproduction", engine.state.data["state_meta"]["provided"])
+        self.assertEqual(engine.state.data["state_meta"]["provenance"]["libido"]["source"], "heartflow")
+        self.assertEqual(engine.state.data["state_meta"]["provenance"]["reproduction"]["source"], "heartflow")
 
     def test_heartflow_mapping_requires_explicit_libido_and_reproduction(self):
         raw = {
