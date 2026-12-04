@@ -1942,7 +1942,7 @@
       const unified = (lastData && lastData.unified_state) || {};
       const soul = unified.soul || {};
       const state = unified.state_vector || {};
-      drawAxes("radarSoul", SOUL_AXES, soul.initialized ? (soul.values || {}) : {});
+      drawAxes("radarSoul", SOUL_AXES, (soul.has_data || soul.initialized) ? (soul.values || {}) : {});
       drawAxes("radarState", STATE_AXES, (state.has_data || state.initialized) ? (state.values || {}) : {});
     }
 
