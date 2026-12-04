@@ -218,7 +218,7 @@ The dual-radar slice now also has a live-state adapter:
 - `state_from_heartflow()` maps the complete 0..100 Heartflow snapshot to the normalized nine-axis live-state vector.
 - The adapter refuses to mark the vector initialized unless Heartflow explicitly supplies both new drives and the other required axes.
 - `state_wiring` synchronizes the vector during world sync and after user/bot conversation turns.
-- Partial soul/state updates track which dimensions have actually been supplied. The dashboard does not render a calibrated polygon until all nine dimensions are present.
+- Partial soul/state updates track which dimensions have actually been supplied. The dashboard renders only evidenced dimensions, reports coverage, and treats missing axes as unknown/empty rather than inventing neutral 0.5 values.
 
 This is still an adapter, not the final cognitive model: the Heartflow engine remains a legacy producer until the later single-owner migration is complete.
 
@@ -309,11 +309,24 @@ Scope boundary: this is the first adaptive layer, not a full constraint solver. 
 
 The canonical live-state vector now has explicit producer ownership:
 
-- `MentalState.inner` supplies pleasure, security, affiliation and attachment.
-- `MentalState.axes.stress` supplies anger/stress.
 - `MentalState.physiology` supplies energy and fatigue.
-- Derived sadness/fear are projections of pleasure/security; intimacy is the stronger of affiliation/attachment.
-- Heartflow continues to supply separately tracked libido and reproduction drives, and its legacy affect values remain a compatibility fallback when MentalState is unavailable.
-- Synchronization order is deliberate: Heartflow imports legacy coverage first, then MentalState overwrites the affect/physiology dimensions it owns. Per-axis provenance therefore identifies the winning producer.
+- `MentalState.inner.affiliation/attachment` supplies the intimacy-needs projection; these are relationship-affinity signals, not libido.
+- The discrete `MentalState.emotion.state + intensity` pair supplies only its explicit dominant joy, sadness or anger label. The adapter clears the other mutually exclusive dominant axes to prevent stale Heartflow values from lingering.
+- MentalState has no independent fear axis. Low security is not treated as fear, and stress is not treated as anger. Fear remains sourced from Heartflow when explicitly present.
+- Heartflow continues to supply separately tracked libido and reproduction drives, and its legacy affect values remain a compatibility fallback for dimensions MentalState does not explicitly own.
+- Synchronization order is deliberate: Heartflow imports legacy coverage first, then MentalState overwrites only the dimensions it explicitly owns. Per-axis provenance therefore identifies the winning producer.
 
 The adapter accepts partial snapshots and rejects malformed/non-finite values without discarding other valid dimensions. This is a staged ownership boundary; the legacy Heartflow engine has not yet been deleted.
+
+
+### Implementation slice H — explicit emotion semantics and partial radar coverage
+
+- Replaced inverse projections (`sadness = 1 - pleasure`, `fear = 1 - security`) with explicit dominant-emotion mapping from MentalState's discrete label and intensity.
+- Low pleasure, low security and stress are not used as substitutes for sadness, fear and anger. Fear remains a Heartflow-owned dimension until a genuine fear signal exists in the canonical mental model.
+- The dashboard now distinguishes `has_data`, `complete` and per-vector coverage. Partial vectors are visible without marking the entire nine-axis model initialized.
+- Snapshot values contain only dimensions with actual provenance. Missing radar dimensions render as empty/zero geometry and are explicitly marked as partial, not as neutral 0.5 measurements.
+- Soul defaults remain storage placeholders only. The dashboard and snapshot do not present those placeholders as an established personality.
+
+Validation note:
+- The first CI run for the explicit emotion mapping found two stale test expectations (62 passed, 2 failed); the assertions have since been aligned with the intentional zeroing of mutually exclusive dominant-emotion axes.
+- Subsequent partial-coverage and dashboard changes are committed on the feature branch. A CI run covering the final branch head is still required; do not treat this slice as fully validated until that run passes.
