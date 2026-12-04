@@ -373,12 +373,21 @@ class KnowledgeManager:
             )
 
     def _has_any_data(self) -> bool:
+        """任何业务表有数据都必须先备份，不能只看知识主表/来源表。
+
+        任务、事件、冲突、关系、向量或标签数据即使暂时没有主表记录，
+        仍可能是有价值的恢复材料；迁移前备份应覆盖整个数据库。
+        """
         try:
-            for table in ("knowledge_entries", "knowledge_sources"):
-                if table in set(self.db.table_names()) and self.db.count(table) > 0:
+            present = set(self.db.table_names())
+            for table in schema.TABLES:
+                if table == "schema_migrations" or table not in present:
+                    continue
+                if self.db.count(table) > 0:
                     return True
         except sqlite3.Error:
-            pass
+            # 无法证明数据库为空时按「有数据」处理，安全地要求备份。
+            return True
         return False
 
     def _verify_backup(self, path: str) -> None:
