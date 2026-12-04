@@ -89,10 +89,22 @@ def snapshot(state, *, umo="", now=None, bus=None) -> dict:
             "radar": radar_items(state.get("soul"), SOUL_DIMENSIONS),
         },
         "state_vector": {
-            "values": dict(state.get("state_vector") or {}),
+            "values": {
+                key: value for key, value in (state.get("state_vector") or {}).items()
+                if key in set((state.get("state_meta") or {}).get("provided") or ())
+            },
             "initialized": bool((state.get("state_meta") or {}).get("initialized")),
+            "has_data": bool((state.get("state_meta") or {}).get("has_data")
+                             or (state.get("state_meta") or {}).get("provided")),
+            "complete": bool((state.get("state_meta") or {}).get("complete")
+                             or (state.get("state_meta") or {}).get("initialized")),
+            "coverage": len((state.get("state_meta") or {}).get("provided") or ()),
+            "dimension_count": len(STATE_DIMENSIONS),
             "provenance": dict((state.get("state_meta") or {}).get("provenance") or {}),
-            "radar": radar_items(state.get("state_vector"), STATE_DIMENSIONS),
+            "radar": radar_items({
+                key: value for key, value in (state.get("state_vector") or {}).items()
+                if key in set((state.get("state_meta") or {}).get("provided") or ())
+            }, STATE_DIMENSIONS),
         },
         "relation": dict(state.relation),
         "social": {
