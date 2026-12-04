@@ -344,3 +344,12 @@ The soul radar is not a personality quiz and must not be initialized by filling 
 - Evidence confidence is separate from the dimension value: confidence says how well-supported the estimate is, not how strong the personality trait is.
 
 This is the storage and audit contract. The actual source adapters that translate persona, long-term memories, relationships and observed behavior into dimension-specific evidence remain a separate implementation step; no numeric soul profile is fabricated in this slice.
+
+
+### Shared memory visibility boundary (2026-12-05)
+
+- Private retrieval uses the owner entity and explicitly excludes GROUP visibility.
+- Group retrieval requires a registered group entity UUID. The gateway sends `scope_type=GROUP` and `scope_entity_id`; it does not append the owner entity as a group anchor.
+- Group retrieval is restricted to GROUP/PUBLIC visibility. The data API independently enforces this and ignores caller-supplied `entity_ids` for GROUP scope, anchoring only to the group entity.
+- Group memory writes include both owner and group entity participants. If the external QQ group ID has not been mapped to a registered group entity UUID, the gateway fails closed rather than storing a broadly retrievable GROUP memory.
+- This prevents cross-group matching caused by overlap queries against a shared owner entity. Group entity provisioning and runtime mapping remain an integration task; production group-memory traffic must remain disabled until that mapping exists.
