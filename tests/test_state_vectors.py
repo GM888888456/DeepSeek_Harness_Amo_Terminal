@@ -14,7 +14,7 @@ if ROOT not in sys.path:
 from amo_core.state import AmoState, StateEngine
 from amo_core.state.vectors import (
     SOUL_DIMENSIONS, STATE_DIMENSIONS, normalize_vector,
-    SOUL_DEFAULTS, STATE_DEFAULTS,
+    SOUL_DEFAULTS, STATE_DEFAULTS, state_from_heartflow,
 )
 
 
@@ -58,6 +58,20 @@ class DualVectorTest(unittest.TestCase):
         engine.emit("STATE_VECTOR_CHANGED", values=dict(STATE_DEFAULTS))
         self.assertTrue(engine.state.data["soul_meta"]["initialized"])
         self.assertTrue(engine.state.data["state_meta"]["initialized"])
+
+    def test_heartflow_mapping_requires_explicit_libido_and_reproduction(self):
+        raw = {
+            "joy": 70, "anger": 10, "sadness": 20, "fear": 5,
+            "energy": 80, "desire_body": 40,
+            "desire_libido": 30, "desire_reproduction": 15,
+        }
+        vector = state_from_heartflow(raw)
+        self.assertEqual(vector["joy"], 0.7)
+        self.assertEqual(vector["fatigue"], 0.2)
+        self.assertEqual(vector["intimacy"], 0.4)
+        self.assertEqual(vector["libido"], 0.3)
+        self.assertEqual(vector["reproduction"], 0.15)
+        self.assertEqual(state_from_heartflow({"joy": 70}), {})
 
     def test_bad_numbers_do_not_corrupt_vector(self):
         vector = normalize_vector({
