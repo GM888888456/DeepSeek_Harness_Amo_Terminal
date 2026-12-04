@@ -957,7 +957,7 @@
       const data = normalize(payload);
       if (lastData) {
         // /status 不带心相和注意力（轻接口才有）：整页刷新时保留上一份
-        ["mental", "attention", "schedule_drive", "heartflow"].forEach((key) => {
+        ["mental", "attention", "schedule_drive", "heartflow", "unified_state"].forEach((key) => {
           if (!data[key] && lastData[key]) data[key] = lastData[key];
         });
       }
@@ -982,6 +982,7 @@
       if (mental && mental.scores) lastData.mental = mental;
       if (payload.attention) lastData.attention = payload.attention;
       if (payload.schedule_drive) lastData.schedule_drive = payload.schedule_drive;
+      if (payload.unified_state) lastData.unified_state = payload.unified_state;
       if (payload.heartflow && Object.keys(payload.heartflow).length) lastData.heartflow = payload.heartflow;
       renderHeartflow(lastData.heartflow || {});
       const line = document.getElementById("mentalLine");
