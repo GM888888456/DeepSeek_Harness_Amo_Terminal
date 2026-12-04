@@ -244,15 +244,25 @@ class StateBackedKV:
     def fade_schedules(self, days=7):
         schedule = self.ensure_schedule_imported()
         cutoff = (_now().date() - timedelta(days=max(1, int(days)))).isoformat()
+        day_map = copy.deepcopy(schedule.get("days") or {})
         full = copy.deepcopy(schedule.get("full") or {})
-        changed = False
-        for day, items in list(full.items()):
-            if str(day) < cutoff and isinstance(items, list):
-                for item in items:
-                    if isinstance(item, dict):
-                        item.pop("detail", None)
-                changed = True
-        if changed:
+        days_changed = False
+        full_changed = False
+        for mapping, changed_flag in ((day_map, "days"), (full, "full")):
+            for day, items in list(mapping.items()):
+                if str(day) < cutoff and isinstance(items, list):
+                    for item in items:
+                        if isinstance(item, dict):
+                            item.pop("detail", None)
+                    if changed_flag == "days":
+                        days_changed = True
+                    else:
+                        full_changed = True
+        if days_changed:
+            self.engine.emit(
+                "SCHEDULE_DATA_CHANGED", field="days", data=day_map, source="schedule_retention",
+            )
+        if full_changed:
             self.engine.emit(
                 "SCHEDULE_DATA_CHANGED", field="full", data=full, source="schedule_retention",
             )
