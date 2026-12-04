@@ -233,6 +233,20 @@ class DualVectorTest(unittest.TestCase):
         self.assertEqual(vector["anger"], STATE_DEFAULTS["anger"])
         self.assertEqual(vector["fear"], STATE_DEFAULTS["fear"])
 
+    def test_invalid_soul_patch_preserves_last_verified_value(self):
+        engine = StateEngine(AmoState(), clock=lambda: 1700000000.0)
+        evidence = {"empathy": {
+            "ref": "persona:empathy", "method": "explicit", "confidence": 0.91,
+        }}
+        engine.update_soul({"empathy": 0.84}, source="persona", evidence=evidence)
+        engine.update_soul({"empathy": True}, source="broken_input", evidence=evidence)
+        soul = engine.info()["soul"]
+        self.assertEqual(soul["values"], {"empathy": 0.84})
+        self.assertEqual(soul["coverage"], 1)
+        self.assertEqual(
+            soul["provenance"]["empathy"]["evidence_ref"], "persona:empathy"
+        )
+
     def test_invalid_vector_values_never_gain_provenance_or_verification(self):
         engine = StateEngine(AmoState(), clock=lambda: 1700000000.0)
         engine.update_soul(
