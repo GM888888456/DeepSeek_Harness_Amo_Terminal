@@ -187,3 +187,24 @@ The cognitive data repository has received and merged the first implementation s
 - the PostgreSQL 16 CI migration, compile and test job passed on merged commit `1e6bbc19d9a2068741b61ed1c15301b4001fd5a2`.
 
 This is a database/API source-code milestone only. Migration 011 has **not** been applied to the live database. Memory correction/supersession API, full provenance completion, retention/deletion semantics, backup/restore, and Terminal SDK integration remain open. The wider Terminal state/behavior/domain consolidation has not yet been implemented. No standalone plugin has been removed.
+
+
+## Implementation slice A — canonical dual radar (2026-12-05)
+
+Implemented on `unified-terminal-core-20261205`:
+
+- Added `amo_core/state/vectors.py` as the single definition for two nine-axis vectors:
+  - Soul baseline: identity, autonomy, attachment, empathy, curiosity, responsibility, morality, lawfulness, sociality.
+  - Live state: joy, anger, sadness, fear, energy, fatigue, intimacy, libido, reproduction.
+- Added `SOUL_PROFILE_CHANGED` and `STATE_VECTOR_CHANGED` events. Updates are partial, reject non-finite/bool values, clamp to 0..1, and ignore unknown keys.
+- Added both vectors and initialization/provenance metadata to the existing `AmoState` aggregate without changing its KV key or removing legacy fields.
+- Added both radar payloads to the read-only state snapshot and exposed that snapshot through the lightweight `/mental` API.
+- Replaced the dashboard's three legacy radar plots with two responsive side-by-side plots. Uninitialized vectors are displayed as uncalibrated/awaiting data rather than presenting defaults as measured values.
+- Added `tests/test_state_vectors.py`; CI now runs the isolated state-machine/vector contract tests before the repository-wide suite.
+
+Validation:
+- The isolated state contract step passed on commit `dfd7b40e498d7c22431a19b28c0745b98b115d7a`.
+- The full repository test step remains blocked during collection because the GitHub Actions environment does not install the host-provided `astrbot` package; 11 pre-existing test modules fail import with `ModuleNotFoundError: astrbot`. This is an environment/CI dependency gap, not a passing full-suite result.
+- No production database, live plugin, legacy KV, or standalone plugin has been changed or removed.
+
+Important boundary: this slice establishes the canonical data contract and UI/API path. It does **not** yet migrate the legacy Heartflow/MentalState/HumanState writers into these vectors, nor does it complete scheduler, memory, relationship, finance, medical, or market consolidation. Those require explicit adapters and parity tests before cutover.
