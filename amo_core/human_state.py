@@ -113,6 +113,12 @@ class HumanState:
         self.db.kv_set("finance", self.finance)
         self.db.kv_set("last_daily", self.last_daily)
         self.db.kv_set("last_health_roll", self.last_health_roll)
+        mental = getattr(self, "_mental", None)
+        if mental is not None:
+            try:
+                mental.flush()
+            except Exception as exc:
+                logger.debug("[amo] 退出前心相落盘失败: %s" % exc)
 
     def feelings_obj(self):
         """心流本体（挂在插件上）；没装/关了就是 None。"""
