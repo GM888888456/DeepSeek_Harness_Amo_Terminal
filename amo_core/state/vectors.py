@@ -95,6 +95,40 @@ def state_from_heartflow(values, provided=None):
     return normalize_vector(raw, defaults) if raw else {}
 
 
+
+def state_from_mental(snapshot):
+    """将 MentalState 的 inner/physiology 投影为当下状态向量的情绪与生理子集。
+
+    MentalState 是情绪、生理和亲密状态的优先来源；性欲/繁衍欲望不在
+    MentalState 的九维定义中，必须由 Heartflow 的显式驱动数据提供。
+    """
+    source = snapshot if isinstance(snapshot, dict) else {}
+    inner = source.get("inner") if isinstance(source.get("inner"), dict) else {}
+    physiology = source.get("physiology") if isinstance(source.get("physiology"), dict) else {}
+    axes = source.get("axes") if isinstance(source.get("axes"), dict) else {}
+    raw = {}
+
+    def put(target, value):
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return
+        raw[target] = float(value)
+
+    put("joy", inner.get("pleasure"))
+    put("anger", axes.get("stress"))
+    if "pleasure" in inner:
+        raw["sadness"] = 1.0 - float(inner["pleasure"])
+    if "security" in inner:
+        raw["fear"] = 1.0 - float(inner["security"])
+    put("energy", physiology.get("energy"))
+    put("fatigue", physiology.get("fatigue"))
+    if "affiliation" in inner or "attachment" in inner:
+        raw["intimacy"] = max(
+            float(inner.get("affiliation", 0.0)),
+            float(inner.get("attachment", 0.0)),
+        )
+    return normalize_vector(raw, {key: STATE_DEFAULTS[key] for key in raw}) if raw else {}
+
+
 def radar_items(values, dimensions):
     vector = normalize_vector(values, dict((key, 0.5) for key, _ in dimensions))
     return [
@@ -105,5 +139,5 @@ def radar_items(values, dimensions):
 
 __all__ = [
     "SOUL_DIMENSIONS", "STATE_DIMENSIONS", "SOUL_DEFAULTS", "STATE_DEFAULTS",
-    "normalize_vector", "merge_vector", "state_from_heartflow", "radar_items",
+    "normalize_vector", "merge_vector", "state_from_heartflow", "state_from_mental", "radar_items",
 ]
