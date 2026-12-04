@@ -98,7 +98,7 @@ The refactor branch now has a single `AmoState` persistence owner for:
 - Soul and live-state vectors, including per-axis provenance.
 - MentalState snapshots (legacy KV is read-only after import).
 - Heartflow current values and drive-dimension provenance (legacy KV is read-only after import; event log remains legacy).
-- Schedule day/full snapshots, context, profile and version (legacy KV/SQL are read-only migration sources through the adapter).
+- Schedule day/full snapshots, context, profile and version (legacy KV/SQL are migration sources; SQL retains its existing fade/purge policy).
 
 The shared KV adapter is installed during unified-state setup and forwards non-migrated AmoDB methods. Schema-1 state is upgraded in memory to schema 2. No legacy rows or keys are deleted in this phase.
 
