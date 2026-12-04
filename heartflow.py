@@ -141,7 +141,7 @@ EVENT_DELTAS: dict[HeartflowEvent, dict] = {
     HeartflowEvent.CHAT_PRAISE: {Emotion.JOY: 4, Emotion.LOVE: 2.5, Desire.EAR: 3},
     HeartflowEvent.CHAT_INSULT: {Emotion.ANGER: 7, Emotion.SADNESS: 5, Emotion.LOVE: -4},
     HeartflowEvent.CHAT_GREED: {Emotion.JOY: 2.5, Desire.EYE: 3.5, Desire.MIND: 2},
-    HeartflowEvent.CHAT_TEASE: {Emotion.LOVE: 3, Desire.BODY: 4, Desire.EYE: 3},
+    HeartflowEvent.CHAT_TEASE: {Emotion.LOVE: 3, Desire.BODY: 4, Desire.EYE: 3, Desire.LIBIDO: 3},
     HeartflowEvent.CHAT_FOOD: {Desire.TONGUE: 5, Emotion.JOY: 1.5},
     HeartflowEvent.CHAT_AFFECTION: {Emotion.LOVE: 3.5, Desire.EAR: 3, Desire.MIND: 2},
     HeartflowEvent.MONEY_GIFT: {Emotion.JOY: 5, Desire.MIND: 2, Emotion.LOVE: 2},
@@ -162,7 +162,7 @@ EVENT_DELTAS: dict[HeartflowEvent, dict] = {
     HeartflowEvent.MIRROR: {Emotion.JOY: 2, Desire.EYE: 2},
     HeartflowEvent.PHYSIOLOGY_STRESS: {Emotion.FEAR: 2, Emotion.ANGER: 2, Desire.MIND: 2},
     HeartflowEvent.PHYSIOLOGY_FATIGUE: {Physiology.ENERGY: -10, Emotion.SADNESS: 2},
-    HeartflowEvent.PHYSIOLOGY_HORMONAL_SHIFT: {Emotion.ANGER: 2, Emotion.SADNESS: 2, Desire.BODY: 3},
+    HeartflowEvent.PHYSIOLOGY_HORMONAL_SHIFT: {Emotion.ANGER: 2, Emotion.SADNESS: 2, Desire.BODY: 3, Desire.LIBIDO: 2, Desire.REPRODUCTION: 1},
     HeartflowEvent.PHYSIOLOGY_RECOVERY: {Physiology.ENERGY: 8, Emotion.JOY: 2},
 }
 
@@ -208,6 +208,8 @@ INNER_VOICE = {
     (Desire.TONGUE, "high"): "我现在馋得不行，想吃点好的。",
     (Desire.BODY, "high"): "我现在特别想被他抱着，贴一会儿就好。",
     (Desire.MIND, "high"): "我现在很想有人懂我，说说话也好。",
+    (Desire.LIBIDO, "high"): "身体亲密的欲望变得明显，但这不等于我必须采取行动。",
+    (Desire.REPRODUCTION, "high"): "我对生育、家庭或生命延续的念头变得明显。",
     (Physiology.HUNGER, "high"): "我现在饿得胃里发空。",
     (Physiology.ENERGY, "low"): "我现在累得眼睛都睁不开。",
     (Emotion.JOY, "low"): "我现在提不起劲，什么都不想干。",
