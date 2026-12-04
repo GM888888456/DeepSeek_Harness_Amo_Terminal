@@ -24,7 +24,7 @@ SHIM_PLUGINS = (
     "DeepSeek_Harness_Amo_Finance",
     "DeepSeek_Harness_Amo_Medical",
     "DeepSeek_Harness_Amo_Market",
-    "DeepSeek_Harness_Amo_Image",
+    "DeepSeek_Harness_Amo_Relationship",
 )
 
 FINANCE_FACT = "对公贷款利率按 LPR 上浮，供应链融资 3.45% 起，期限不超过 1 年"
@@ -32,7 +32,12 @@ MEDICAL_FACT = "门诊挂号费 50 元，专家号 300 元，医保报销比例 
 
 
 def load_shim(plugin, name=None):
-    path = os.path.join(PLUGINS_ROOT, plugin, "knowledge_link.py")
+    if plugin == "DeepSeek_Harness_Amo_Terminal":
+        plugin_root = PLUGIN
+    else:
+        repo_root = os.environ.get("AMO_PLUGIN_REPOS_ROOT", PLUGINS_ROOT)
+        plugin_root = os.path.join(repo_root, plugin)
+    path = os.path.join(plugin_root, "knowledge_link.py")
     spec = importlib.util.spec_from_file_location(name or ("kl_" + plugin), path)
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
