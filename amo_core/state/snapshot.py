@@ -85,19 +85,21 @@ def snapshot(state, *, umo="", now=None, bus=None) -> dict:
         "soul": {
             "values": {
                 key: value for key, value in (state.get("soul") or {}).items()
-                if key in set((state.get("soul_meta") or {}).get("provided") or ())
+                if key in set((state.get("soul_meta") or {}).get("verified") or ())
             },
             "initialized": bool((state.get("soul_meta") or {}).get("initialized")),
             "has_data": bool((state.get("soul_meta") or {}).get("has_data")
-                             or (state.get("soul_meta") or {}).get("provided")),
+                             or (state.get("soul_meta") or {}).get("verified")),
             "complete": bool((state.get("soul_meta") or {}).get("complete")
                              or (state.get("soul_meta") or {}).get("initialized")),
-            "coverage": len((state.get("soul_meta") or {}).get("provided") or ()),
+            "coverage": len((state.get("soul_meta") or {}).get("verified") or ()),
             "dimension_count": len(SOUL_DIMENSIONS),
+            "provided": list((state.get("soul_meta") or {}).get("provided") or ()),
+            "verified": list((state.get("soul_meta") or {}).get("verified") or ()),
             "provenance": dict((state.get("soul_meta") or {}).get("provenance") or {}),
             "radar": radar_items({
                 key: value for key, value in (state.get("soul") or {}).items()
-                if key in set((state.get("soul_meta") or {}).get("provided") or ())
+                if key in set((state.get("soul_meta") or {}).get("verified") or ())
             }, SOUL_DIMENSIONS),
         },
         "state_vector": {
