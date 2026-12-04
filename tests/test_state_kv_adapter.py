@@ -43,6 +43,7 @@ class MentalStateAdapterTest(unittest.TestCase):
         self.assertEqual(loaded, legacy)
         self.assertEqual(engine.state.emotion["mental_state"], legacy)
         self.assertEqual(engine.state.emotion["mental_state_source"], "legacy_kv")
+        self.assertEqual(engine.info()["emotion"]["mental_state"]["state"], "愉悦")
 
     def test_future_writes_go_to_aggregate_not_legacy_kv(self):
         legacy = {
