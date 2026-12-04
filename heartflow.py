@@ -410,7 +410,10 @@ class Heartflow:
             }
         else:
             raw_keys = set(raw.keys()) if isinstance(raw, dict) else set()
-            self._provided_dimensions = raw_keys.intersection(_DIM_BY_NAME)
+            # 全新安装：将模型基线视为显式初始状态；已有旧库：只承认历史上真实存过的键。
+            self._provided_dimensions = (
+                set(_DIM_BY_NAME) if not raw_keys else raw_keys.intersection(_DIM_BY_NAME)
+            )
         return values
 
     def provided_dimensions(self) -> frozenset:
