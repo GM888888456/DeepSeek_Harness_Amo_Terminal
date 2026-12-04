@@ -260,14 +260,14 @@ class MentalStateAdapterTest(unittest.TestCase):
         reloaded_adapter = StateBackedKV(db, reloaded_engine)
         self.assertEqual(reloaded_adapter.kv_get("schedule"), updated)
 
-    def test_adapter_forwards_non_kv_amo_db_methods(self):
+    def test_adapter_forwards_non_schedule_amo_db_methods(self):
         class StoreWithMethod(MemoryKV):
-            def get_schedule(self, day):
-                return [{"day": day}]
+            def get_diary(self, day, hour):
+                return "%s-%s" % (day, hour)
         db = StoreWithMethod()
         engine = StateEngine(AmoState(), clock=lambda: 1700000000.0)
         adapter = StateBackedKV(db, engine)
-        self.assertEqual(adapter.get_schedule("2026-12-05"), [{"day": "2026-12-05"}])
+        self.assertEqual(adapter.get_diary("2026-12-05", "09"), "2026-12-05-09")
 
     def test_invalid_snapshot_is_not_written(self):
         db = MemoryKV()
