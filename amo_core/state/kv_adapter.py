@@ -62,8 +62,8 @@ class StateBackedKV:
 
     def ensure_schedule_imported(self):
         """首次从旧 KV 导入日程三件套；之后始终以 AmoState 为准。"""
-        meta = self.engine.state.get("schedule_meta") or {}
-        if meta.get("legacy_imported"):
+        meta = self.engine.state.get("schedule_meta")
+        if isinstance(meta, dict) and meta.get("legacy_imported"):
             return self.engine.state.schedule
         try:
             sql_days = self.legacy_store.list_schedules()
@@ -149,7 +149,8 @@ class StateBackedKV:
 
         if key == "schedule_version":
             self.ensure_schedule_imported()
-            meta = self.engine.state.get("schedule_meta") or {}
+            meta = self.engine.state.get("schedule_meta")
+            meta = meta if isinstance(meta, dict) else {}
             return str(meta.get("version") or default or "")
 
         return self.legacy_store.kv_get(key, default)
@@ -276,6 +277,9 @@ class StateBackedKV:
         for day in list(day_map):
             if str(day) < cutoff:
                 day_map.pop(day, None)
+                changed = True
+        for day in list(full):
+            if str(day) < cutoff:
                 full.pop(day, None)
                 changed = True
         if changed:
