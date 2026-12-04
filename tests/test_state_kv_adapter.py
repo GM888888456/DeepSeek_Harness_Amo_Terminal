@@ -197,12 +197,21 @@ class MentalStateAdapterTest(unittest.TestCase):
 
     def test_schedule_legacy_keys_import_and_write_to_aggregate(self):
         legacy_days = {"2026-12-05": [{"start": "09:00", "end": "10:00", "activity": "工作"}]}
+        sql_days = {
+            "2026-12-04": [{"start": "08:00", "end": "09:00", "activity": "旧 SQL 日程"}],
+            "2026-12-05": [{"start": "08:00", "end": "09:00", "activity": "SQL 旧版本"}],
+        }
         legacy_context = {"2026-12-05": {"weather": "晴"}}
         legacy_profile = {"city": "金华", "workday": ["09:00", "18:00"]}
-        db = MemoryKV({
+        class ScheduleKV(MemoryKV):
+            def list_schedules(self):
+                return copy.deepcopy(sql_days)
+        db = ScheduleKV({
             "schedule": legacy_days,
             "schedule_ctx": legacy_context,
             "schedule_profile": legacy_profile,
+            "schedule_full_2026-12-04": [{"hour": "08", "detail": "历史详情"}],
+            "schedule_version": "legacy-v3",
         })
         clock = lambda: 1700000000.0
         state_store = StateStore(db.kv_get, db.kv_set, clock=clock, interval=0)
@@ -212,11 +221,24 @@ class MentalStateAdapterTest(unittest.TestCase):
         self.assertEqual(adapter.kv_get("schedule"), legacy_days)
         self.assertEqual(adapter.kv_get("schedule_ctx"), legacy_context)
         self.assertEqual(adapter.kv_get("schedule_profile"), legacy_profile)
+        self.assertEqual(adapter.kv_get("schedule_version"), "legacy-v3")
+        self.assertEqual(adapter.get_schedule("2026-12-04"), sql_days["2026-12-04"])
+        self.assertEqual(adapter.get_schedule("2026-12-05"), legacy_days["2026-12-05"])
+        self.assertEqual(
+            adapter.kv_get("schedule_full_2026-12-04"),
+            [{"hour": "08", "detail": "历史详情"}],
+        )
         self.assertTrue(engine.state.get("schedule_meta")["legacy_imported"])
 
         updated = {"2026-12-05": [{"start": "10:00", "end": "11:00", "activity": "开会"}]}
+        adapter.save_schedule("2026-12-05", updated["2026-12-05"])
         adapter.kv_set("schedule", updated)
         self.assertEqual(engine.state.schedule["days"], updated)
+        self.assertEqual(adapter.list_schedules(), updated | {"2026-12-04": sql_days["2026-12-04"]})
+        adapter.kv_set("schedule_full_2026-12-05", [{"hour": "10", "detail": "当日详情"}])
+        self.assertEqual(adapter.kv_get("schedule_full_2026-12-05"), [{"hour": "10", "detail": "当日详情"}])
+        adapter.kv_set("schedule_version", "unified-v1")
+        self.assertEqual(adapter.kv_get("schedule_version"), "unified-v1")
         self.assertEqual(db.data["schedule"], legacy_days)
 
         engine.save(force=True)
