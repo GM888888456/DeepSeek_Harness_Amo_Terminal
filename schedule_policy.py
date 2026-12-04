@@ -85,10 +85,14 @@ def apply_routine_timing(segments, ctx):
             continue
         start = _minutes(item.get("start"))
         end = _minutes(item.get("end"))
+        shifted_start = start if start in (None, 0) else max(0, min(1440, start + shift))
+        shifted_end = end if end in (None, 1440) else max(0, min(1440, end + shift))
+        if start is not None and end is not None and shifted_end <= shifted_start:
+            continue
         if start is not None and start != 0:
-            item["start"] = _clock(start + shift)
+            item["start"] = _clock(shifted_start)
         if end is not None and end != 1440:
-            item["end"] = _clock(end + shift)
+            item["end"] = _clock(shifted_end)
     return out
 
 
