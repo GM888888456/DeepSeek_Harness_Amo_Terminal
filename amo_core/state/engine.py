@@ -58,10 +58,11 @@ class StateEngine:
                          text=str(text or ""), addressed=bool(addressed),
                          group=bool(group), snap=snap, profile=profile)
 
-    def update_soul(self, values, *, source="runtime") -> list[Event]:
-        """更新相对稳定的人格基线；未提供的维度保持原值。"""
+    def update_soul(self, values, *, source="runtime", evidence=None) -> list[Event]:
+        """更新人格基线；只有带可追溯证据的维度才计入灵魂校准覆盖率。"""
         return self.emit("SOUL_PROFILE_CHANGED", values=dict(values or {}),
-                         source=str(source or "runtime"))
+                         source=str(source or "runtime"),
+                         evidence=dict(evidence or {}))
 
     def update_state_vector(self, values, *, source="runtime") -> list[Event]:
         """更新当下状态向量；未提供的维度保持原值。"""
