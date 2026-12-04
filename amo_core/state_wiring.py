@@ -133,6 +133,29 @@ def _hold_seconds(plugin) -> float:
         return 600.0
 
 
+def _bind_canonical_kv(plugin, engine, db=None):
+    """让 MentalState 与 Heartflow 共用同一个 AmoState-backed KV 门面。"""
+    db = db or getattr(plugin, "db", None)
+    if db is None:
+        return None
+    try:
+        try:
+            from .state.kv_adapter import StateBackedKV
+        except ImportError:
+            from amo_core.state.kv_adapter import StateBackedKV  # type: ignore
+        adapter = getattr(plugin, "_amo_state_kv", None)
+        if adapter is None or getattr(adapter, "engine", None) is not engine:
+            adapter = StateBackedKV(db, engine)
+            plugin._amo_state_kv = adapter
+        feelings = getattr(plugin, "feelings", None)
+        if feelings is not None:
+            feelings.db = adapter
+        return adapter
+    except Exception as exc:
+        logger.debug("[amo] 统一状态 KV 绑定失败: %s" % exc)
+        return None
+
+
 def setup(plugin):
     existing = getattr(plugin, "amo_state", None)
     if existing is not None:
