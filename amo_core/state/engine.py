@@ -10,6 +10,7 @@ import time
 
 from .event import (
     Event, EventBus, MENTAL_STATE_SNAPSHOT_IMPORTED, MENTAL_STATE_SNAPSHOT_CHANGED,
+    HEARTFLOW_SNAPSHOT_IMPORTED,
 )
 from .model import AmoState
 from .reducer import reduce
@@ -45,6 +46,7 @@ class StateEngine:
             self.store.mark_dirty()
             force_persist = event.kind in (
                 MENTAL_STATE_SNAPSHOT_IMPORTED, MENTAL_STATE_SNAPSHOT_CHANGED,
+                HEARTFLOW_SNAPSHOT_IMPORTED,
             )
             persisted = self.store.save(self.state, force=force_persist)
             if force_persist and not persisted:
