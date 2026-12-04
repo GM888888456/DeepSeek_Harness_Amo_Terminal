@@ -1,9 +1,10 @@
 # -*- coding: utf-8 -*-
-"""将 MentalState 的 KV 接口桥接到唯一 AmoState 聚合。
+"""将 MentalState 与 Heartflow 的 KV 接口桥接到唯一 AmoState 聚合。
 
 迁移策略：
-- 首次读取时优先读 AmoState；若不存在，从旧 mental_state KV 只读导入。
+- 首次读取时优先读 AmoState；若不存在，从旧 KV 只读导入。
 - 后续写入只写入 AmoState，不再覆盖旧 KV。
+- heartflow_log 等历史事件日志仍由旧存储托管，后续再迁入时间线。
 - 旧 KV 暂时保留，直到完成备份、对账和正式退役。
 """
 
@@ -13,55 +14,120 @@ import copy
 import json
 
 
-LEGACY_KEY = "mental_state"
+MENTAL_STATE_KEY = "mental_state"
+HEARTFLOW_KEY = "heartflow"
+HEARTFLOW_PROVENANCE_KEY = "heartflow_dimensions_v1"
 
 
 class StateBackedKV:
-    """兼容 MentalState 的 kv_get/kv_set 接口，但由 StateEngine 持有数据。"""
+    """兼容旧 kv_get/kv_set 接口，但由 StateEngine 持有当前状态。"""
 
     def __init__(self, legacy_store, engine):
         self.legacy_store = legacy_store
         self.engine = engine
 
-    def kv_get(self, key, default=None):
-        if str(key) != LEGACY_KEY:
-            return self.legacy_store.kv_get(key, default)
+    def _load_heartflow(self):
         emotion = self.engine.state.emotion
-        current = emotion.get("mental_state")
-        if isinstance(current, dict) and current.get("emotion"):
-            return copy.deepcopy(current)
-
-        legacy = self.legacy_store.kv_get(LEGACY_KEY, default)
-        if isinstance(legacy, str):
-            try:
-                legacy = json.loads(legacy)
-            except Exception:
-                return legacy
-        if isinstance(legacy, dict) and legacy.get("emotion"):
+        current = emotion.get("heartflow")
+        if isinstance(current, dict) and isinstance(current.get("values"), dict) and current["values"]:
+            return current
+        try:
+            values = self.legacy_store.kv_get(HEARTFLOW_KEY, None)
+            provenance = self.legacy_store.kv_get(HEARTFLOW_PROVENANCE_KEY, None)
+        except Exception:
+            return current if isinstance(current, dict) else {}
+        if isinstance(values, dict) and values:
             try:
                 self.engine.emit(
-                    "MENTAL_STATE_SNAPSHOT_IMPORTED",
-                    data=legacy,
+                    "HEARTFLOW_SNAPSHOT_IMPORTED",
+                    values=values,
+                    provenance=provenance if isinstance(provenance, dict) else {},
                     source="legacy_kv",
                 )
             except Exception:
-                # 读迁移失败不阻断聊天：仍把旧快照交给 MentalState，
-                # 但 StateEngine 会保留 dirty，后续事件/退出时继续落盘。
+                # 读取不中断聊天；聚合 store 保留 dirty，后续事件或退出时再落盘。
                 pass
-            return copy.deepcopy(legacy)
-        return legacy
+            return {
+                "values": copy.deepcopy(values),
+                "provenance": copy.deepcopy(provenance) if isinstance(provenance, dict) else {},
+            }
+        return current if isinstance(current, dict) else {}
+
+    def kv_get(self, key, default=None):
+        key = str(key)
+        if key == MENTAL_STATE_KEY:
+            emotion = self.engine.state.emotion
+            current = emotion.get("mental_state")
+            if isinstance(current, dict) and current.get("emotion"):
+                return copy.deepcopy(current)
+
+            legacy = self.legacy_store.kv_get(MENTAL_STATE_KEY, default)
+            if isinstance(legacy, str):
+                try:
+                    legacy = json.loads(legacy)
+                except Exception:
+                    return legacy
+            if isinstance(legacy, dict) and legacy.get("emotion"):
+                try:
+                    self.engine.emit(
+                        "MENTAL_STATE_SNAPSHOT_IMPORTED",
+                        data=legacy,
+                        source="legacy_kv",
+                    )
+                except Exception:
+                    # 读迁移失败不阻断聊天，仍将旧快照交给 MentalState。
+                    pass
+                return copy.deepcopy(legacy)
+            return legacy
+
+        if key in (HEARTFLOW_KEY, HEARTFLOW_PROVENANCE_KEY):
+            current = self._load_heartflow()
+            field = "values" if key == HEARTFLOW_KEY else "provenance"
+            value = current.get(field) if isinstance(current, dict) else None
+            if isinstance(value, dict) and value:
+                return copy.deepcopy(value)
+            return copy.deepcopy(value) if isinstance(value, dict) else default
+
+        return self.legacy_store.kv_get(key, default)
 
     def kv_set(self, key, value):
-        if str(key) != LEGACY_KEY:
-            return self.legacy_store.kv_set(key, value)
-        if not isinstance(value, dict) or not value.get("emotion"):
-            raise ValueError("mental_state snapshot must be a valid state dictionary")
-        self.engine.emit(
-            "MENTAL_STATE_SNAPSHOT_CHANGED",
-            data=value,
-            source="mental_state",
-        )
-        return None
+        key = str(key)
+        if key == MENTAL_STATE_KEY:
+            if not isinstance(value, dict) or not value.get("emotion"):
+                raise ValueError("mental_state snapshot must be a valid state dictionary")
+            self.engine.emit(
+                "MENTAL_STATE_SNAPSHOT_CHANGED",
+                data=value,
+                source="mental_state",
+            )
+            return None
+
+        if key == HEARTFLOW_KEY:
+            if not isinstance(value, dict):
+                raise ValueError("heartflow values must be a dictionary")
+            self.engine.emit(
+                "HEARTFLOW_SNAPSHOT_CHANGED",
+                field="values",
+                data=value,
+                source="heartflow",
+            )
+            return None
+
+        if key == HEARTFLOW_PROVENANCE_KEY:
+            if not isinstance(value, dict):
+                raise ValueError("heartflow provenance must be a dictionary")
+            self.engine.emit(
+                "HEARTFLOW_SNAPSHOT_CHANGED",
+                field="provenance",
+                data=value,
+                source="heartflow",
+            )
+            return None
+
+        return self.legacy_store.kv_set(key, value)
 
 
-__all__ = ["StateBackedKV", "LEGACY_KEY"]
+__all__ = [
+    "StateBackedKV", "MENTAL_STATE_KEY", "HEARTFLOW_KEY",
+    "HEARTFLOW_PROVENANCE_KEY",
+]
