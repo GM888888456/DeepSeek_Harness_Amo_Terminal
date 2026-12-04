@@ -125,7 +125,23 @@ class KnowledgeDB:
             )
             conn.row_factory = sqlite3.Row
             try:
-                conn.execute("PRAGMA journal_mode=WAL")
+                # 先设置短 busy_timeout，再对 WAL 切换做有界重试。
+                # 多个进程/线程首次同时打开新库时，PRAGMA journal_mode 本身
+                # 也会争抢 schema 锁；仅在后续事务里 BEGIN IMMEDIATE 不够。
+                conn.execute("PRAGMA busy_timeout=1000")
+                deadline = time.monotonic() + max(10.0, self.timeout * 2.0)
+                delay = 0.05
+                while True:
+                    try:
+                        conn.execute("PRAGMA journal_mode=WAL")
+                        break
+                    except sqlite3.OperationalError as exc:
+                        message = str(exc).lower()
+                        locked = "locked" in message or "busy" in message
+                        if not locked or time.monotonic() >= deadline:
+                            raise
+                        time.sleep(min(delay, max(0.0, deadline - time.monotonic())))
+                        delay = min(delay * 1.5, 0.5)
                 conn.execute("PRAGMA synchronous=NORMAL")
                 conn.execute("PRAGMA foreign_keys=ON")
                 conn.execute("PRAGMA busy_timeout=%d" % int(self.timeout * 1000))
