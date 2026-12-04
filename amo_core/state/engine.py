@@ -49,6 +49,16 @@ class StateEngine:
                          text=str(text or ""), addressed=bool(addressed),
                          group=bool(group), snap=snap, profile=profile)
 
+    def update_soul(self, values, *, source="runtime") -> list[Event]:
+        """更新相对稳定的人格基线；未提供的维度保持原值。"""
+        return self.emit("SOUL_PROFILE_CHANGED", values=dict(values or {}),
+                         source=str(source or "runtime"))
+
+    def update_state_vector(self, values, *, source="runtime") -> list[Event]:
+        """更新当下状态向量；未提供的维度保持原值。"""
+        return self.emit("STATE_VECTOR_CHANGED", values=dict(values or {}),
+                         source=str(source or "runtime"))
+
     def note_bot(self, umo, *, text=""):
         return self.emit("BOT_MESSAGE", umo=str(umo or ""), text=str(text or ""))
 
