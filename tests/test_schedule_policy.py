@@ -18,6 +18,14 @@ class SchedulePolicyTests(unittest.TestCase):
         self.assertEqual(routine["day_shift_range_min"], [-90, 90])
         self.assertEqual(routine["social_probability"], 1.0)
         self.assertEqual(routine["social_days"], [0, 2, 4])
+        invalid = normalize_routine({
+            "adaptive_timing": "false",
+            "day_shift_range_min": "20",
+            "social_probability": float("nan"),
+        })
+        self.assertFalse(invalid["adaptive_timing"])
+        self.assertEqual(invalid["day_shift_range_min"], [-20, 30])
+        self.assertEqual(invalid["social_probability"], 0.28)
 
     def test_daily_timing_is_deterministic_and_keeps_day_boundaries(self):
         segments = [
