@@ -128,15 +128,20 @@ def reduce(state, event, *, clock=None) -> list[E.Event]:
         days = event.get("days")
         context = event.get("context")
         profile = event.get("profile")
+        full = event.get("full")
+        version = event.get("version")
         if isinstance(days, dict):
             state.schedule["days"] = copy.deepcopy(days)
         if isinstance(context, dict):
             state.schedule["context"] = copy.deepcopy(context)
         if isinstance(profile, dict):
             state.schedule["profile"] = copy.deepcopy(profile)
+        if isinstance(full, dict):
+            state.schedule["full"] = copy.deepcopy(full)
         state.schedule["updated_at"] = now
         state.data["schedule_meta"] = {
             "legacy_imported": True,
+            "version": str(version or ""),
             "source": str(event.get("source") or "legacy_kv"),
             "updated_at": now,
         }
@@ -144,9 +149,19 @@ def reduce(state, event, *, clock=None) -> list[E.Event]:
     elif kind == E.SCHEDULE_DATA_CHANGED:
         field = str(event.get("field") or "")
         data = event.get("data")
-        if field in ("days", "context", "profile") and isinstance(data, dict):
+        if field in ("days", "full", "context", "profile") and isinstance(data, dict):
             state.schedule[field] = copy.deepcopy(data)
             state.schedule["updated_at"] = now
+        elif field == "full_day" and isinstance(data, list):
+            day = str(event.get("day") or "")
+            if day:
+                state.schedule.setdefault("full", {})[day] = copy.deepcopy(data)
+                state.schedule["updated_at"] = now
+        elif field == "version":
+            meta = dict(state.data.get("schedule_meta") or {})
+            meta["version"] = str(data or "")
+            state.data["schedule_meta"] = meta
+        if field in ("days", "full", "context", "profile", "full_day", "version"):
             meta = dict(state.data.get("schedule_meta") or {})
             meta.update({
                 "legacy_imported": True,
