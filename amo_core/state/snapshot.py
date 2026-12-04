@@ -48,11 +48,13 @@ def snapshot(state, *, umo="", now=None, bus=None) -> dict:
         "soul": {
             "values": dict(state.get("soul") or {}),
             "initialized": bool((state.get("soul_meta") or {}).get("initialized")),
+            "provenance": dict((state.get("soul_meta") or {}).get("provenance") or {}),
             "radar": radar_items(state.get("soul"), SOUL_DIMENSIONS),
         },
         "state_vector": {
             "values": dict(state.get("state_vector") or {}),
             "initialized": bool((state.get("state_meta") or {}).get("initialized")),
+            "provenance": dict((state.get("state_meta") or {}).get("provenance") or {}),
             "radar": radar_items(state.get("state_vector"), STATE_DIMENSIONS),
         },
         "relation": dict(state.relation),
