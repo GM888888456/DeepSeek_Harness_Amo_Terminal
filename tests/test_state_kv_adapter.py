@@ -198,6 +198,7 @@ class MentalStateAdapterTest(unittest.TestCase):
     def test_schedule_legacy_keys_import_and_write_to_aggregate(self):
         legacy_days = {"2026-12-05": [{"start": "09:00", "end": "10:00", "activity": "工作"}]}
         sql_days = {
+            "2000-01-01": [{"start": "08:00", "end": "09:00", "detail": "旧详情"}],
             "2026-12-04": [{"start": "08:00", "end": "09:00", "activity": "旧 SQL 日程"}],
             "2026-12-05": [{"start": "08:00", "end": "09:00", "activity": "SQL 旧版本"}],
         }
@@ -210,6 +211,7 @@ class MentalStateAdapterTest(unittest.TestCase):
             "schedule": legacy_days,
             "schedule_ctx": legacy_context,
             "schedule_profile": legacy_profile,
+            "schedule_full_2000-01-01": [{"hour": "08", "detail": "旧全量详情"}],
             "schedule_full_2026-12-04": [{"hour": "08", "detail": "历史详情"}],
             "schedule_version": "legacy-v3",
         })
@@ -223,6 +225,7 @@ class MentalStateAdapterTest(unittest.TestCase):
         self.assertEqual(adapter.kv_get("schedule_ctx"), legacy_context)
         self.assertEqual(adapter.kv_get("schedule_profile"), legacy_profile)
         self.assertEqual(adapter.kv_get("schedule_version"), "legacy-v3")
+        self.assertEqual(adapter.get_schedule("2000-01-01"), sql_days["2000-01-01"])
         self.assertEqual(adapter.get_schedule("2026-12-04"), sql_days["2026-12-04"])
         self.assertEqual(adapter.get_schedule("2026-12-05"), legacy_days["2026-12-05"])
         self.assertEqual(
@@ -230,6 +233,12 @@ class MentalStateAdapterTest(unittest.TestCase):
             [{"hour": "08", "detail": "历史详情"}],
         )
         self.assertTrue(engine.state.get("schedule_meta")["legacy_imported"])
+        adapter.fade_schedules(7)
+        self.assertNotIn("detail", engine.state.schedule["days"]["2000-01-01"][0])
+        self.assertNotIn("detail", adapter.kv_get("schedule_full_2000-01-01")[0])
+        adapter.purge_schedules(14)
+        self.assertNotIn("2000-01-01", engine.state.schedule["days"])
+        self.assertNotIn("2000-01-01", engine.state.schedule["full"])
 
         updated = {
             "2026-12-04": sql_days["2026-12-04"],
