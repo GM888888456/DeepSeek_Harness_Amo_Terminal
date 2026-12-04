@@ -37,7 +37,7 @@ jobs:
       - name: Version check
         run: python tools/check_version.py
       - name: Run isolated unified-state contract tests
-        run: python -m pytest tests/test_state_machine.py tests/test_state_vectors.py tests/test_state_kv_adapter.py tests/test_schedule_policy.py -q
+        run: python -m pytest tests/test_state_machine.py tests/test_state_vectors.py tests/test_state_kv_adapter.py tests/test_schedule_policy.py tests/test_data_platform_gateway.py -q
       - name: Run tests
         env:
           AMO_PLUGIN_REPOS_ROOT: ${{ github.workspace }}/plugin_repos
