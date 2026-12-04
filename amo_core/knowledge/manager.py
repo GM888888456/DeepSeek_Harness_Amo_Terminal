@@ -270,13 +270,32 @@ class KnowledgeManager:
 
     def _verify_applied_checksums(self) -> None:
         by_version = {item.version: item for item in self.migrations}
-        for row in self._applied_rows():
+        rows = self._applied_rows()
+        applied_versions = [int(row["version"]) for row in rows]
+
+        # MAX(version) 不能证明迁移链完整：例如 v1 被误删而 v2 仍在时，
+        # 旧逻辑会把库误判为「已升级到 v2」，随后跳过所有待执行迁移。
+        # 台账必须从 v1 连续到当前最高版本，任何缺口都应 fail closed。
+        expected_versions = list(range(1, len(applied_versions) + 1))
+        if applied_versions != expected_versions:
+            raise migration_mod.MigrationError(
+                "迁移台账版本不连续：实际 %s，期望 %s；拒绝继续以免在不完整结构上运行。"
+                % (applied_versions, expected_versions)
+            )
+
+        for row in rows:
             version = int(row["version"])
             item = by_version.get(version)
             if item is None:
                 raise migration_mod.MigrationError(
                     "库里有本插件不认识的迁移 v%d（%s）：迁移链被删改过，拒绝继续。"
                     % (version, row["name"])
+                )
+            stored_name = str(row["name"] or "")
+            if stored_name != item.name:
+                raise migration_mod.MigrationError(
+                    "迁移 v%d 名称与代码不一致（库 %s / 代码 %s）：拒绝继续。"
+                    % (version, stored_name, item.name)
                 )
             expected = migration_mod.checksum(item)
             stored = str(row["checksum"] or "")
