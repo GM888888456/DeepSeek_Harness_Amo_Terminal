@@ -250,3 +250,14 @@ Validation update for implementation slices B/C:
 - GitHub Actions run `47429158562` executed the isolated state contract suite: **39 passed**.
 - The subsequent repository-wide test collection still stops on 11 existing modules that import the host-only `astrbot` package; the workflow installs only `requirements-dev.txt` (pytest/pyflakes). This is an environment setup gap and is not counted as a full-suite pass.
 - No production deployment or live database migration has been performed.
+
+
+### Implementation slice D — MentalState persistence enters AmoState
+
+- Added a KV compatibility adapter for `MentalState`.
+- On first access, it prefers the canonical `AmoState` snapshot; if absent, it imports the old `mental_state` KV record into the aggregate without deleting or overwriting the legacy record.
+- Subsequent `MentalState` saves emit a canonical state event and persist through the existing `AmoState` store. The legacy KV is now a read-only migration source for this path.
+- The read model exposes a deliberately limited summary (emotion label/intensity/trend, inner axes, physiology and schema version); it does not expose the full raw state object to the dashboard.
+- Added adapter tests for one-time import, canonical writes, legacy preservation and snapshot visibility. CI's isolated state-contract command now includes these tests.
+
+Cutover boundary: this changes the persistence path only when the unified state engine is enabled. If that engine is disabled or unavailable, the existing DB-backed MentalState path remains as a compatibility fallback. The legacy record is intentionally retained pending later backup/parity verification.
