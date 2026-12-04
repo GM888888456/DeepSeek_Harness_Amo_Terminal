@@ -162,7 +162,7 @@ class DualVectorTest(unittest.TestCase):
         self.assertEqual(vector["intimacy"], 0.4)
         self.assertEqual(vector["libido"], 0.3)
         self.assertEqual(vector["reproduction"], 0.15)
-        self.assertEqual(state_from_heartflow({"joy": 70}), {})
+        self.assertEqual(state_from_heartflow({"joy": 70}, provided=()), {})
 
     def test_bad_numbers_do_not_corrupt_vector(self):
         vector = normalize_vector({
