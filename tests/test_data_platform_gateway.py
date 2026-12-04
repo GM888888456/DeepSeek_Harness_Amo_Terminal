@@ -116,6 +116,12 @@ class AmoDataGatewayTests(unittest.TestCase):
         self.assertEqual(query["entity_ids"], [group_id])
         self.assertEqual(query["visibility"], ["GROUP", "PUBLIC"])
 
+    def test_private_retrieval_rejects_group_visibility(self):
+        with self.assertRaisesRegex(ValueError, "requires an explicit group"):
+            asyncio.run(self.gateway.retrieve_context(
+                "群内约定", visibility=["GROUP", "PUBLIC"]
+            ))
+
     def test_group_retrieval_rejects_private_visibility(self):
         with self.assertRaisesRegex(ValueError, "cannot include private"):
             asyncio.run(self.gateway.retrieve_context(
