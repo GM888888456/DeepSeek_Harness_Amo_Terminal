@@ -32,8 +32,6 @@ def workday_segments(ctx, seg, overtime=False):
 
     2026-11-25（用户口径）：她把职业改成智慧幻方科技集团总裁，日程要跟着换。
     """
-    import time as _time
-
     home = ctx["home"]
     office = ctx.get("workplace") or "智慧幻方科技集团"
     late = bool((ctx.get("yesterday") or {}).get("late_night"))
@@ -43,10 +41,10 @@ def workday_segments(ctx, seg, overtime=False):
     car = ctx.get("car") or ""
 
     try:
-        dow = int(_time.strftime("%w"))
-    except Exception:
-        dow = 1
-    social = dow in (2, 4)          # 周二、周四晚上有应酬
+        from .schedule_policy import social_evening_today
+    except ImportError:
+        from schedule_policy import social_evening_today
+    social = social_evening_today(ctx)
 
     def drive(detail=""):
         return dict(transit="drive", vehicle=car, detail=detail) if has_car else \
