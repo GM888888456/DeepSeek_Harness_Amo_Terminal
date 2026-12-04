@@ -178,10 +178,21 @@ class MentalStateAdapterTest(unittest.TestCase):
         plugin = Plugin()
         plugin.db = db
         plugin.feelings = Heartflow(db)
+        class StateStub:
+            def __init__(self):
+                self.db = db
+                self.schedule = {}
+                self.schedule_ctx = {}
+                self.schedule_profile = {}
+            def _sanitize_schedule(self, value):
+                return value
+        plugin.state = StateStub()
         engine = StateEngine(AmoState(), clock=lambda: 1700000000.0)
         adapter = _bind_canonical_kv(plugin, engine)
         self.assertIs(plugin._amo_state_kv, adapter)
         self.assertIs(plugin.feelings.db, adapter)
+        self.assertIs(plugin.db, adapter)
+        self.assertIs(plugin.state.db, adapter)
         self.assertIs(adapter.engine, engine)
 
     def test_schedule_legacy_keys_import_and_write_to_aggregate(self):
