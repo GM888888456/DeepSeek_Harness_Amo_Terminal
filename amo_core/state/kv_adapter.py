@@ -38,11 +38,16 @@ class StateBackedKV:
             except Exception:
                 return legacy
         if isinstance(legacy, dict) and legacy.get("emotion"):
-            self.engine.emit(
-                "MENTAL_STATE_SNAPSHOT_IMPORTED",
-                data=legacy,
-                source="legacy_kv",
-            )
+            try:
+                self.engine.emit(
+                    "MENTAL_STATE_SNAPSHOT_IMPORTED",
+                    data=legacy,
+                    source="legacy_kv",
+                )
+            except Exception:
+                # 读迁移失败不阻断聊天：仍把旧快照交给 MentalState，
+                # 但 StateEngine 会保留 dirty，后续事件/退出时继续落盘。
+                pass
             return copy.deepcopy(legacy)
         return legacy
 
