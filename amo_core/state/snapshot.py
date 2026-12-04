@@ -11,6 +11,27 @@ from .domains import activity as activity_domain
 from .domains import conversation as conversation_domain
 
 
+def _mental_state_summary(data: dict) -> dict:
+    """只暴露当前状态摘要，不把旧库里的原始附加字段透传到 WebAPI。"""
+    if not isinstance(data, dict) or not data:
+        return {}
+    emotion = data.get("emotion") if isinstance(data.get("emotion"), dict) else {}
+    inner = data.get("inner") if isinstance(data.get("inner"), dict) else {}
+    physiology = data.get("physiology") if isinstance(data.get("physiology"), dict) else {}
+    return {
+        "state": str(emotion.get("state") or ""),
+        "intensity": round(float(emotion.get("intensity") or 0.0), 3),
+        "trend": int(emotion.get("trend") or 0),
+        "inner": dict(inner),
+        "physiology": {
+            key: round(float(physiology[key]), 3)
+            for key in ("energy", "fatigue", "hunger", "sleepiness", "pain")
+            if isinstance(physiology.get(key), (int, float))
+        },
+        "schema_version": int(data.get("schema_version") or data.get("version") or 0),
+    }
+
+
 def snapshot(state, *, umo="", now=None, bus=None) -> dict:
     now = float(now or time.time())
     conv = state.conversation
@@ -44,6 +65,9 @@ def snapshot(state, *, umo="", now=None, bus=None) -> dict:
         "emotion": {
             "mood": state.emotion.get("mood") or "",
             "inner": dict(state.emotion.get("inner") or {}),
+            "mental_state": _mental_state_summary(state.emotion.get("mental_state") or {}),
+            "mental_state_source": state.emotion.get("mental_state_source") or "",
+            "mental_state_at": round(float(state.emotion.get("mental_state_at") or 0.0), 3),
         },
         "soul": {
             "values": dict(state.get("soul") or {}),
