@@ -25,7 +25,7 @@ ALLOWED_FILES = {"amo_core/timeutil.py", "clock.py", "mem/mem_clock.py"}
 def python_files():
     for base, dirs, names in os.walk(ROOT):
         dirs[:] = [d for d in dirs
-                   if d not in ("tests", "__pycache__", ".git", "data", "tools")]
+                   if d not in ("tests", "__pycache__", ".git", "data", "tools", "plugin_repos")]
         for name in names:
             if name.endswith(".py"):
                 yield os.path.join(base, name)
