@@ -176,3 +176,14 @@ A phase is complete only with recorded evidence:
 ## Current execution boundary
 
 The current branch is isolated from `main`. This initial commit establishes the migration contract only. No production plugin, database, configuration, live service or legacy data has been deleted or modified.
+
+
+## Execution update — 2026-12-05
+
+The cognitive data repository has received and merged the first implementation slice:
+- migration `011_memory_revision_idempotency.sql` adds revision lineage and idempotency fields/indexes to `memory_items`;
+- `POST /v1/memories` now creates audited, GROWTH-only, append-only memory records and safely handles idempotent retries;
+- reuse of an idempotency key with a different payload is rejected;
+- the PostgreSQL 16 CI migration, compile and test job passed on merged commit `1e6bbc19d9a2068741b61ed1c15301b4001fd5a2`.
+
+This is a database/API source-code milestone only. Migration 011 has **not** been applied to the live database. Memory correction/supersession API, full provenance completion, retention/deletion semantics, backup/restore, and Terminal SDK integration remain open. The wider Terminal state/behavior/domain consolidation has not yet been implemented. No standalone plugin has been removed.
