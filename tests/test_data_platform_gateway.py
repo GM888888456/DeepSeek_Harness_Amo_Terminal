@@ -118,6 +118,8 @@ class AmoDataGatewayTests(unittest.TestCase):
         method, query = self.clients[0].calls[0]
         self.assertEqual(method, "retrieve")
         self.assertEqual(query["entity_ids"], [group_id])
+        self.assertEqual(query["scope_type"], "GROUP")
+        self.assertEqual(query["scope_entity_id"], group_id)
         self.assertEqual(query["visibility"], ["GROUP", "PUBLIC"])
 
     def test_private_retrieval_rejects_group_visibility(self):
