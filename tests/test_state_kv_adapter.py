@@ -14,6 +14,7 @@ if ROOT not in sys.path:
 
 from amo_core.state import AmoState, StateEngine, StateStore
 from amo_core.state.kv_adapter import StateBackedKV
+from amo_core.mental_state import MentalState
 
 
 class MemoryKV:
@@ -91,6 +92,23 @@ class MentalStateAdapterTest(unittest.TestCase):
         reloaded_engine = StateEngine(reloaded_store.load(), store=reloaded_store, clock=clock)
         reloaded_adapter = StateBackedKV(db, reloaded_engine)
         self.assertEqual(reloaded_adapter.kv_get("mental_state"), updated)
+
+    def test_mental_state_flush_persists_pending_changes(self):
+        db = MemoryKV()
+        clock = lambda: 1700000000.0
+        engine = StateEngine(AmoState(), clock=clock)
+        adapter = StateBackedKV(db, engine)
+        mental = MentalState(adapter, now=clock)
+        mental.data = {
+            "version": 3,
+            "schema_version": 3,
+            "emotion": {"state": "低落", "intensity": 0.61, "trend": -1},
+            "inner": {"pleasure": 0.28},
+        }
+        mental._dirty = True
+        self.assertTrue(mental.flush())
+        self.assertEqual(engine.state.emotion["mental_state"]["emotion"]["state"], "低落")
+        self.assertFalse(mental._dirty)
 
     def test_invalid_snapshot_is_not_written(self):
         db = MemoryKV()
