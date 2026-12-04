@@ -230,11 +230,14 @@ class MentalStateAdapterTest(unittest.TestCase):
         )
         self.assertTrue(engine.state.get("schedule_meta")["legacy_imported"])
 
-        updated = {"2026-12-05": [{"start": "10:00", "end": "11:00", "activity": "开会"}]}
+        updated = {
+            "2026-12-04": sql_days["2026-12-04"],
+            "2026-12-05": [{"start": "10:00", "end": "11:00", "activity": "开会"}],
+        }
         adapter.save_schedule("2026-12-05", updated["2026-12-05"])
         adapter.kv_set("schedule", updated)
         self.assertEqual(engine.state.schedule["days"], updated)
-        self.assertEqual(adapter.list_schedules(), updated | {"2026-12-04": sql_days["2026-12-04"]})
+        self.assertEqual(adapter.list_schedules(), updated)
         adapter.kv_set("schedule_full_2026-12-05", [{"hour": "10", "detail": "当日详情"}])
         self.assertEqual(adapter.kv_get("schedule_full_2026-12-05"), [{"hour": "10", "detail": "当日详情"}])
         adapter.kv_set("schedule_version", "unified-v1")
