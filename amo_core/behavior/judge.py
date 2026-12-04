@@ -241,14 +241,20 @@ def judge(state, opportunities, *, now=None, memory: BehaviorMemory | None = Non
     busy = conversation_domain.busy(state.conversation, now, window=window)
     status = busy.get("status") or transition.IDLE
 
-    max_tier = min((item.tier for item in items), default=99)
-    scored: list[Scored] = []
+    # 过期机会不能参与层级竞争，否则一条已失效的高优先级机会
+    # 会给仍有效的低优先级机会施加 conflict 惩罚。
+    active_items = []
     rejected: list[dict] = []
+    for item in items:
+        if item.expired(now):
+            rejected.append({"kind": item.kind, "why": "过期"})
+        else:
+            active_items.append(item)
 
-    for opp in items:
-        if opp.expired(now):
-            rejected.append({"kind": opp.kind, "why": "过期"})
-            continue
+    max_tier = min((item.tier for item in active_items), default=99)
+    scored: list[Scored] = []
+
+    for opp in active_items:
         # --- 硬边界 ---------------------------------------------------
         if asleep and priority.tier_of(opp.kind) < priority.TIER_REPLY:
             rejected.append({"kind": opp.kind, "why": "她睡着了"})
