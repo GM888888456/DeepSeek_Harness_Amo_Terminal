@@ -79,11 +79,15 @@ class AmoDataGatewayTests(unittest.TestCase):
                 "emotional_context": {"mood": "determined"},
             }),
         }
-        payload = self.gateway.memory_payload(entry, scope_type="group")
+        group_id = str(uuid4())
+        payload = self.gateway.memory_payload(
+            entry, scope_type="group", scope_entity_id=group_id
+        )
         self.assertEqual(payload["owner_entity_id"], self.owner)
         self.assertEqual(payload["participants"], [self.owner])
         self.assertEqual(payload["domain"], "persona")
         self.assertEqual(payload["visibility"], "GROUP")
+        self.assertEqual(payload["participants"], [self.owner, group_id])
         self.assertEqual(payload["verification"], "INFERRED")
         self.assertEqual(payload["event_precision"], "RANGE")
         self.assertEqual(payload["importance"], 88)
