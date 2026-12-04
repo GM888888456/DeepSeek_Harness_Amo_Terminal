@@ -134,8 +134,12 @@ def state_from_mental(snapshot):
             "低落": "sadness",
             "烦躁": "anger",
         }.get(dominant)
-        if emotion_axis:
-            raw[emotion_axis] = intensity
+        if dominant in ("平静", "愉悦", "兴奋", "低落", "烦躁", "紧张", "依恋", "疏离"):
+            # 离散主导状态是 MentalState 的当前情绪权威值；
+            # 清除其负责的三个互斥主导情绪，避免 Heartflow 旧值残留。
+            raw.update({"joy": 0.0, "sadness": 0.0, "anger": 0.0})
+            if emotion_axis:
+                raw[emotion_axis] = intensity
 
     affiliation = number(inner.get("affiliation"))
     attachment = number(inner.get("attachment"))
