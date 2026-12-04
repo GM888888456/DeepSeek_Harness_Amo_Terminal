@@ -233,6 +233,24 @@ class DualVectorTest(unittest.TestCase):
         self.assertEqual(vector["anger"], STATE_DEFAULTS["anger"])
         self.assertEqual(vector["fear"], STATE_DEFAULTS["fear"])
 
+    def test_invalid_vector_values_never_gain_provenance_or_verification(self):
+        engine = StateEngine(AmoState(), clock=lambda: 1700000000.0)
+        engine.update_soul(
+            {"morality": True},
+            source="persona",
+            evidence={"morality": {
+                "ref": "persona:morality", "method": "explicit", "confidence": 0.99,
+            }},
+        )
+        engine.update_state_vector({"fear": float("nan")}, source="mental_state")
+        soul = engine.info()["soul"]
+        state = engine.info()["state_vector"]
+        self.assertNotIn("morality", soul["provided"])
+        self.assertNotIn("morality", soul["verified"])
+        self.assertFalse(soul["has_data"])
+        self.assertNotIn("fear", state["provenance"])
+        self.assertFalse(state["has_data"])
+
     def test_soul_radar_requires_traceable_evidence_per_dimension(self):
         engine = StateEngine(AmoState(), clock=lambda: 1700000000.0)
         engine.update_soul(
