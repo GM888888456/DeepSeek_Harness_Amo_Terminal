@@ -223,8 +223,8 @@
     .theme-btn.active { color: var(--pink); border-color: var(--pink); }
     .status-shell { display: flex; flex-direction: column; }
     .status-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 6px; }
-    /* 2026-12-04：九维内在状态 + 群聊注意层 + 日程驱动，三张并排 */
-    .radar-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin-top: 8px; }
+    /* 双雷达：灵魂与当下状态并排，宽度随容器自适应 */
+    .radar-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 8px; }
     .radar-cell { min-width: 0; text-align: center; }
     .radar-cell canvas { width: 100%; height: auto; display: block; touch-action: manipulation; }
     .radar-cap { margin-top: 2px; font-size: 11px; letter-spacing: .02em; }
@@ -507,16 +507,12 @@
         </div>
         <div class="radar-grid">
           <div class="radar-cell">
-            <canvas id="radarInner" width="300" height="300"></canvas>
-            <div class="sub radar-cap" id="radarInnerCap">内在状态 · 九维</div>
+            <canvas id="radarSoul" width="300" height="300"></canvas>
+            <div class="sub radar-cap" id="radarSoulCap">灵魂 · 九维</div>
           </div>
           <div class="radar-cell">
-            <canvas id="radarAttention" width="300" height="300"></canvas>
-            <div class="sub radar-cap" id="radarAttentionCap">群聊注意层</div>
-          </div>
-          <div class="radar-cell">
-            <canvas id="radarSchedule" width="300" height="300"></canvas>
-            <div class="sub radar-cap" id="radarScheduleCap">日程驱动</div>
+            <canvas id="radarState" width="300" height="300"></canvas>
+            <div class="sub radar-cap" id="radarStateCap">当下状态 · 九维</div>
           </div>
         </div>
         <div class="sub" id="mentalLine" style="text-align:center;margin-top:4px">—</div>
@@ -1843,22 +1839,17 @@
       return [];
     }
 
-    /* 2026-12-04：旧的三张雷达（心相 / 七情 / 六欲）删掉，换成
-       ① 九维内在状态（唯一真源）② 群聊注意层 ③ 日程驱动（后两张并排） */
-    const INNER_AXES = [
-      ["pleasure", "愉悦"], ["arousal", "激活"], ["security", "安全"],
-      ["certainty", "确定"], ["autonomy", "自主"], ["agency", "掌控"],
-      ["affiliation", "亲密"], ["attachment", "依恋"], ["exploration", "探索"],
+    /* 双雷达统一契约：灵魂为相对稳定的人格基线，状态为当下驱动。 */
+    const SOUL_AXES = [
+      ["identity", "自我"], ["autonomy", "自主"], ["attachment", "依恋"],
+      ["empathy", "共情"], ["curiosity", "好奇"], ["responsibility", "责任"],
+      ["morality", "道德"], ["lawfulness", "律法"], ["sociality", "社会"],
     ];
-    const ATTENTION_AXES = [
-      ["attention", "关注"], ["window", "窗口"], ["thread", "线索"],
-      ["people", "参与"], ["warmth", "温度"], ["signal", "纯度"],
+    const STATE_AXES = [
+      ["joy", "愉悦"], ["anger", "愤怒"], ["sadness", "悲伤"],
+      ["fear", "恐惧"], ["energy", "精力"], ["fatigue", "疲劳"],
+      ["intimacy", "亲密"], ["libido", "性欲"], ["reproduction", "繁衍"],
     ];
-    const DRIVE_AXES = [
-      ["photo", "拍照"], ["chat", "聊天"], ["social", "说说"],
-      ["quiet", "安静"], ["energy", "精力"], ["density", "密度"],
-    ];
-    const ATTENTION_CN = { ATTENTIVE: "在听", RECENT: "刚参与", DORMANT: "潜水" };
 
     function labelsOf(defs) {
       const labels = {};
@@ -1875,7 +1866,7 @@
       return best > 0 ? name : "";
     }
 
-    /* 单张雷达：宽度跟着格子走，手机上自动缩，不再写死 230 */
+    /* 单张雷达：宽度跟着格子走，手机上自动缩 */
     function drawRadar(canvasId, keys, labels, values) {
       const canvas = document.getElementById(canvasId);
       if (!canvas) return;
@@ -1912,7 +1903,8 @@
       const points = [];
       keys.forEach((key, i) => {
         const angle = -Math.PI / 2 + step * i;
-        const value = Math.max(0, Math.min(100, Number(values[key] || 0)));
+        const raw = Number((values || {})[key] || 0);
+        const value = Math.max(0, Math.min(100, Math.round(raw <= 1 ? raw * 100 : raw)));
         const r = radius * value / 100;
         points.push([cx + Math.cos(angle) * r, cy + Math.sin(angle) * r]);
         ctx.beginPath();
@@ -1941,25 +1933,16 @@
       });
     }
 
-    /* 每个轴都是 0~1，缺数据就画 0（不编假数据） */
     function drawAxes(canvasId, defs, source) {
-      const labels = labelsOf(defs);
-      const keys = defs.map((item) => item[0]);
-      const values = {};
-      keys.forEach((key) => {
-        const raw = Number((source || {})[key] || 0);
-        values[key] = Math.max(0, Math.min(100, Math.round(raw <= 1 ? raw * 100 : raw)));
-      });
-      drawRadar(canvasId, keys, labels, values);
+      drawRadar(canvasId, defs.map((item) => item[0]), labelsOf(defs), source || {});
     }
 
     function drawRadarNow() {
-      const mental = (lastData && lastData.mental) || {};
-      const attention = (lastData && lastData.attention) || {};
-      const drive = (lastData && lastData.schedule_drive) || {};
-      drawAxes("radarInner", INNER_AXES, mental.inner || {});
-      drawAxes("radarAttention", ATTENTION_AXES, attention.axes || {});
-      drawAxes("radarSchedule", DRIVE_AXES, drive);
+      const unified = (lastData && lastData.unified_state) || {};
+      const soul = unified.soul || {};
+      const state = unified.state_vector || {};
+      drawAxes("radarSoul", SOUL_AXES, soul.values || {});
+      drawAxes("radarState", STATE_AXES, state.values || {});
     }
 
     function renderHero() {
@@ -1973,25 +1956,18 @@
         const value = Number(scores[emotionState]);
         score.textContent = Number.isFinite(value) ? String(Math.round(value * 100)) : "--";
       }
-      const inner = mental.inner || {};
-      const capInner = document.getElementById("radarInnerCap");
-      if (capInner) {
-        const top = topOf(labelsOf(INNER_AXES), inner);
-        capInner.textContent = "内在状态 · " + (emotionState || "—") + (top ? " · " + top : "");
+      const unified = (lastData && lastData.unified_state) || {};
+      const soul = (unified.soul && unified.soul.values) || {};
+      const stateVector = (unified.state_vector && unified.state_vector.values) || {};
+      const soulCap = document.getElementById("radarSoulCap");
+      if (soulCap) {
+        const top = topOf(labelsOf(SOUL_AXES), soul);
+        soulCap.textContent = "灵魂 · " + (top ? "主导 " + top : "待校准");
       }
-      const attention = (lastData && lastData.attention) || {};
-      const capAttention = document.getElementById("radarAttentionCap");
-      if (capAttention) {
-        const room = String(attention.room || "");
-        const state = ATTENTION_CN[String(attention.state || "")] || "";
-        capAttention.textContent = "群聊注意层 · "
-          + (room ? room + (state ? " · " + state : "") : "没有群在听");
-      }
-      const drive = (lastData && lastData.schedule_drive) || {};
-      const capSchedule = document.getElementById("radarScheduleCap");
-      if (capSchedule) {
-        const scene = String(drive.scene || "");
-        capSchedule.textContent = "日程驱动 · " + (scene ? scene.slice(0, 8) : "—");
+      const stateCap = document.getElementById("radarStateCap");
+      if (stateCap) {
+        const top = topOf(labelsOf(STATE_AXES), stateVector);
+        stateCap.textContent = "当下状态 · " + (top ? "主导 " + top : "等待状态数据");
       }
     }
 
