@@ -316,6 +316,19 @@ class DualVectorTest(unittest.TestCase):
         self.assertEqual(radar["joy"], 0.73)
         self.assertEqual(radar["fear"], 0.0)
 
+    def test_legacy_initialized_flag_without_dimension_provenance_is_not_trusted(self):
+        state = AmoState({
+            "soul_meta": {"initialized": True},
+            "state_meta": {"initialized": True},
+        })
+        snap = StateEngine(state, clock=lambda: 1700000000.0).info()
+        self.assertFalse(snap["soul"]["initialized"])
+        self.assertFalse(snap["soul"]["has_data"])
+        self.assertFalse(snap["state_vector"]["initialized"])
+        self.assertFalse(snap["state_vector"]["has_data"])
+        self.assertEqual(snap["soul"]["values"], {})
+        self.assertEqual(snap["state_vector"]["values"], {})
+
     def test_snapshot_exposes_two_radar_payloads(self):
         engine = StateEngine(AmoState(), clock=lambda: 1700000000.0)
         snap = engine.info()
