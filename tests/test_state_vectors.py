@@ -74,9 +74,9 @@ class DualVectorTest(unittest.TestCase):
         })
         self.assertEqual(vector["sadness"], 0.73)
         # 高愉悦/低安全/高压力本身不能推断喜悦、恐惧或愤怒。
-        self.assertNotIn("joy", vector)
+        self.assertEqual(vector["joy"], 0.0)
         self.assertNotIn("fear", vector)
-        self.assertNotIn("anger", vector)
+        self.assertEqual(vector["anger"], 0.0)
         self.assertEqual(vector["energy"], 0.31)
         self.assertEqual(vector["fatigue"], 0.77)
         self.assertEqual(vector["intimacy"], 0.72)
@@ -86,11 +86,11 @@ class DualVectorTest(unittest.TestCase):
     def test_mental_state_maps_only_matching_emotion_labels(self):
         self.assertEqual(
             state_from_mental({"emotion": {"state": "愉悦", "intensity": 0.66}}),
-            {"joy": 0.66},
+            {"joy": 0.66, "sadness": 0.0, "anger": 0.0},
         )
         self.assertEqual(
             state_from_mental({"emotion": {"state": "烦躁", "intensity": 0.81}}),
-            {"anger": 0.81},
+            {"joy": 0.0, "sadness": 0.0, "anger": 0.81},
         )
         self.assertEqual(
             state_from_mental({"emotion": {"state": "紧张", "intensity": 0.70}}),
