@@ -15,6 +15,7 @@ if ROOT not in sys.path:
 from amo_core.state import AmoState, StateEngine, StateStore
 from amo_core.state.kv_adapter import StateBackedKV
 from amo_core.mental_state import MentalState
+from heartflow import Desire, DIMENSIONS, Heartflow, HeartflowEvent
 
 
 class MemoryKV:
@@ -131,6 +132,43 @@ class MentalStateAdapterTest(unittest.TestCase):
         mental._dirty = True
         self.assertFalse(mental.flush())
         self.assertTrue(mental._dirty)
+
+    def test_heartflow_legacy_snapshot_moves_to_aggregate_and_stays_there(self):
+        legacy = {
+            dim.value: 30.0 for dim in DIMENSIONS
+            if dim not in (Desire.LIBIDO, Desire.REPRODUCTION)
+        }
+        db = MemoryKV({"heartflow": legacy})
+        clock = lambda: 1700000000.0
+        state_store = StateStore(db.kv_get, db.kv_set, clock=clock, interval=0)
+        engine = StateEngine(state_store.load(), store=state_store, clock=clock)
+        adapter = StateBackedKV(db, engine)
+        flow = Heartflow(adapter, clock=clock)
+
+        loaded = flow.load()
+        self.assertEqual(loaded, {**legacy, "desire_libido": 30.0, "desire_reproduction": 30.0})
+        self.assertNotIn("desire_libido", flow.provided_dimensions())
+        self.assertNotIn("desire_reproduction", flow.provided_dimensions())
+        self.assertEqual(engine.state.emotion["heartflow"]["values"], loaded)
+
+        flow.apply(HeartflowEvent.CHAT_TEASE)
+        self.assertIn("desire_libido", flow.provided_dimensions())
+        self.assertNotIn("desire_reproduction", flow.provided_dimensions())
+        self.assertEqual(db.data["heartflow"], legacy)
+        self.assertGreater(
+            engine.state.emotion["heartflow"]["values"]["desire_libido"], 30.0
+        )
+        self.assertIn(
+            "desire_libido",
+            engine.state.emotion["heartflow"]["provenance"]["provided"],
+        )
+
+        engine.save(force=True)
+        reloaded_store = StateStore(db.kv_get, db.kv_set, clock=clock, interval=0)
+        reloaded_engine = StateEngine(reloaded_store.load(), store=reloaded_store, clock=clock)
+        reloaded_flow = Heartflow(StateBackedKV(db, reloaded_engine), clock=clock)
+        self.assertEqual(reloaded_flow.values(), flow.values())
+        self.assertIn("desire_libido", reloaded_flow.provided_dimensions())
 
     def test_invalid_snapshot_is_not_written(self):
         db = MemoryKV()
