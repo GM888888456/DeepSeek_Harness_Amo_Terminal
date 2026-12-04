@@ -183,10 +183,14 @@ def reduce(state, event, *, clock=None) -> list[E.Event]:
             for key in patch:
                 if key in SOUL_DEFAULTS:
                     provenance[key] = {"source": source, "updated_at": now}
+        complete = set(SOUL_DEFAULTS).issubset(provided)
         meta.update({
             "provided": sorted(provided),
             "provenance": provenance,
-            "initialized": set(SOUL_DEFAULTS).issubset(provided),
+            "initialized": complete,
+            "has_data": bool(provided),
+            "complete": complete,
+            "coverage": len(provided),
             "source": source,
             "updated_at": now,
         })
