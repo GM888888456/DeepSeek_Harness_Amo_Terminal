@@ -227,6 +227,20 @@ class DualVectorTest(unittest.TestCase):
         self.assertEqual(vector["anger"], STATE_DEFAULTS["anger"])
         self.assertEqual(vector["fear"], STATE_DEFAULTS["fear"])
 
+    def test_partial_state_vector_is_visible_without_faking_missing_axes(self):
+        engine = StateEngine(AmoState(), clock=lambda: 1700000000.0)
+        engine.update_state_vector({"joy": 0.73}, source="mental_state")
+        snap = engine.info()
+        state = snap["state_vector"]
+        self.assertTrue(state["has_data"])
+        self.assertFalse(state["initialized"])
+        self.assertFalse(state["complete"])
+        self.assertEqual(state["coverage"], 1)
+        self.assertEqual(state["values"], {"joy": 0.73})
+        radar = {item["key"]: item["value"] for item in state["radar"]}
+        self.assertEqual(radar["joy"], 0.73)
+        self.assertEqual(radar["fear"], 0.0)
+
     def test_snapshot_exposes_two_radar_payloads(self):
         engine = StateEngine(AmoState(), clock=lambda: 1700000000.0)
         snap = engine.info()
