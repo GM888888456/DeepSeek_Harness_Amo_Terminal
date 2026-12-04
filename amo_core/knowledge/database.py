@@ -254,6 +254,10 @@ class KnowledgeDB:
             return False
         return bool(row and int(row[0]) == 1)
 
+    def foreign_key_check(self) -> list:
+        """返回所有外键孤儿记录；PRAGMA integrity_check 不包含此项。"""
+        return [tuple(row) for row in self.fetchall("PRAGMA foreign_key_check")]
+
     def file_size(self) -> int:
         try:
             return int(os.path.getsize(self.path))
