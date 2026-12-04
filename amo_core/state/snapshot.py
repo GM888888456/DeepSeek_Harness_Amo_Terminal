@@ -83,10 +83,22 @@ def snapshot(state, *, umo="", now=None, bus=None) -> dict:
             "mental_state_at": round(float(state.emotion.get("mental_state_at") or 0.0), 3),
         },
         "soul": {
-            "values": dict(state.get("soul") or {}),
+            "values": {
+                key: value for key, value in (state.get("soul") or {}).items()
+                if key in set((state.get("soul_meta") or {}).get("provided") or ())
+            },
             "initialized": bool((state.get("soul_meta") or {}).get("initialized")),
+            "has_data": bool((state.get("soul_meta") or {}).get("has_data")
+                             or (state.get("soul_meta") or {}).get("provided")),
+            "complete": bool((state.get("soul_meta") or {}).get("complete")
+                             or (state.get("soul_meta") or {}).get("initialized")),
+            "coverage": len((state.get("soul_meta") or {}).get("provided") or ()),
+            "dimension_count": len(SOUL_DIMENSIONS),
             "provenance": dict((state.get("soul_meta") or {}).get("provenance") or {}),
-            "radar": radar_items(state.get("soul"), SOUL_DIMENSIONS),
+            "radar": radar_items({
+                key: value for key, value in (state.get("soul") or {}).items()
+                if key in set((state.get("soul_meta") or {}).get("provided") or ())
+            }, SOUL_DIMENSIONS),
         },
         "state_vector": {
             "values": {
