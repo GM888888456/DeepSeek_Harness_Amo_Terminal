@@ -42,7 +42,7 @@ def default_state(now: float = 0.0) -> dict:
             "source": "schedule", "at": 0.0,
         },
         "conversation": {"rooms": {}, "last_umo": "", "session": 0},
-        "emotion": {"inner": {}, "mood": "", "mental_state": {}, "at": 0.0},
+        "emotion": {"inner": {}, "mood": "", "mental_state": {}, "heartflow": {"values": {}, "provenance": {}}, "at": 0.0},
         "soul": dict(SOUL_DEFAULTS),
         "state_vector": dict(STATE_DEFAULTS),
         "soul_meta": {"initialized": False, "provided": [], "provenance": {}, "source": "", "updated_at": 0.0},
