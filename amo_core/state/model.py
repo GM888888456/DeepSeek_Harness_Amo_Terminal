@@ -42,6 +42,8 @@ def default_state(now: float = 0.0) -> dict:
             "source": "schedule", "at": 0.0,
         },
         "conversation": {"rooms": {}, "last_umo": "", "session": 0},
+        "schedule": {"days": {}, "context": {}, "profile": {}, "updated_at": 0.0},
+        "schedule_meta": {"legacy_imported": False, "source": "", "updated_at": 0.0},
         "emotion": {"inner": {}, "mood": "", "mental_state": {}, "heartflow": {"values": {}, "provenance": {}}, "at": 0.0},
         "soul": dict(SOUL_DEFAULTS),
         "state_vector": dict(STATE_DEFAULTS),
@@ -111,6 +113,10 @@ class AmoState:
     @property
     def conversation(self) -> dict:
         return self.data["conversation"]
+
+    @property
+    def schedule(self) -> dict:
+        return self.data["schedule"]
 
     @property
     def emotion(self) -> dict:
