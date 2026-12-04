@@ -7,12 +7,13 @@ import os
 import sys
 import unittest
 
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
 from amo_core.state import AmoState, StateEngine
-from heartflow import Desire, DIMENSIONS, EVENT_DELTAS, HeartflowEvent
+from heartflow import Desire, DIMENSIONS, EVENT_DELTAS, Heartflow, HeartflowEvent
 from amo_core.state.vectors import (
     SOUL_DIMENSIONS, STATE_DIMENSIONS, normalize_vector,
     SOUL_DEFAULTS, STATE_DEFAULTS, state_from_heartflow,
@@ -67,6 +68,45 @@ class DualVectorTest(unittest.TestCase):
         self.assertGreater(
             EVENT_DELTAS[HeartflowEvent.PHYSIOLOGY_HORMONAL_SHIFT][Desire.REPRODUCTION], 0
         )
+
+    def test_heartflow_mapping_is_partial_when_new_drives_have_no_provenance(self):
+        raw = {
+            "joy": 70, "anger": 10, "sadness": 20, "fear": 5,
+            "energy": 80, "desire_body": 40,
+            "desire_libido": 30, "desire_reproduction": 15,
+        }
+        legacy_provided = {
+            "joy", "anger", "sadness", "fear", "energy", "desire_body",
+        }
+        vector = state_from_heartflow(raw, provided=legacy_provided)
+        self.assertEqual(set(vector), {
+            "joy", "anger", "sadness", "fear", "energy", "fatigue", "intimacy",
+        })
+        self.assertNotIn("libido", vector)
+        self.assertNotIn("reproduction", vector)
+
+    def test_heartflow_old_database_does_not_claim_new_dimensions(self):
+        class MemoryKV:
+            def __init__(self):
+                self.data = {"heartflow": {
+                    dim.value: 30.0 for dim in DIMENSIONS
+                    if dim not in (Desire.LIBIDO, Desire.REPRODUCTION)
+                }}
+            def kv_get(self, key, default=None):
+                return self.data.get(key, default)
+            def kv_set(self, key, value):
+                self.data[key] = value
+
+        db = MemoryKV()
+        flow = Heartflow(db)
+        flow.load()
+        self.assertNotIn("desire_libido", flow.provided_dimensions())
+        self.assertNotIn("desire_reproduction", flow.provided_dimensions())
+        flow.apply(HeartflowEvent.CHAT_TEASE)
+        self.assertIn("desire_libido", flow.provided_dimensions())
+        self.assertNotIn("desire_reproduction", flow.provided_dimensions())
+        flow.apply(HeartflowEvent.PHYSIOLOGY_HORMONAL_SHIFT)
+        self.assertIn("desire_reproduction", flow.provided_dimensions())
 
     def test_heartflow_mapping_requires_explicit_libido_and_reproduction(self):
         raw = {
