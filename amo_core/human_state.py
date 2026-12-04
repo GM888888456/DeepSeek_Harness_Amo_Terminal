@@ -247,7 +247,7 @@ class HumanState:
     # 这里只做接线，不改变旧数据，出问题最多是面板少一条，聊天不受影响。
 
     def mental(self):
-        """取心相状态机实例（懒加载，落库走 amo_db 的 kv）。"""
+        """懒加载心相；统一状态启用时持久化到 AmoState，否则兼容旧 KV。"""
         ms = getattr(self, "_mental", None)
         if ms is not None:
             return ms
