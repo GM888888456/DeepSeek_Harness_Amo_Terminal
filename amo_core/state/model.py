@@ -23,7 +23,7 @@ import copy
 
 from .vectors import SOUL_DEFAULTS, STATE_DEFAULTS
 
-SCHEMA = 1
+SCHEMA = 2
 
 WORLD_FIELDS = (
     "date", "time", "weekday", "weather", "place", "zone",
@@ -83,7 +83,12 @@ class AmoState:
     """
 
     def __init__(self, data=None, *, now: float = 0.0):
-        self.data = _merge(default_state(now), data or {})
+        incoming = data if isinstance(data, dict) else {}
+        self.data = _merge(default_state(now), incoming)
+        try:
+            self.data["schema"] = max(SCHEMA, int(incoming.get("schema") or 0))
+        except (TypeError, ValueError):
+            self.data["schema"] = SCHEMA
 
     # --- 基本读写 ---------------------------------------------------------
     def __getitem__(self, key):
