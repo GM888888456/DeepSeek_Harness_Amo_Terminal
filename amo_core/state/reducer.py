@@ -179,18 +179,46 @@ def reduce(state, event, *, clock=None) -> list[E.Event]:
             provided.update(key for key in patch if key in SOUL_DEFAULTS)
         source = str(event.get("source") or "runtime")
         provenance = dict(meta.get("provenance") or {})
-        if isinstance(patch, dict):
-            for key in patch:
-                if key in SOUL_DEFAULTS:
-                    provenance[key] = {"source": source, "updated_at": now}
-        complete = set(SOUL_DEFAULTS).issubset(provided)
+        evidence = event.get("evidence") if isinstance(event.get("evidence"), dict) else {}
+        verified = set(meta.get("verified") or ())
+        import math
+        for key in (patch if isinstance(patch, dict) else ()):
+            if key not in SOUL_DEFAULTS:
+                continue
+            record = evidence.get(key)
+            if not isinstance(record, dict):
+                verified.discard(key)
+                provenance[key] = {"source": source, "updated_at": now}
+                continue
+            evidence_ref = str(record.get("ref") or "").strip()
+            method = str(record.get("method") or "").strip()
+            confidence = record.get("confidence")
+            valid_confidence = (
+                not isinstance(confidence, bool)
+                and isinstance(confidence, (int, float))
+                and math.isfinite(float(confidence))
+                and 0.0 <= float(confidence) <= 1.0
+            )
+            if evidence_ref and method in {"explicit", "user_confirmed", "observed", "derived"} and valid_confidence and float(confidence) >= 0.6:
+                verified.add(key)
+                provenance[key] = {
+                    "source": source, "updated_at": now,
+                    "evidence_ref": evidence_ref,
+                    "method": method,
+                    "confidence": round(float(confidence), 4),
+                }
+            else:
+                verified.discard(key)
+                provenance[key] = {"source": source, "updated_at": now}
+        complete = set(SOUL_DEFAULTS).issubset(verified)
         meta.update({
             "provided": sorted(provided),
+            "verified": sorted(verified),
             "provenance": provenance,
             "initialized": complete,
-            "has_data": bool(provided),
+            "has_data": bool(verified),
             "complete": complete,
-            "coverage": len(provided),
+            "coverage": len(verified),
             "source": source,
             "updated_at": now,
         })
