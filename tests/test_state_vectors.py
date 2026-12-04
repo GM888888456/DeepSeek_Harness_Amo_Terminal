@@ -94,7 +94,7 @@ class DualVectorTest(unittest.TestCase):
         )
         self.assertEqual(
             state_from_mental({"emotion": {"state": "紧张", "intensity": 0.70}}),
-            {},
+            {"joy": 0.0, "sadness": 0.0, "anger": 0.0},
         )
         # 无效强度不能污染向量。
         self.assertEqual(
