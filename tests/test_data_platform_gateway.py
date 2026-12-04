@@ -84,7 +84,7 @@ class AmoDataGatewayTests(unittest.TestCase):
             entry, scope_type="group", scope_entity_id=group_id
         )
         self.assertEqual(payload["owner_entity_id"], self.owner)
-        self.assertEqual(payload["participants"], [self.owner])
+        self.assertEqual(payload["participants"], [self.owner, group_id])
         self.assertEqual(payload["domain"], "persona")
         self.assertEqual(payload["visibility"], "GROUP")
         self.assertEqual(payload["participants"], [self.owner, group_id])
