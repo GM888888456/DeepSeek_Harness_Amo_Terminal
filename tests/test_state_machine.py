@@ -171,6 +171,16 @@ class StoreTest(unittest.TestCase):
         self.assertEqual(loaded.world["place"], "")
         self.assertEqual(loaded.get("schema"), 2)
 
+    def test_schema_upgrade_preserves_unknown_fields_and_adds_schedule_domain(self):
+        state = AmoState({
+            "schema": 1,
+            "legacy_extension": {"keep": True},
+        })
+        self.assertEqual(state.get("schema"), 2)
+        self.assertEqual(state.get("legacy_extension"), {"keep": True})
+        self.assertEqual(state.schedule["days"], {})
+        self.assertFalse(state.get("schedule_meta")["legacy_imported"])
+
     def test_unchanged_state_is_not_rewritten(self):
         kv = _KV()
         store = StateStore(kv.get, kv.set, clock=lambda: T0, interval=0)
