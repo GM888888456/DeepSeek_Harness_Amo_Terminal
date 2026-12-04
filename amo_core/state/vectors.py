@@ -63,34 +63,36 @@ def merge_vector(current, patch, defaults):
     return normalize_vector(merged, defaults)
 
 
-def state_from_heartflow(values):
+def state_from_heartflow(values, provided=None):
     """将 Heartflow 的 0..100 生理/情绪/欲望快照映射为规范状态向量。
 
     libido 与 reproduction 必须由 Heartflow 明确提供；不从亲密需求臆测性欲或繁衍欲。
     """
     source = values if isinstance(values, dict) else {}
-    required = (
-        "joy", "anger", "sadness", "fear", "energy", "desire_body",
-        "desire_libido", "desire_reproduction",
-    )
-    if any(key not in source for key in required):
-        return {}
+    supplied = set(source) if provided is None else set(provided or ())
+    mapping = {
+        "joy": ("joy", 100.0),
+        "anger": ("anger", 100.0),
+        "sadness": ("sadness", 100.0),
+        "fear": ("fear", 100.0),
+        "intimacy": ("desire_body", 100.0),
+        "libido": ("desire_libido", 100.0),
+        "reproduction": ("desire_reproduction", 100.0),
+    }
+    raw = {}
     try:
-        energy = float(source["energy"])
-        raw = {
-            "joy": float(source["joy"]) / 100.0,
-            "anger": float(source["anger"]) / 100.0,
-            "sadness": float(source["sadness"]) / 100.0,
-            "fear": float(source["fear"]) / 100.0,
-            "energy": energy / 100.0,
-            "fatigue": 1.0 - energy / 100.0,
-            "intimacy": float(source["desire_body"]) / 100.0,
-            "libido": float(source["desire_libido"]) / 100.0,
-            "reproduction": float(source["desire_reproduction"]) / 100.0,
-        }
+        for target, (origin, divisor) in mapping.items():
+            if origin in supplied and origin in source:
+                raw[target] = float(source[origin]) / divisor
+        if "energy" in supplied and "energy" in source:
+            energy = float(source["energy"]) / 100.0
+            raw["energy"] = energy
+            raw["fatigue"] = 1.0 - energy
     except (TypeError, ValueError):
         return {}
-    return normalize_vector(raw, STATE_DEFAULTS)
+    # 只返回有真实来源的维度；StateEngine 会合并局部更新并累计覆盖率。
+    defaults = {key: STATE_DEFAULTS[key] for key in raw}
+    return normalize_vector(raw, defaults) if raw else {}
 
 
 def radar_items(values, dimensions):
