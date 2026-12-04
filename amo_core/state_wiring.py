@@ -180,7 +180,8 @@ def _sync_heartflow_vector(plugin, engine=None) -> None:
     try:
         feelings = getattr(plugin, "feelings", None)
         values = feelings.values() if feelings is not None else {}
-        vector = state_from_heartflow(values)
+        provided = feelings.provided_dimensions() if feelings is not None else ()
+        vector = state_from_heartflow(values, provided=provided)
         if vector:
             engine.update_state_vector(vector, source="heartflow")
     except Exception as exc:
