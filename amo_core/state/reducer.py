@@ -190,22 +190,27 @@ def reduce(state, event, *, clock=None) -> list[E.Event]:
                 verified.discard(key)
                 provenance[key] = {"source": source, "updated_at": now}
                 continue
-            evidence_ref = str(record.get("ref") or "").strip()
+            evidence_ref = str(record.get("ref") or "").strip()[:256]
             method = str(record.get("method") or "").strip()
             confidence = record.get("confidence")
+            try:
+                confidence_value = float(confidence)
+            except (TypeError, ValueError, OverflowError):
+                confidence_value = None
             valid_confidence = (
                 not isinstance(confidence, bool)
                 and isinstance(confidence, (int, float))
-                and math.isfinite(float(confidence))
-                and 0.0 <= float(confidence) <= 1.0
+                and confidence_value is not None
+                and math.isfinite(confidence_value)
+                and 0.0 <= confidence_value <= 1.0
             )
-            if evidence_ref and method in {"explicit", "user_confirmed", "observed", "derived"} and valid_confidence and float(confidence) >= 0.6:
+            if evidence_ref and method in {"explicit", "user_confirmed", "observed", "derived"} and valid_confidence and confidence_value >= 0.6:
                 verified.add(key)
                 provenance[key] = {
                     "source": source, "updated_at": now,
                     "evidence_ref": evidence_ref,
                     "method": method,
-                    "confidence": round(float(confidence), 4),
+                    "confidence": round(confidence_value, 4),
                 }
             else:
                 verified.discard(key)
