@@ -243,3 +243,10 @@ The canonical state aggregate now records provenance for every calibrated soul/s
 - Read-only snapshots expose per-axis provenance to the dashboard/API without exposing raw chat text.
 
 This is the audit trail required before merging multiple legacy producers. It lets us identify which subsystem supplied each value and prevents an adapter from silently overwriting unrelated dimensions.
+
+
+Validation update for implementation slices B/C:
+
+- GitHub Actions run `47429158562` executed the isolated state contract suite: **39 passed**.
+- The subsequent repository-wide test collection still stops on 11 existing modules that import the host-only `astrbot` package; the workflow installs only `requirements-dev.txt` (pytest/pyflakes). This is an environment setup gap and is not counted as a full-suite pass.
+- No production deployment or live database migration has been performed.
