@@ -86,7 +86,7 @@ def test_definition_sentence_of_16_chars_is_knowledge():
 
 
 # ---------------------------------------------------------------------------
-# 面板：三张雷达并排
+# 面板：灵魂 / 当下状态双雷达并排
 # ---------------------------------------------------------------------------
 def test_two_radars_share_one_responsive_grid():
     html = open(os.path.join(ROOT, "views", "dashboard", "index.html"), encoding="utf-8").read()
