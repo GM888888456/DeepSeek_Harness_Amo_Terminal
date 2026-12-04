@@ -895,6 +895,22 @@ class AmoDB:
             self.conn.execute("DELETE FROM schedule WHERE day < ?", (cutoff,))
             self.conn.commit()
 
+    def list_schedules(self):
+        """返回日程表中的全部日期快照，用于旧 SQL 日程表的一次性迁移。"""
+        with self.lock:
+            rows = self.conn.execute(
+                "SELECT day, items FROM schedule ORDER BY day"
+            ).fetchall()
+        out = {}
+        for row in rows:
+            try:
+                items = json.loads(row["items"])
+            except Exception:
+                continue
+            if isinstance(items, list):
+                out[str(row["day"])] = items
+        return out
+
     def get_schedule(self, day):
         with self.lock:
             row = self.conn.execute("SELECT items FROM schedule WHERE day=?", (str(day),)).fetchone()
