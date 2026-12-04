@@ -97,19 +97,21 @@ def state_from_heartflow(values, provided=None):
 
 
 def state_from_mental(snapshot):
-    """将 MentalState 的 inner/physiology 投影为当下状态向量的情绪与生理子集。
+    """将 MentalState 的明确情绪状态、生理和亲密状态投影到当下向量。
 
-    MentalState 是情绪、生理和亲密状态的优先来源；性欲/繁衍欲望不在
-    MentalState 的九维定义中，必须由 Heartflow 的显式驱动数据提供。
+    九维 inner 中的愉悦/安全/依恋是基础心理轴，不等同于喜悦/恐惧/亲密欲望。
+    因此情绪标签只投影其明确表达的主导情绪；MentalState 没有独立恐惧维度，
+    不得用「低安全感」伪造恐惧。性欲/繁衍欲望仍由 Heartflow 显式提供。
     """
+    import math
+
     source = snapshot if isinstance(snapshot, dict) else {}
     inner = source.get("inner") if isinstance(source.get("inner"), dict) else {}
     physiology = source.get("physiology") if isinstance(source.get("physiology"), dict) else {}
-    axes = source.get("axes") if isinstance(source.get("axes"), dict) else {}
+    emotion = source.get("emotion") if isinstance(source.get("emotion"), dict) else {}
     raw = {}
 
     def number(value):
-        import math
         if isinstance(value, bool) or not isinstance(value, (int, float)):
             return None
         parsed = float(value)
@@ -120,16 +122,23 @@ def state_from_mental(snapshot):
         if parsed is not None:
             raw[target] = parsed
 
-    pleasure = number(inner.get("pleasure"))
-    security = number(inner.get("security"))
+    # 只根据离散情绪标签映射情绪强度，避免把低愉悦误判为悲伤、
+    # 把压力误判为愤怒，或把低安全感误判为恐惧。
+    intensity = number(emotion.get("intensity"))
+    if intensity is not None:
+        intensity = min(1.0, max(0.0, intensity))
+        dominant = emotion.get("state")
+        emotion_axis = {
+            "愉悦": "joy",
+            "兴奋": "joy",
+            "低落": "sadness",
+            "烦躁": "anger",
+        }.get(dominant)
+        if emotion_axis:
+            raw[emotion_axis] = intensity
+
     affiliation = number(inner.get("affiliation"))
     attachment = number(inner.get("attachment"))
-    put("joy", pleasure)
-    put("anger", axes.get("stress"))
-    if pleasure is not None:
-        raw["sadness"] = 1.0 - pleasure
-    if security is not None:
-        raw["fear"] = 1.0 - security
     put("energy", physiology.get("energy"))
     put("fatigue", physiology.get("fatigue"))
     intimacy_values = [value for value in (affiliation, attachment) if value is not None]
