@@ -107,7 +107,7 @@ class AmoDataGateway:
                 return {}
         return {}
 
-    def memory_payload(self, entry: dict, *, scope_type: str = "private",
+    def memory_payload(self, entry: dict, *, scope_type: str = "",
                        source_ref: str = "") -> dict[str, Any]:
         """Map a local AKC row to the platform's append-only MemoryCreateRequest."""
         row = dict(entry or {})
@@ -136,7 +136,8 @@ class AmoDataGateway:
         else:
             verification = "UNCONFIRMED"
 
-        visibility = "GROUP" if str(scope_type or row.get("scope_type") or "").lower() == "group" else "PRIVATE"
+        effective_scope = str(scope_type or row.get("scope_type") or "private").lower()
+        visibility = "GROUP" if effective_scope == "group" else "PRIVATE"
         event_start = self._aware_datetime(meta.get("event_start"))
         event_end = self._aware_datetime(meta.get("event_end"))
         precision = str(meta.get("event_precision") or "").upper()
@@ -239,7 +240,7 @@ class AmoDataGateway:
         async with self._client() as client:
             return await client.retrieve_context(**payload)
 
-    async def create_memory(self, entry: dict, *, scope_type: str = "private",
+    async def create_memory(self, entry: dict, *, scope_type: str = "",
                             source_ref: str = "") -> dict[str, Any]:
         if not self.enabled:
             raise RuntimeError(self.config_error or "Amo data gateway is not configured")
