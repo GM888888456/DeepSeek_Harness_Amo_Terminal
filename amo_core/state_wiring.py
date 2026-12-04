@@ -27,6 +27,7 @@ from .behavior import providers, signals as signals_mod
 from .state import Event, StateEngine, StateStore
 from .state import transition
 from .state.domains import conversation as conversation_domain
+from .state.vectors import state_from_heartflow
 
 try:
     from .timeutil import quiet_now
@@ -200,6 +201,14 @@ def sync_world(plugin, *, force: bool = False) -> None:
         inner = {}
     if isinstance(inner, dict) and inner:
         engine.emit(EMOTION_CHANGED, inner=inner, mood=str(getattr(state, "mood", "") or ""))
+    try:
+        feelings = getattr(plugin, "feelings", None)
+        values = feelings.values() if feelings is not None else {}
+        vector = state_from_heartflow(values)
+        if vector:
+            engine.update_state_vector(vector, source="heartflow")
+    except Exception as exc:
+        logger.debug("[amo] 当下状态向量同步失败: %s" % exc)
     # 睡着 / 醒来：以前只有「他让我去睡」和早上自然醒才写事件，晚上自动入睡
     # 永远不记，状态树里的 asleep 一直是 None。每 30 秒对一次账。
     if asleep_now is not None:
