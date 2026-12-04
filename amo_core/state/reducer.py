@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import copy
+import math
 import time
 
 from . import event as E
@@ -29,6 +30,14 @@ _STATUS_EVENT = {
     transition.CLOSING: E.CONVERSATION_CLOSING,
     transition.ENDED: E.CONVERSATION_ENDED,
 }
+
+
+def _valid_vector_value(value) -> bool:
+    return (
+        not isinstance(value, bool)
+        and isinstance(value, (int, float))
+        and math.isfinite(float(value))
+    )
 
 
 def _at(event) -> float:
@@ -176,14 +185,19 @@ def reduce(state, event, *, clock=None) -> list[E.Event]:
         meta = dict(state.data.get("soul_meta") or {})
         provided = set(meta.get("provided") or ())
         if isinstance(patch, dict):
-            provided.update(key for key in patch if key in SOUL_DEFAULTS)
+            provided.update(
+                key for key, value in patch.items()
+                if key in SOUL_DEFAULTS and _valid_vector_value(value)
+            )
         source = str(event.get("source") or "runtime")
         provenance = dict(meta.get("provenance") or {})
         evidence = event.get("evidence") if isinstance(event.get("evidence"), dict) else {}
         verified = set(meta.get("verified") or ())
-        import math
         for key in (patch if isinstance(patch, dict) else ()):
             if key not in SOUL_DEFAULTS:
+                continue
+            if not _valid_vector_value(patch.get(key)):
+                verified.discard(key)
                 continue
             record = evidence.get(key)
             if not isinstance(record, dict):
@@ -235,12 +249,15 @@ def reduce(state, event, *, clock=None) -> list[E.Event]:
         meta = dict(state.data.get("state_meta") or {})
         provided = set(meta.get("provided") or ())
         if isinstance(patch, dict):
-            provided.update(key for key in patch if key in STATE_DEFAULTS)
+            provided.update(
+                key for key, value in patch.items()
+                if key in STATE_DEFAULTS and _valid_vector_value(value)
+            )
         source = str(event.get("source") or "runtime")
         provenance = dict(meta.get("provenance") or {})
         if isinstance(patch, dict):
-            for key in patch:
-                if key in STATE_DEFAULTS:
+            for key, value in patch.items():
+                if key in STATE_DEFAULTS and _valid_vector_value(value):
                     provenance[key] = {"source": source, "updated_at": now}
         complete = set(STATE_DEFAULTS).issubset(provided)
         meta.update({
