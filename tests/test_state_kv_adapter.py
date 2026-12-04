@@ -172,7 +172,14 @@ class MentalStateAdapterTest(unittest.TestCase):
         self.assertIn("desire_libido", reloaded_flow.provided_dimensions())
 
     def test_plugin_binding_shares_one_adapter_with_heartflow(self):
-        db = MemoryKV()
+        legacy_days = {"2026-12-05": [{"activity": "旧日程"}]}
+        legacy_context = {"2026-12-05": {"scene": "home"}}
+        legacy_profile = {"city": "金华"}
+        db = MemoryKV({
+            "schedule": legacy_days,
+            "schedule_ctx": legacy_context,
+            "schedule_profile": legacy_profile,
+        })
         class Plugin:
             pass
         plugin = Plugin()
@@ -181,7 +188,7 @@ class MentalStateAdapterTest(unittest.TestCase):
         class StateStub:
             def __init__(self):
                 self.db = db
-                self.schedule = {}
+                self.schedule = {"2026-12-05": [{"activity": "过期内存副本"}]}
                 self.schedule_ctx = {}
                 self.schedule_profile = {}
             def _sanitize_schedule(self, value):
@@ -194,6 +201,9 @@ class MentalStateAdapterTest(unittest.TestCase):
         self.assertIs(plugin.db, adapter)
         self.assertIs(plugin.state.db, adapter)
         self.assertIs(adapter.engine, engine)
+        self.assertEqual(plugin.state.schedule, legacy_days)
+        self.assertEqual(plugin.state.schedule_ctx, legacy_context)
+        self.assertEqual(plugin.state.schedule_profile, legacy_profile)
 
     def test_schedule_legacy_keys_import_and_write_to_aggregate(self):
         legacy_days = {"2026-12-05": [{"start": "09:00", "end": "10:00", "activity": "工作"}]}
