@@ -92,18 +92,34 @@ def reduce(state, event, *, clock=None) -> list[E.Event]:
                             mood=str(event.get("mood") or ""), now=now)
 
     elif kind == E.SOUL_PROFILE_CHANGED:
-        state.data["soul"] = merge_vector(state.data.get("soul"), event.get("values") or {}, SOUL_DEFAULTS)
-        state.data["soul_meta"] = {
-            "initialized": True, "source": str(event.get("source") or "runtime"),
+        patch = event.get("values") or {}
+        state.data["soul"] = merge_vector(state.data.get("soul"), patch, SOUL_DEFAULTS)
+        meta = dict(state.data.get("soul_meta") or {})
+        provided = set(meta.get("provided") or ())
+        if isinstance(patch, dict):
+            provided.update(key for key in patch if key in SOUL_DEFAULTS)
+        meta.update({
+            "provided": sorted(provided),
+            "initialized": set(SOUL_DEFAULTS).issubset(provided),
+            "source": str(event.get("source") or "runtime"),
             "updated_at": now,
-        }
+        })
+        state.data["soul_meta"] = meta
 
     elif kind == E.STATE_VECTOR_CHANGED:
-        state.data["state_vector"] = merge_vector(state.data.get("state_vector"), event.get("values") or {}, STATE_DEFAULTS)
-        state.data["state_meta"] = {
-            "initialized": True, "source": str(event.get("source") or "runtime"),
+        patch = event.get("values") or {}
+        state.data["state_vector"] = merge_vector(state.data.get("state_vector"), patch, STATE_DEFAULTS)
+        meta = dict(state.data.get("state_meta") or {})
+        provided = set(meta.get("provided") or ())
+        if isinstance(patch, dict):
+            provided.update(key for key in patch if key in STATE_DEFAULTS)
+        meta.update({
+            "provided": sorted(provided),
+            "initialized": set(STATE_DEFAULTS).issubset(provided),
+            "source": str(event.get("source") or "runtime"),
             "updated_at": now,
-        }
+        })
+        state.data["state_meta"] = meta
 
     elif kind == E.RELATION_CHANGED:
         relation_domain.sync(state.relation, event.get("profile") or {}, now=now)
