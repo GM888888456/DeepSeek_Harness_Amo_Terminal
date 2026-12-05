@@ -33,7 +33,7 @@ Do not put API tokens in Git, plugin JSON committed to the repository, or log ou
 
 ## Write path
 
-Only memories that have already been committed by the existing memory writer and originate from the configured spouse UID are eligible for private background mirroring. Other private users are not merged into the shared owner memory. Raw chat-message observations are not mirrored as long-term memories. The existing queue/thread keeps HTTP latency off the live reply path. Writes use stable idempotency keys, preserve scope, and start as UNCONFIRMED Growth memories. A failed remote write does not roll back the local committed memory.
+Only memories that have already been committed by the existing memory writer and originate from the configured spouse UID are eligible for private background mirroring. Other private users are not merged into the shared owner memory. Raw chat-message observations are not mirrored as long-term memories. The existing queue/thread keeps HTTP latency off the live reply path. Writes use stable idempotency keys, preserve scope, and start as UNCONFIRMED Growth memories. Optional structured metadata from the memory writer (domain, life stage, life track, event category, age-month bounds, event precision, timestamp and source reference) is carried through. Without a grounded timestamp, precision remains UNKNOWN; post-25 events with an exact date use DAY. A failed remote write does not roll back the local committed memory.
 
 Undated memories use UNKNOWN temporal precision. DAY/DATETIME precision is sent only with a grounded timezone-aware timestamp. A group memory is skipped if its group ID has no valid entity mapping; it is never silently reclassified as private.
 
