@@ -1,4 +1,5 @@
 import asyncio
+import os
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -32,11 +33,12 @@ def test_shared_recall_is_topic_routed_and_private_scoped():
     gateway = RemoteGateway()
     host = MemoryOpsMixin()
     with patch("amo_core.knowledge.AmoDataGateway.from_env", return_value=gateway):
-        items = asyncio.run(host._data_platform_recall("你们小时候是什么关系？", 4))
+        items = asyncio.run(host._data_platform_recall("other-user", "你们小时候是什么关系？", 4))
     assert len(items) == 1
     assert items[0]["source"] == "amo_data_platform"
     assert items[0]["life_track"] == "RELATIONSHIPS"
     assert gateway.calls[0][1]["scope_type"] == "private"
+    assert gateway.calls[0][1]["visibility"] == ["PRIVATE", "PUBLIC"]
     assert "life_history.relationships" in gateway.calls[0][1]["domains"]
 
 
@@ -52,10 +54,19 @@ def test_shared_recall_keeps_group_scope_separate():
 
     host = MemoryOpsMixin()
     with patch("amo_core.knowledge.AmoDataGateway.from_env", return_value=gateway):
-        items = asyncio.run(host._data_platform_recall("群里聊过什么", 4, GroupEvent()))
+        items = asyncio.run(host._data_platform_recall("other-user", "群里聊过什么", 4, GroupEvent()))
     assert items
     assert gateway.calls[0][1]["scope_type"] == "group"
     assert gateway.calls[0][1]["scope_entity_id"] == "123456789"
+
+
+def test_relationship_memories_are_visible_only_to_configured_spouse_uid():
+    gateway = RemoteGateway()
+    host = MemoryOpsMixin()
+    with patch.dict(os.environ, {"AMO_DATA_RELATIONSHIP_UID": "spouse-uid"}):
+        with patch("amo_core.knowledge.AmoDataGateway.from_env", return_value=gateway):
+            asyncio.run(host._data_platform_recall("spouse-uid", "婚礼是什么时候？", 4))
+    assert gateway.calls[0][1]["visibility"] == ["PRIVATE", "RELATIONSHIP", "PUBLIC"]
 
 
 def test_remote_recall_failure_falls_back_without_raising():
@@ -67,4 +78,4 @@ def test_remote_recall_failure_falls_back_without_raising():
 
     host = MemoryOpsMixin()
     with patch("amo_core.knowledge.AmoDataGateway.from_env", return_value=BrokenGateway()):
-        assert asyncio.run(host._data_platform_recall("回忆一下", 4)) == []
+        assert asyncio.run(host._data_platform_recall("other-user", "回忆一下", 4)) == []
