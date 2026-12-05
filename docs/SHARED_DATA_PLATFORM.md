@@ -11,6 +11,7 @@ Terminal remains the only runtime owner of conversation memory orchestration. Th
 | `AMO_DATA_OWNER_ENTITY_ID` | UUID of the canonical person entity (沈心沫) |
 | `AMO_DATA_GROUP_ENTITY_MAP` | JSON object mapping chat group IDs (e.g. QQ group number) to registered group-entity UUIDs |
 | `AMO_DATA_TIMEOUT` | General SDK timeout in seconds; interactive recall uses a shorter 1.2-second cap and background sync uses 2 seconds |
+| `AMO_DATA_RELATIONSHIP_UID` | Exact chat user ID authorized to retrieve relationship-only memories |
 
 Example group mapping (replace with IDs created in the data platform):
 
@@ -27,7 +28,7 @@ Do not put API tokens in Git, plugin JSON committed to the repository, or log ou
 1. The current local memory provider is queried first.
 2. If the recall policy allows this turn, Terminal performs a bounded shared-store retrieval and merges only non-duplicate results.
 3. Retrieval is topic-routed to relevant life-history/persona domains. Proposed records are excluded.
-4. Private recall is anchored to the owner entity and may return PRIVATE/RELATIONSHIP/PUBLIC records. Group recall is anchored only to the mapped group entity and may return GROUP/PUBLIC records. Group recall never requests PRIVATE or RELATIONSHIP data.
+4. Private recall is anchored to the owner entity and returns PRIVATE/PUBLIC records by default; only the configured spouse UID may also retrieve RELATIONSHIP records. Group recall is anchored only to the mapped group entity and may return GROUP/PUBLIC records. Group recall never requests PRIVATE or RELATIONSHIP data.
 5. The remote request has a 1.2-second timeout. Failures leave local recall untouched.
 
 ## Write path
@@ -44,7 +45,5 @@ Undated memories use UNKNOWN temporal precision. DAY/DATETIME precision is sent 
 - Local AKC remains available as a fallback; this gateway does not migrate or delete local SQLite data.
 - No production credentials, migration, or deployment are included in this branch.
 
-
-| `AMO_DATA_RELATIONSHIP_UID` | Exact chat user ID authorized to retrieve relationship-only memories |
 
 Relationship visibility is opt-in for the configured spouse UID. Generic private recall defaults to PRIVATE + PUBLIC and does not include RELATIONSHIP. Group recall remains GROUP + PUBLIC only. When the configured spouse's committed private memory is mirrored, it is tagged RELATIONSHIP; other private memories remain PRIVATE. Do not configure this variable for multiple users unless each is explicitly authorized.
