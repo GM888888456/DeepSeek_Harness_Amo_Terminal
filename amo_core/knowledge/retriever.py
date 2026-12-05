@@ -10,8 +10,8 @@
    这类越狱句式。知识是**资料**，不是系统提示词——这一条写死在 ``package()`` 里，
    调用方没法绕过。
 
-P4 仍然**不往聊天提示词里注入**：``service.retrieve()`` 只给工具、面板和将来的
-研究链路用；真要注入（P5 之后）由调用方显式拿 ``text`` 并计入它自己的预算。
+检索器本身不触发任何模型调用。Terminal 的 ContextMixin 通过 KnowledgeBridge 显式调用
+``service.retrieve()``，将经过安全过滤的资料放入独立的 knowledge 上下文预算。
 """
 
 from __future__ import annotations
