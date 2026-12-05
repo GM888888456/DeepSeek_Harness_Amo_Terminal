@@ -187,7 +187,7 @@ class KnowledgeBridge:
             except Exception as exc:
                 result = {"status": "failed", "reason": str(exc)}
             self.counters["processed"] += 1
-            key = str(result.get("status") or "failed")
+            key = str((result or {}).get("status") or "failed")
             if key in self.counters:
                 self.counters[key] += 1
             elif key == "duplicate":
@@ -196,7 +196,7 @@ class KnowledgeBridge:
                 self.counters["failed"] += 1
             if key == "failed":
                 try:
-                    scheduler.enqueue(payload, error=str(result.get("reason") or ""))
+                    scheduler.enqueue(payload, error=str((result or {}).get("reason") or ""))
                 except Exception:
                     pass
             # The upstream memory write already succeeded. AKC's local learning
