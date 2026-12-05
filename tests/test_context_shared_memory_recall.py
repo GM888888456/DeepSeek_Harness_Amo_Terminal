@@ -69,6 +69,26 @@ def test_live_recall_merges_shared_memory_even_when_local_provider_is_active():
     assert "长期记忆" in rendered
 
 
+def test_full_local_cache_cannot_starve_shared_long_term_memories():
+    local_rows = [{
+        "content": f"本地短期记忆 {index}。",
+        "source": "amo_data",
+        "tier": 1,
+    } for index in range(6)]
+    remote_rows = [{
+        "content": f"共享长期经历 {index}。",
+        "source": "amo_data_platform",
+        "tier": 2,
+    } for index in range(2)]
+    host = FakeContext(FakeHub(rows=local_rows), remote_rows=remote_rows)
+    memories, rendered = asyncio.run(
+        host._recall("spouse-uid", "你们以前的经历", FakeEvent())
+    )
+    assert len(memories) == 6
+    assert sum(item["source"] == "amo_data_platform" for item in memories) == 2
+    assert "共享长期经历 0" in rendered
+
+
 def test_live_recall_does_not_bypass_attention_policy_for_remote_memory():
     host = FakeContext(FakeHub(allowed=False), remote_rows=[{
         "content": "这条不应该被召回。",
