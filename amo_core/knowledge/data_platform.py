@@ -327,6 +327,12 @@ class AmoDataGateway:
             raise ValueError("group retrieval cannot include private or relationship memories")
         if scope == "private" and "GROUP" in requested_visibility:
             raise ValueError("group visibility requires an explicit group retrieval scope")
+        if scope == "private" and any(
+            item in {"PRIVATE", "RELATIONSHIP"} for item in requested_visibility
+        ):
+            relationship_uid = str(os.environ.get("AMO_DATA_RELATIONSHIP_UID") or "").strip()
+            if not relationship_uid or str(scope_entity_id or "") != relationship_uid:
+                raise ValueError("private visibility requires the configured relationship UID")
         payload = {
             "query": query,
             "domains": [str(x)[:60] for x in (domains if isinstance(domains, (list, tuple, set)) else []) if str(x).strip()][:30],
