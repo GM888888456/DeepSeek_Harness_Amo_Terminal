@@ -231,7 +231,7 @@ def import_file(service, manager, path, *, category="general", topic="", scope_t
                 verification_level=VerificationLevel.SINGLE_SOURCE.value,
                 scope_type=scope_type,
                 scope_id=scope_id,
-                authority="external",
+                authority="internal",
                 metadata=json.dumps(metadata, ensure_ascii=False),
             )
             source = {
