@@ -72,7 +72,7 @@ def test_context_injects_knowledge_only_for_private_relevant_queries():
     source = (Path(__file__).parents[1] / "amo_core" / "context.py").read_text(encoding="utf-8")
     assert "event.is_private_chat()" in source
     assert "should_recall_knowledge(_knowledge_query)" in source
-    assert "【可复用知识】" in source
+    assert "【可复用知识（待核验内容只能作为线索，不可当作已证实事实）】" in source
     assert "asyncio.to_thread(" in source
 
 
