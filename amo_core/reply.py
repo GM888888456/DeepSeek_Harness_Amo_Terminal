@@ -60,6 +60,28 @@ STYLE_HINTS = {
 }
 
 
+def attach_quote_to_segment(chain, quote_id, idx):
+    """多段回复：引用只挂第 1 段，后面几条不挂（真人不会句句引用）。
+
+    2026-12-04 生产热修（用户口径：群聊引用接回来、私聊不引用）的落点。
+    返回 True 表示这次往链首插了 Comp.Reply；链构造异常交给调用方兜。
+    """
+    if not quote_id or idx != 0:
+        return False
+    chain.insert(0, Comp.Reply(id=str(quote_id)))
+    return True
+
+
+def attach_quote_to_chain(chain, quote_id):
+    """单段回复：引用挂在 result.chain 链首；链里已有引用就不重复挂。"""
+    if not quote_id:
+        return False
+    if any(isinstance(comp, Comp.Reply) for comp in chain):
+        return False
+    chain.insert(0, Comp.Reply(id=str(quote_id)))
+    return True
+
+
 class ReplyMixin:
 
     def _ledger_path(self):
@@ -373,4 +395,6 @@ class ReplyMixin:
 __all__ = [
     "STYLE_HINTS",
     "ReplyMixin",
+    "attach_quote_to_segment",
+    "attach_quote_to_chain",
 ]

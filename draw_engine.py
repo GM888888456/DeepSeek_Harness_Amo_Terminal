@@ -101,6 +101,29 @@ PHOTO_ASK_WORDS = (
     "换一张", "换张", "再给我发", "再给我拍", "要一张",
 )
 
+#: 2026-12-04（用户口径「群聊也加入，又不是性器官」）：「看看腿 / 看看手 /
+#: 看看新发型」也是在要照片，群聊私聊都认。只认「看看/看下/瞧瞧」后面紧跟
+#: 的对象；「看看手机 / 看看你 / 看看这个」不算。
+#: 拍她自己（身体/穿搭）的对象；其余对象按「拍那个东西」走他拍
+LOOK_AT_SELF = (
+    "腿", "手", "脚", "脸", "锁骨", "肩膀", "腰", "背影", "头发", "发型",
+    "指甲", "耳朵", "眼睛", "脖子", "裙子", "衣服", "鞋", "包", "穿搭", "妆",
+)
+#: 「看看X」里这些 X 不是拍摄对象：代词/疑问/时间/「要看内容」的词
+LOOK_AT_SKIP = (
+    "你", "我", "他", "她", "它", "大家", "这个", "那个", "这里", "那里",
+    "这", "那", "啥", "什么", "啥样", "情况", "结果", "天气", "时间", "几点",
+    "今天", "明天", "昨天", "现在", "最近", "外面", "怎么", "如何", "有没有",
+    "是不是", "好不好", "怎么样", "吧", "呢", "啊", "嘛", "哦", "啦",
+    "照片", "图片", "手机", "手表", "手里", "视频", "消息",
+)
+LOOK_AT_RE = re.compile(
+    r"(?:看看你的|让我看看你的|给我看看你的|看看你|让我看看|给我看看|"
+    r"看看|看下|看一下|瞧瞧|瞅瞅)"
+    r"(?:的|一下|下)?\s*(?:新买的|新换的|新做的|新|今天的|刚换的|刚做的)?\s*"
+    r"(?P<obj>[^\s，。！？!?~～…、的]{1,6})"
+)
+
 _EXPLICIT_CLEAN_RE = re.compile(
     r"(请|麻烦)?(你)?(能不能|可不可以|可以|要不要)?(给我|帮我|替我)?"
     r"(拍张照片|拍一张照片|拍个照|拍张照|拍一张照|拍照给我看看|拍照给我|拍照|"
@@ -220,7 +243,16 @@ class DrawEngine:
     # ---------- 权限 / 限额 ----------
 
     def is_owner(self, event):
-        """谁能触发画图：draw_owner_ids（配了只认名单）> 管理员 > 关系「相恋」。"""
+        """谁能触发画图：draw_owner_ids（配了只认名单）> 管理员 > 关系「相恋」。
+
+        2026-12-04（用户口径「群聊不做限制，都能触发」）：群里谁喊都拍；
+        私聊仍只认主人/管理员/相恋（陌生人私聊不拍）。
+        """
+        try:
+            if not event.is_private_chat():
+                return True
+        except Exception:
+            pass
         raw = self._cfg_str("draw_owner_ids", "")
         owners = {item for item in _split_keywords(raw.replace(" ", ","))}
         uid = ""
@@ -249,12 +281,37 @@ class DrawEngine:
         body = str(text or "")
         return any(word in body for word in PHOTO_ASK_WORDS)
 
+    @staticmethod
+    def _look_at(text):
+        """「看看X」里的 X：2026-12-04 用户口径「看看什么，就拍什么」。
+
+        不再限定部位清单，只排除代词/疑问/时间/「要看内容」的词
+        （你、这个、今天、怎么样、照片、手机…）；返回 '' 表示不是要照片。
+        """
+        try:
+            found = LOOK_AT_RE.search(str(text or ""))
+            if not found:
+                return ""
+            obj = str(found.group("obj") or "").strip()
+        except Exception:
+            return ""
+        if not obj or obj in LOOK_AT_SKIP:
+            return ""
+        if any(obj.startswith(word) for word in (
+                "这个", "那个", "什么", "啥", "怎么", "如何", "今天", "明天", "买")):
+            return ""
+        return obj
+
     def _check_limits(self, uid, explicit=False, private=False):
         """返回 None 表示可以画；否则返回跳过原因。
 
         2026-11-18：私聊不限量、不冷却（用户明确要求）——她一个人跟主人聊天，
         一小时多要几张照片是天经地义的；每小时 3 张 / 每天 10 张只用于群聊。
         """
+        # 2026-12-04（用户口径「去掉限制，反正 0.02 一张，一天一百张也不到两块钱」）：
+        # 群聊也不再限冷却/每小时/每天。防抖仍靠 draw_dedupe_seconds、inflight、
+        # 120 秒内同一句不重复拍这几层。
+        return None
         # private_unlimited
         if private:
             return None
@@ -588,6 +645,8 @@ class DrawEngine:
         if self._mode() == "topic":
             return False
         text = str(getattr(event, "message_str", "") or "")
+        if self._look_at(text):
+            return True
         return any(kw and kw.lower() in text.lower() for kw in self._explicit_keywords())
 
     def decide(self, event, reply_text):
@@ -617,8 +676,11 @@ class DrawEngine:
         reply_text = str(reply_text or "").strip()
         if not text:
             return self._skip("空消息")
-        # 「拍张照/拍照给我/发张照片/再发一张」都是在要她的照片，默认自拍（别退化成他拍）
-        selfie = ("自拍" in text) or self._is_photo_ask(text)
+        look_at = self._look_at(text)
+        look_self = bool(look_at) and any(word in look_at for word in LOOK_AT_SELF)
+        # 「拍张照/拍照给我/发张照片/再发一张」都是在要她的照片，默认自拍（别退化成他拍）；
+        # 「看看腿/看看今天的裙子」拍她自己，「看看猫/看看烟花」拍那个东西（他拍）。
+        selfie = ("自拍" in text) or self._is_photo_ask(text) or look_self
         # 明着要照片就是自拍：只有他这一句里带了明确的别人/环境线索才按他拍。
         # 否则「再发一张」这种续拍请求一定会被下面的 others 词表误伤（家里/山/街都在表里）。
         if selfie and self._is_photo_ask(text):
@@ -628,8 +690,9 @@ class DrawEngine:
                 selfie = True
         mode = self._mode()
         lowered = text.lower()
-        explicit_hit = mode in ("explicit", "both") and any(
-            kw and kw.lower() in lowered for kw in self._explicit_keywords()
+        explicit_hit = mode in ("explicit", "both") and (
+            bool(look_at)
+            or any(kw and kw.lower() in lowered for kw in self._explicit_keywords())
         )
         topic_hit = mode in ("topic", "both") and any(
             kw and kw in text for kw in self._topic_keywords()
@@ -666,7 +729,13 @@ class DrawEngine:
                     subject = clean_topic_prompt(best, max_chars) if best else cleaned
             else:
                 subject = cleaned
-                if len(subject) < 4:
+                if look_at:
+                    # 「看看X」：X 就是画面主体，不能把整句丢给生图模型。
+                    if look_self:
+                        subject = "她自己的%s，近距离特写" % look_at
+                    else:
+                        subject = "%s，近景特写" % look_at
+                elif len(subject) < 4:
                     previous = self._last_bot_line(event, reply_text)
                     if previous:
                         subject = clean_topic_prompt(previous, max_chars)
@@ -737,7 +806,8 @@ class DrawEngine:
                     "cached": cached, "cache_key": cache_key}
         if umo and umo in self._inflight:
             return self._skip("上一张还在画")
-        reason = self._check_limits(uid, explicit=self._is_photo_ask(text), private=private)
+        reason = self._check_limits(
+            uid, explicit=bool(self._is_photo_ask(text) or look_at), private=private)
         if reason:
             return self._skip("额度：%s（每小时上限 %d 张 / 每天 %d 张）"
                               % (reason, self._cfg_int("draw_max_per_hour", 3),

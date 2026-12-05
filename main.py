@@ -3938,7 +3938,7 @@ class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, Repl
         except Exception as exc:
             logger.debug("[amo] 主动分享入口异常: %s" % exc)
 
-    async def _split_multiline_reply(self, event, text):
+    async def _split_multiline_reply(self, event, text, quote_id=None):
         """分段发送：**一句一句地**发，每句都按它自己的字数等一遍。
 
         2026-11-21（她说小沫已经开始被人怀疑是 bot）：
@@ -4067,7 +4067,16 @@ class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, Repl
                 await asyncio.sleep(wait)
                 spent += wait
                 if idx < len(parts) - 1:
-                    await self.context.send_message(umo, mc(self._safe_chain(event, seg)))
+                    _seg_chain = self._safe_chain(event, seg)
+                    # 2026-12-04（用户口径：群聊引用接回来，私聊不引用）：
+                    # 引用只挂在第 1 段；后面几条照旧不挂，真人不会句句引用。
+                    try:
+                        if attach_quote_to_segment(_seg_chain, quote_id, idx):
+                            event.set_extra("amo_quote_used", True)
+                            logger.debug("[amo] 群聊引用回复 → 第 1 段挂 message_id=%s" % quote_id)
+                    except Exception as _q_exc:
+                        logger.debug("[amo] 引用段构造失败: %s" % _q_exc)
+                    await self.context.send_message(umo, mc(_seg_chain))
             # 表情包：按此刻情绪挑一张。频率在 emoji_lib 里控（10%、8 分钟冷却、
             # 久不发保底 45%），刚带过就不带。
             try:
@@ -4755,13 +4764,24 @@ class HumanCorePlugin(WebApiMixin, ContextMixin, CommandMixin, TickerMixin, Repl
                 _rgate.mark_sent(event.unified_msg_origin)
             except Exception as _rg_exc:
                 logger.debug("[amo] 回复闸门放行失败，照常发: %s" % _rg_exc)
-            text = await self._split_multiline_reply(event, text)
+            # 2026-12-04（用户口径）：群聊按「≥3 人 + quote_group_probability」引用原消息，
+            # 私聊永远不引用。多段时引用挂在第 1 段（_split_multiline_reply 里），
+            # 单段才在这里挂；takeover 交给 _send_now() 自己带，别挂两次。
+            _split_quote = quote_id if (quote_enabled and not takeover) else None
+            text = await self._split_multiline_reply(event, text, quote_id=_split_quote)
             try:
                 result.chain = self._chain_from_text(event, text)
             except Exception as _at_exc:
                 # 艾特转换绝不能吞掉整条回复：转不了就照原文发
                 logger.debug("[amo] 艾特转换失败，按原文发: %s" % _at_exc)
                 result.chain = [Comp.Plain(text)]
+            if _split_quote and not event.get_extra("amo_quote_used"):
+                try:
+                    if attach_quote_to_chain(result.chain, _split_quote):
+                        event.set_extra("amo_quote_used", True)
+                        logger.debug("[amo] 群聊引用回复 → 单段挂 message_id=%s" % _split_quote)
+                except Exception as _q_exc:
+                    logger.debug("[amo] 引用段插入失败: %s" % _q_exc)
 
             # 终端自己发：takeover 时走 _send_now，否则交给 AstrBot 正常发送链。
             if takeover and await self._send_now(
