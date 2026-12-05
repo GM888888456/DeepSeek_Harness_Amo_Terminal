@@ -16,7 +16,7 @@ if PLUGIN not in sys.path:
     sys.path.insert(0, PLUGIN)
 
 from amo_core import knowledge_bridge as kb
-from amo_core.knowledge import KnowledgeDBState, KnowledgeManager
+from amo_core.knowledge import KnowledgeDBState, KnowledgeEntry, KnowledgeManager
 from amo_core.memory_ops import MemoryOpsMixin
 
 WAL = "SQLite 的 WAL 模式允许读写并发进行，写入不会阻塞读取"
@@ -152,3 +152,52 @@ class HookTest(BridgeCase):
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
+
+
+
+class LocalRetrievalTest(BridgeCase):
+    def test_retrieval_is_local_and_group_scope_never_leaks_private_entries(self):
+        bridge = self.bridge()
+        bridge.retrieve("重庆地理", scope="group", group_id="g1")
+        service = bridge._service
+        global_row = service.add(KnowledgeEntry(
+            "重庆地理位于中国西南部，长江和嘉陵江在主城区交汇。",
+            category="world", status="active", scope_type="global",
+        ))
+        group_row = service.add(KnowledgeEntry(
+            "重庆地理群聊资料：本群正在讨论重庆地理。",
+            category="world", status="active", scope_type="group", scope_id="g1",
+        ))
+        private_row = service.add(KnowledgeEntry(
+            "重庆地理私聊资料：这条只属于用户 u1。",
+            category="world", status="active", scope_type="private", scope_id="u1",
+        ))
+
+        result = bridge.retrieve(
+            "重庆地理", uid="u1", scope="group", group_id="g1",
+            limit=6, budget_chars=1600,
+        )
+        ids = {item["id"] for item in result["items"]}
+        self.assertIn(global_row["id"], ids)
+        self.assertIn(group_row["id"], ids)
+        self.assertNotIn(private_row["id"], ids)
+        self.assertEqual(result["retrieval_backend"], "LOCAL_SQLITE_FTS5_TRIGRAM")
+        self.assertEqual(result["llm_calls"], 0)
+        self.assertEqual(result["remote_calls"], 0)
+
+    def test_private_retrieval_can_read_only_that_users_private_scope(self):
+        bridge = self.bridge()
+        bridge.retrieve("家庭常识", uid="u1", scope="private")
+        service = bridge._service
+        own = service.add(KnowledgeEntry(
+            "家庭常识 u1 专属资料，只有当前用户可以看到。",
+            category="general", status="active", scope_type="private", scope_id="u1",
+        ))
+        other = service.add(KnowledgeEntry(
+            "家庭常识 u2 专属资料，不能被 u1 看到。",
+            category="general", status="active", scope_type="private", scope_id="u2",
+        ))
+        result = bridge.retrieve("家庭常识", uid="u1", scope="private", limit=6)
+        ids = {item["id"] for item in result["items"]}
+        self.assertIn(own["id"], ids)
+        self.assertNotIn(other["id"], ids)
