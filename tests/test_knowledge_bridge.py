@@ -185,6 +185,16 @@ class LocalRetrievalTest(BridgeCase):
         self.assertEqual(result["llm_calls"], 0)
         self.assertEqual(result["remote_calls"], 0)
 
+    def test_local_miss_returns_offline_source_routes_without_remote_fetch(self):
+        bridge = self.bridge()
+        result = bridge.retrieve("中国历史朝代", uid="u1", scope="private")
+        self.assertEqual(result["items"], [])
+        self.assertIn("cn_history", {item["id"] for item in result["acquisition_routes"]})
+        self.assertIn("中国国家图书馆", result["text"])
+        self.assertIn("不是已核实的答案证据", result["text"])
+        self.assertEqual(result["llm_calls"], 0)
+        self.assertEqual(result["remote_calls"], 0)
+
     def test_private_retrieval_can_read_only_that_users_private_scope(self):
         bridge = self.bridge()
         bridge.retrieve("家庭常识", uid="u1", scope="private")
