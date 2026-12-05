@@ -132,6 +132,132 @@ class LearningTest(BridgeCase):
         self.assertEqual(bridge.counters["dropped"], 1)
 
 
+class SharedMemorySyncTest(BridgeCase):
+    def test_structured_life_event_metadata_survives_background_mirroring(self):
+        bridge = self.bridge()
+        captured = []
+
+        class RemoteGateway:
+            enabled = True
+
+            async def create_memory(self, entry, **kwargs):
+                captured.append((entry, kwargs))
+                return {"id": "remote-dated-event"}
+
+        metadata = {
+            "domain": "life_history.daily_life",
+            "memory_type": "LIFE_EVENT",
+            "event_precision": "DAY",
+            "event_start": "2026-12-05T00:00:00+08:00",
+            "life_stage": "POST_25",
+            "life_track": "DAILY_LIFE",
+            "event_category": "DAILY_LIFE",
+            "age_start_month": 312,
+            "source_ref": "conversation:2026-12-05",
+        }
+        with mock.patch.dict(os.environ, {"AMO_DATA_RELATIONSHIP_UID": "spouse-uid"}):
+            with mock.patch("amo_core.knowledge.AmoDataGateway.from_env",
+                            return_value=RemoteGateway()):
+                bridge._push_committed_memory(
+                    {"kind": "fact", "content": "25岁以后发生的一件有明确日期的生活事件。",
+                     "metadata": metadata},
+                    "private", "spouse-uid",
+                )
+        entry, kwargs = captured[0]
+        self.assertEqual(entry["metadata"]["event_precision"], "DAY")
+        self.assertEqual(entry["metadata"]["life_stage"], "POST_25")
+        self.assertEqual(entry["metadata"]["life_track"], "DAILY_LIFE")
+        self.assertEqual(kwargs["source_ref"], "conversation:2026-12-05")
+
+    def test_non_spouse_private_memory_is_not_mirrored_to_shared_owner_store(self):
+        bridge = self.bridge()
+        with mock.patch("amo_core.knowledge.AmoDataGateway.from_env") as gateway_factory:
+            bridge._push_committed_memory(
+                {"kind": "fact", "content": "普通私聊中的用户个人信息。"},
+                "private", "unapproved-user",
+            )
+        gateway_factory.assert_not_called()
+        self.assertEqual(bridge.counters["remote_skipped"], 1)
+
+    def test_shared_mirror_is_not_vetoed_by_local_akc_skip(self):
+        bridge = self.bridge()
+
+        class LocalEngine:
+            def consider_safe(self, *args, **kwargs):
+                return {"status": "skipped", "reason": "local AKC is knowledge-only"}
+
+        class Scheduler:
+            def enqueue(self, *args, **kwargs):
+                return None
+
+            def run(self, **kwargs):
+                return 0
+
+        item = {
+            "kind": "fact",
+            "content": "用户已经确认的一条长期人物事实。",
+            "uid": "spouse-uid",
+            "scope": "private",
+        }
+        with mock.patch.object(bridge, "_runtime", return_value=(LocalEngine(), Scheduler())):
+            with mock.patch.object(bridge, "_push_committed_memory") as push:
+                bridge._handle([item])
+        push.assert_called_once_with(item, "private", "spouse-uid")
+        self.assertEqual(bridge.counters["skipped"], 1)
+
+    def test_spouse_private_memory_is_tagged_relationship_only(self):
+        bridge = self.bridge()
+        captured = []
+
+        class RemoteGateway:
+            enabled = True
+
+            async def create_memory(self, entry, **kwargs):
+                captured.append(entry)
+                return {"id": "remote-relationship-memory"}
+
+        with mock.patch.dict(os.environ, {"AMO_DATA_RELATIONSHIP_UID": "spouse-uid"}):
+            with mock.patch("amo_core.knowledge.AmoDataGateway.from_env",
+                            return_value=RemoteGateway()):
+                bridge._push_committed_memory(
+                    {"kind": "relationship", "content": "夫妻共同确认的一段私密经历。"},
+                    "private", "spouse-uid",
+                )
+        self.assertEqual(captured[0]["metadata"]["visibility"], "RELATIONSHIP")
+
+    def test_committed_memory_is_mirrored_but_raw_chat_observation_is_not(self):
+        bridge = self.bridge()
+        captured = []
+
+        class RemoteGateway:
+            enabled = True
+
+            async def create_memory(self, entry, **kwargs):
+                captured.append((entry, kwargs))
+                return {"id": "remote-memory-1"}
+
+        with mock.patch.dict(os.environ, {"AMO_DATA_RELATIONSHIP_UID": "user-1"}):
+            with mock.patch("amo_core.knowledge.AmoDataGateway.from_env",
+                            return_value=RemoteGateway()):
+                bridge._push_committed_memory(
+                    {"kind": "relationship", "content": "沈心沫和墨辞烟从小一起长大。"},
+                    "private", "user-1",
+                )
+            bridge._push_committed_memory(
+                {"kind": "message", "content": "刚才群里有人发了一张图片。",
+                 "screener": "chat_message"},
+                "group", "group-1",
+            )
+
+        self.assertEqual(len(captured), 1)
+        entry, kwargs = captured[0]
+        self.assertEqual(entry["metadata"]["domain"], "life_history.relationships")
+        self.assertEqual(entry["metadata"]["event_precision"], "UNKNOWN")
+        self.assertEqual(kwargs["scope_type"], "private")
+        self.assertEqual(bridge.counters["remote_added"], 1)
+        self.assertEqual(bridge.counters["remote_skipped"], 1)
+
+
 class HookTest(BridgeCase):
     def test_observe_memory_never_raises(self):
         self.assertFalse(kb.observe_memory(object(), {"content": WAL}))

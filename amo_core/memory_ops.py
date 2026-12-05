@@ -36,7 +36,7 @@ from .shared import *
 
 class MemoryOpsMixin:
 
-    async def _write_memory_checked(self, uid, content, kind="fact", tier=1, scope="private", group_id=""):
+    async def _write_memory_checked(self, uid, content, kind="fact", tier=1, scope="private", group_id="", metadata=None):
         """写一条记忆并返回是否真的成功；失败打 warning，调用方据此决定要不要标记。
 
         scope/group_id 必须一路传到数据终端：群聊写入 private、群聊却按 group 读，
@@ -62,7 +62,7 @@ class MemoryOpsMixin:
                 result = {"ok": False}
             if isinstance(result, dict) and result.get("ok"):
                 self._memory_committed(uid, content)
-                self._knowledge_observe(uid, content, kind, scope, group_id)
+                self._knowledge_observe(uid, content, kind, scope, group_id, metadata=metadata)
                 return True
             logger.warning(
                 "[amo] 记忆没写进去（%s）: %s" % ((result or {}).get("reason", "?"), str(content)[:40])
@@ -75,12 +75,12 @@ class MemoryOpsMixin:
                 result = False
             if result:
                 self._memory_committed(uid, content)
-                self._knowledge_observe(uid, content, kind, scope, group_id)
+                self._knowledge_observe(uid, content, kind, scope, group_id, metadata=metadata)
                 return True
         return False
 
     def _knowledge_observe(self, uid, content, kind="fact", scope="private", group_id="",
-                           screener=""):
+                           screener="", metadata=None):
         """AKC 旁路学习：把「可能有长期价值的知识」丢进知识库线程，立刻返回。
 
         - 开关、规则筛（人物事实/太短/问题）、写入全部在 knowledge_bridge 里；
@@ -96,6 +96,7 @@ class MemoryOpsMixin:
                 "scope": scope,
                 "group_id": str(group_id or ""),
                 "screener": str(screener or ""),
+                "metadata": dict(metadata) if isinstance(metadata, dict) else {},
             })
         except Exception as exc:
             logger.debug("[amo] AKC 观察失败（忽略）: %s" % exc)
@@ -164,6 +165,93 @@ class MemoryOpsMixin:
                 "kind": str(row.get("kind") or "fact"),
                 "source": "amo_data",
                 "memory_type": str(row.get("kind") or ""),
+                "created_at": row.get("created_at", 0),
+                "hits": 0,
+                "expires_at": None,
+            })
+        return items
+
+    @staticmethod
+    def _data_platform_domains(query):
+        text = str(query or "").lower()
+        domains = []
+        routes = (
+            (("婚礼", "结婚", "婚姻", "恋爱", "伴侣", "丈夫", "妻子", "夫妻", "青梅竹马", "关系"), 
+             ("life_history.relationships", "life_history.wedding")),
+            (("学校", "小学", "中学", "高中", "大学", "老师", "同学", "同桌", "班主任", "校园", "留学", "御茶水", "专业", "读书", "入学", "毕业", "考试", "课程"),
+             ("life_history.education",)),
+            (("父母", "爸爸", "妈妈", "爷爷", "奶奶", "外公", "外婆", "亲戚", "亲属", "家人", "家庭", "家族", "村子", "老家"),
+             ("life_history.family",)),
+            (("日语", "语言", "阅读", "书", "兴趣", "技能", "爱好", "运动", "做饭"),
+             ("life_history.skills", "life_history.interests")),
+            (("公司", "集团", "创业", "创立", "产品", "软件", "读不舍手", "工作"),
+             ("life_history.career", "life_history.product")),
+            (("性格", "习惯", "语气", "怎么说话", "人格", "原则"),
+             ("persona", "style")),
+        )
+        for keywords, targets in routes:
+            if any(word in text for word in keywords):
+                domains.extend(targets)
+        return list(dict.fromkeys(domains))[:12]
+
+    async def _data_platform_recall(self, uid, text, limit=6, event=None):
+        """共享 PostgreSQL 长期记忆：本地记忆优先，远端只补充有来源的相关记录。"""
+        try:
+            from .knowledge import AmoDataGateway
+            gateway = AmoDataGateway.from_env(logger=logger, timeout=1.2)
+            if not gateway.enabled:
+                return []
+            # Fail closed: without a trustworthy message event, do not assume a private scope.
+            if event is None:
+                return []
+            try:
+                is_private = bool(event.is_private_chat())
+                scope = "private" if is_private else "group"
+                group_id = "" if is_private else str(event.get_group_id() or "")
+            except Exception:
+                return []
+            if scope == "group" and not group_id:
+                return []
+            visibility = ["GROUP", "PUBLIC"] if scope == "group" else ["PUBLIC"]
+            relationship_uid = str(os.environ.get("AMO_DATA_RELATIONSHIP_UID") or "").strip()
+            if scope == "private" and relationship_uid and str(uid or "") == relationship_uid:
+                visibility = ["PRIVATE", "RELATIONSHIP", "PUBLIC"]
+            remote = await asyncio.wait_for(
+                gateway.retrieve_context(
+                    str(text or ""), domains=self._data_platform_domains(text),
+                    scope_type=scope,
+                    scope_entity_id=group_id if scope == "group" else str(uid or ""),
+                    visibility=visibility,
+                    limit=max(1, min(12, to_int(limit, 6))),
+                    include_proposed=False,
+                ),
+                timeout=1.35,
+            )
+        except Exception as exc:
+            logger.debug("[amo] 共享长期记忆召回失败（保留本地结果）: %s" % exc)
+            return []
+
+        items = []
+        for row in remote.get("items") or []:
+            if not isinstance(row, dict):
+                continue
+            body = re.sub(r"\s+", " ", str(row.get("body") or row.get("content") or "")).strip()
+            if len(body) < 2:
+                continue
+            verification = str(row.get("verification") or "UNCONFIRMED").upper()
+            importance = to_float(row.get("importance"), 0.7)
+            items.append({
+                "content": body[:700],
+                "title": str(row.get("title") or "")[:120],
+                "tier": 2 if verification in {"CONFIRMED_BY_USER", "OBSERVED"} or importance >= 0.8 else 1,
+                "importance": importance,
+                "kind": str(row.get("memory_type") or row.get("event_category") or "fact"),
+                "source": "amo_data_platform",
+                "status": str(row.get("status") or "active"),
+                "verification": verification,
+                "source_ref": str(row.get("source_ref") or ""),
+                "life_stage": str(row.get("life_stage") or "UNKNOWN"),
+                "life_track": str(row.get("life_track") or ""),
                 "created_at": row.get("created_at", 0),
                 "hits": 0,
                 "expires_at": None,

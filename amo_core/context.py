@@ -1248,6 +1248,14 @@ class ContextMixin:
                 except Exception as exc:
                     logger.debug("[amo] 记忆终端召回异常: %s" % exc)
 
+        if allow_recall:
+            try:
+                remote_memories = await self._data_platform_recall(uid, text, limit, event)
+                if remote_memories:
+                    memories.extend(remote_memories)
+            except Exception as exc:
+                logger.debug("[amo] 共享长期记忆合并失败: %s" % exc)
+
         unique = []
         seen = set()
         for item in memories:
@@ -1257,7 +1265,24 @@ class ContextMixin:
                 continue
             seen.add(key)
             unique.append(item)
-        memories = unique[:max(1, self.cfg_int("memory_recall_limit", 6))]
+        limit = max(1, self.cfg_int("memory_recall_limit", 6))
+        local_items = [item for item in unique if item.get("source") != "amo_data_platform"]
+        remote_items = [item for item in unique if item.get("source") == "amo_data_platform"]
+        if local_items and remote_items:
+            # Keep local recall first, but reserve shared-store capacity so a full local
+            # short-term result set cannot starve long-term life-history memories.
+            local_quota = min(len(local_items), limit // 2)
+            remote_quota = min(len(remote_items), limit - local_quota)
+            selected = local_items[:local_quota] + remote_items[:remote_quota]
+            remaining = limit - len(selected)
+            if remaining > 0:
+                selected.extend(local_items[local_quota:local_quota + remaining])
+                remaining = limit - len(selected)
+            if remaining > 0:
+                selected.extend(remote_items[remote_quota:remote_quota + remaining])
+            memories = selected
+        else:
+            memories = unique[:limit]
         if not memories:
             return [], ""
         lines = []
@@ -1265,8 +1290,8 @@ class ContextMixin:
             source = str(item.get("source") or "")
             if str(item.get("status") or "") == "superseded":
                 label = "旧记忆（历史，不是现在）"
-            elif source == "amo_data":
-                label = "记忆"
+            elif source in ("amo_data", "amo_data_platform"):
+                label = "长期记忆" if source == "amo_data_platform" else "记忆"
             elif source == "companion":
                 label = "陪伴记忆"
             else:

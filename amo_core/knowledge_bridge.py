@@ -18,6 +18,9 @@
 
 from __future__ import annotations
 
+import asyncio
+import hashlib
+import json
 import logging
 import os
 import queue
@@ -63,7 +66,8 @@ class KnowledgeBridge:
         self._inflight = 0
         self.counters = {"queued": 0, "dropped": 0, "processed": 0, "added": 0,
                          "attached": 0, "similar": 0, "conflict": 0, "skipped": 0,
-                         "failed": 0}
+                         "failed": 0, "remote_added": 0, "remote_failed": 0,
+                         "remote_skipped": 0}
 
     # ── 开关 ──────────────────────────────────────────────────────
     def enabled(self) -> bool:
@@ -159,6 +163,9 @@ class KnowledgeBridge:
         engine, scheduler = self._runtime()
         if engine is None:
             self.counters["failed"] += len(batch)
+            for item in batch:
+                scope_type, scope_id, _source_type = self._scope_of(item)
+                self._push_committed_memory(item, scope_type, scope_id)
             return
         for item in batch:
             scope_type, scope_id, source_type = self._scope_of(item)
@@ -169,15 +176,18 @@ class KnowledgeBridge:
                 "scope_id": scope_id,
                 "kind": item.get("kind") or "",
             }
-            result = engine.consider_safe(payload, source={
-                "source_type": source_type,
-                "origin_id": "",
-                "name": str(item.get("kind") or "")[:40],
-                "excerpt": str(item.get("content") or "")[:500],
-            }, scope_type=scope_type, scope_id=scope_id, caller="terminal",
-                screener=str(item.get("screener") or ""))
+            try:
+                result = engine.consider_safe(payload, source={
+                    "source_type": source_type,
+                    "origin_id": "",
+                    "name": str(item.get("kind") or "")[:40],
+                    "excerpt": str(item.get("content") or "")[:500],
+                }, scope_type=scope_type, scope_id=scope_id, caller="terminal",
+                    screener=str(item.get("screener") or ""))
+            except Exception as exc:
+                result = {"status": "failed", "reason": str(exc)}
             self.counters["processed"] += 1
-            key = str(result.get("status") or "failed")
+            key = str((result or {}).get("status") or "failed")
             if key in self.counters:
                 self.counters[key] += 1
             elif key == "duplicate":
@@ -186,13 +196,137 @@ class KnowledgeBridge:
                 self.counters["failed"] += 1
             if key == "failed":
                 try:
-                    scheduler.enqueue(payload, error=str(result.get("reason") or ""))
+                    scheduler.enqueue(payload, error=str((result or {}).get("reason") or ""))
                 except Exception:
                     pass
+            # The upstream memory write already succeeded. AKC's local learning
+            # filter is independent and must not veto the canonical shared-store mirror.
+            self._push_committed_memory(item, scope_type, scope_id)
         try:
             scheduler.run(limit=min(3, self.batch))
         except Exception as exc:
             self._warn_once("scheduler", "重试队列执行失败：%s" % exc)
+
+    def _push_committed_memory(self, item, scope_type: str, scope_id: str) -> None:
+        """Push only already-committed memories to the shared PostgreSQL store.
+
+        Raw chat-message observations are intentionally excluded. The local queue/thread
+        isolates network latency from the live reply path; failure never rolls back local memory.
+        """
+        kind = str(item.get("kind") or "fact").strip().lower()
+        if str(item.get("screener") or "") == "chat_message" or kind in {
+            "message", "chat_message", "dialogue", "conversation",
+        }:
+            self.counters["remote_skipped"] += 1
+            return
+        content = str(item.get("content") or "").strip()
+        if len(content) < 8:
+            self.counters["remote_skipped"] += 1
+            return
+        relationship_uid = str(os.environ.get("AMO_DATA_RELATIONSHIP_UID") or "").strip()
+        if scope_type == "private" and (
+            not relationship_uid or str(scope_id) != relationship_uid
+        ):
+            self.counters["remote_skipped"] += 1
+            return
+        try:
+            from .knowledge import AmoDataGateway
+            gateway = AmoDataGateway.from_env(logger=self.logger, timeout=2.0)
+            if not gateway.enabled:
+                self.counters["remote_skipped"] += 1
+                return
+            domain_map = {
+                "family": "life_history.family",
+                "education": "life_history.education",
+                "relationship": "life_history.relationships",
+                "wedding": "life_history.wedding",
+                "skill": "life_history.skills",
+                "career": "life_history.career",
+                "product": "life_history.product",
+                "persona": "persona",
+            }
+            track_map = {
+                "family": "FAMILY_HOME",
+                "education": "EDUCATION",
+                "relationship": "RELATIONSHIPS",
+                "wedding": "RELATIONSHIPS",
+                "skill": "INTERESTS_SKILLS",
+                "career": "WORK_INDEPENDENCE",
+                "product": "WORK_INDEPENDENCE",
+            }
+            category_map = {
+                "family": "FAMILY",
+                "education": "ACADEMIC_EXPERIENCE",
+                "relationship": "RELATIONSHIP",
+                "wedding": "RELATIONSHIP",
+                "skill": "SKILL",
+                "career": "WORK",
+                "product": "WORK",
+            }
+            relationship_uid = str(os.environ.get("AMO_DATA_RELATIONSHIP_UID") or "").strip()
+            visibility = (
+                "RELATIONSHIP"
+                if scope_type == "private" and relationship_uid and str(scope_id) == relationship_uid
+                else "PRIVATE"
+            )
+            metadata = {
+                "domain": domain_map.get(kind, "life_history"),
+                "memory_type": kind[:60],
+                "event_precision": "UNKNOWN",
+                "life_stage": "UNKNOWN",
+                "life_track": track_map.get(kind, "MAJOR_TURNING_POINTS"),
+                "event_category": category_map.get(kind, "OTHER"),
+                "visibility": visibility,
+            }
+            supplied_metadata = item.get("metadata")
+            if isinstance(supplied_metadata, dict):
+                for key in (
+                    "domain", "memory_type", "event_precision", "event_start", "event_end",
+                    "life_stage", "life_track", "event_category",
+                    "age_start_month", "age_end_month", "source_ref", "importance", "clarity",
+                    "emotional_context",
+                ):
+                    if key in supplied_metadata:
+                        metadata[key] = supplied_metadata[key]
+            source_ref = (
+                str(supplied_metadata.get("source_ref") or "")
+                if isinstance(supplied_metadata, dict) else ""
+            )
+            stable_payload = json.dumps({
+                "scope_type": scope_type,
+                "scope_id": str(scope_id),
+                "content": content,
+                "source_ref": source_ref,
+                "metadata": metadata,
+            }, ensure_ascii=False, sort_keys=True, default=str)
+            stable = hashlib.sha256(stable_payload.encode("utf-8")).hexdigest()
+            entry = {
+                "id": stable,
+                "content": content[:30000],
+                "category": kind,
+                "title": str(item.get("title") or kind)[:300],
+                "summary": content[:500],
+                "status": "active",
+                "verification_level": "UNCONFIRMED",
+                "metadata": metadata,
+            }
+            result = asyncio.run(gateway.create_memory(
+                entry,
+                scope_type=scope_type,
+                source_ref=source_ref or ("terminal:committed-memory:" + stable),
+                scope_entity_id=scope_id,
+            ))
+            if result and result.get("id"):
+                self.counters["remote_added"] += 1
+            else:
+                self.counters["remote_failed"] += 1
+        except ValueError as exc:
+            # An unmapped QQ group is not sent as a fake UUID or leaked to private scope.
+            self.counters["remote_skipped"] += 1
+            self._warn_once("remote-scope", "共享记忆未写入（群实体未映射或参数无效）：%s" % exc)
+        except Exception as exc:
+            self.counters["remote_failed"] += 1
+            self._warn_once("remote-write", "共享长期记忆写入失败（本地记忆不受影响）：%s" % exc)
 
     def _scope_of(self, item) -> tuple:
         raw_scope = str(item.get("scope") or "private").lower()
