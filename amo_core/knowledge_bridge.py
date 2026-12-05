@@ -203,15 +203,18 @@ class KnowledgeBridge:
 
             result = None
             for attempt in range(3):
-                result = self.link.remember(
-                    content,
-                    kind="KNOWLEDGE_" + str(profile.get("category") or "GENERAL").upper(),
-                    origin_id=origin_id or digest,
-                    idempotency_key=key,
-                    metadata=metadata,
-                    source_type=source_type,
-                    category="OTHER",
-                )
+                try:
+                    result = self.link.remember(
+                        content,
+                        kind="KNOWLEDGE_" + str(profile.get("category") or "GENERAL").upper(),
+                        origin_id=origin_id or digest,
+                        idempotency_key=key,
+                        metadata=metadata,
+                        source_type=source_type,
+                        category="OTHER",
+                    )
+                except Exception as exc:
+                    result = {"ok": False, "status": "error", "reason": str(exc)}
                 if result.get("ok") or result.get("status") in {"denied", "disabled", "skipped", "unavailable"}:
                     break
                 if attempt < 2:
