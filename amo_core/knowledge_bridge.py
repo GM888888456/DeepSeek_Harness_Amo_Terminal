@@ -27,12 +27,13 @@ from .knowledge import (
     KnowledgeDBState,
     KnowledgeManager,
     KnowledgeService,
+    ScopeGrant,
     LearningEngine,
     LearningScheduler,
     RetryPolicy,
 )
 
-__all__ = ["KnowledgeBridge", "configure", "flush", "get_bridge", "observe_memory", "reset"]
+__all__ = ["KnowledgeBridge", "configure", "flush", "get_bridge", "observe_memory", "retrieve_knowledge", "reset"]
 
 _LOG = logging.getLogger("amo_akc")
 
@@ -124,6 +125,40 @@ class KnowledgeBridge:
             except Exception:
                 pass
             self._manager = None
+
+    # ── 本地检索：纯 SQLite/FTS5，不调用任何模型或云端服务 ────────
+    def retrieve(self, query: str, *, uid: str = "", scope: str = "private",
+                 group_id: str = "", limit: int = 3, budget_chars: int = 1200) -> dict:
+        if self._closed or self._broken:
+            return {"items": [], "text": "", "total": 0, "mode": "unavailable"}
+        try:
+            if self.plugin is not None and not self.plugin.cfg_bool("enable_knowledge_recall", True):
+                return {"items": [], "text": "", "total": 0, "mode": "disabled"}
+        except Exception:
+            return {"items": [], "text": "", "total": 0, "mode": "disabled"}
+        _, _ = self._runtime()
+        if self._service is None:
+            return {"items": [], "text": "", "total": 0, "mode": "unavailable"}
+        scope = str(scope or "private").strip().lower()
+        grants = []
+        if scope == "private" and str(uid or "").strip():
+            grants.append(ScopeGrant("private", str(uid).strip()))
+        elif scope == "group" and str(group_id or "").strip():
+            # 群聊只允许全局知识 + 当前群知识，绝不带入发言者私聊资料。
+            grants.append(ScopeGrant("group", str(group_id).strip()))
+        result = self._service.retrieve(
+            str(query or "").strip(),
+            caller="terminal_runtime",
+            grants=grants,
+            limit=max(1, min(6, int(limit))),
+            budget_chars=max(300, min(3000, int(budget_chars))),
+            log=True,
+            statuses=["active", "unverified"],
+        )
+        result["retrieval_backend"] = "LOCAL_SQLITE_FTS5_TRIGRAM"
+        result["llm_calls"] = 0
+        result["remote_calls"] = 0
+        return result
 
     # ── 内部：线程与处理 ──────────────────────────────────────────
     def _ensure_worker(self) -> None:
@@ -281,6 +316,15 @@ def configure(plugin=None, **kwargs) -> KnowledgeBridge:
                 pass
         _BRIDGE = KnowledgeBridge(plugin, **kwargs)
         return _BRIDGE
+
+
+def retrieve_knowledge(plugin, query: str, **kwargs) -> dict:
+    """聊天上下文的本地知识检索入口：只查本机 SQLite，不触发模型调用。"""
+    try:
+        return get_bridge(plugin).retrieve(query, **kwargs)
+    except Exception as exc:
+        _LOG.debug("[akc] 本地检索失败（忽略）：%s", exc)
+        return {"items": [], "text": "", "total": 0, "mode": "error"}
 
 
 def observe_memory(plugin, item) -> bool:
