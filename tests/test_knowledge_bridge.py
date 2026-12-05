@@ -133,6 +133,42 @@ class LearningTest(BridgeCase):
 
 
 class SharedMemorySyncTest(BridgeCase):
+    def test_structured_life_event_metadata_survives_background_mirroring(self):
+        bridge = self.bridge()
+        captured = []
+
+        class RemoteGateway:
+            enabled = True
+
+            async def create_memory(self, entry, **kwargs):
+                captured.append((entry, kwargs))
+                return {"id": "remote-dated-event"}
+
+        metadata = {
+            "domain": "life_history.daily_life",
+            "memory_type": "LIFE_EVENT",
+            "event_precision": "DAY",
+            "event_start": "2026-12-05T00:00:00+08:00",
+            "life_stage": "POST_25",
+            "life_track": "DAILY_LIFE",
+            "event_category": "DAILY_LIFE",
+            "age_start_month": 312,
+            "source_ref": "conversation:2026-12-05",
+        }
+        with mock.patch.dict(os.environ, {"AMO_DATA_RELATIONSHIP_UID": "spouse-uid"}):
+            with mock.patch("amo_core.knowledge.AmoDataGateway.from_env",
+                            return_value=RemoteGateway()):
+                bridge._push_committed_memory(
+                    {"kind": "fact", "content": "25岁以后发生的一件有明确日期的生活事件。",
+                     "metadata": metadata},
+                    "private", "spouse-uid",
+                )
+        entry, kwargs = captured[0]
+        self.assertEqual(entry["metadata"]["event_precision"], "DAY")
+        self.assertEqual(entry["metadata"]["life_stage"], "POST_25")
+        self.assertEqual(entry["metadata"]["life_track"], "DAILY_LIFE")
+        self.assertEqual(kwargs["source_ref"], "conversation:2026-12-05")
+
     def test_non_spouse_private_memory_is_not_mirrored_to_shared_owner_store(self):
         bridge = self.bridge()
         with mock.patch("amo_core.knowledge.AmoDataGateway.from_env") as gateway_factory:
