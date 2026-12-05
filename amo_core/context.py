@@ -1271,8 +1271,8 @@ class ContextMixin:
         if local_items and remote_items:
             # Keep local recall first, but reserve shared-store capacity so a full local
             # short-term result set cannot starve long-term life-history memories.
-            local_quota = min(len(local_items), max(1, limit // 2))
-            remote_quota = min(len(remote_items), max(1, limit - local_quota))
+            local_quota = min(len(local_items), limit // 2)
+            remote_quota = min(len(remote_items), limit - local_quota)
             selected = local_items[:local_quota] + remote_items[:remote_quota]
             remaining = limit - len(selected)
             if remaining > 0:
