@@ -281,7 +281,7 @@ class KnowledgeBridge:
                 for key in (
                     "domain", "memory_type", "event_precision", "event_start", "event_end",
                     "life_stage", "life_track", "event_category",
-                    "age_start_month", "age_end_month", "importance", "clarity",
+                    "age_start_month", "age_end_month", "source_ref", "importance", "clarity",
                     "emotional_context",
                 ):
                     if key in supplied_metadata:
@@ -299,7 +299,7 @@ class KnowledgeBridge:
             result = asyncio.run(gateway.create_memory(
                 entry,
                 scope_type=scope_type,
-                source_ref="terminal:committed-memory:" + stable,
+                source_ref=str(supplied_metadata.get("source_ref") or ("terminal:committed-memory:" + stable)) if isinstance(supplied_metadata, dict) else ("terminal:committed-memory:" + stable),
                 scope_entity_id=scope_id,
             ))
             if result and result.get("id"):
