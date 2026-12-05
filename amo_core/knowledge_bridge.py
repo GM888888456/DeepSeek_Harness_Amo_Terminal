@@ -4,9 +4,9 @@
 为什么是独立线程而不是 asyncio 任务：知识库是同步 SQLite 写，放进事件循环会卡住
 其它协程；放线程里，聊天的 await 链完全感知不到它。桥本身只做三件事：
 
-1. **开关**：默认关。只有宿主显式配置 ``enable_knowledge_learn=true``
-   （或验证时设环境变量 ``AMO_KNOWLEDGE=1``）才启用。没配置系统的宿主（测试、
-   别的运行环境）一律当关，避免误建库。
+1. **开关**：学习写入由 ``enable_knowledge_learn`` 控制（Terminal 默认开）；
+   没有配置系统的宿主一律当关。聊天检索另由 ``enable_knowledge_recall`` 控制，
+   默认开启，只查本机 SQLite，不依赖学习开关。
 2. **排队**：``observe()`` 只往内存队列塞一条，立刻返回；队列满了也不阻塞
    （``put_nowait`` 失败就丢弃并计数）。
 3. **兜底**：初始化失败、单条学习失败都只写日志/计数，异常不出线程；
@@ -27,12 +27,13 @@ from .knowledge import (
     KnowledgeDBState,
     KnowledgeManager,
     KnowledgeService,
+    ScopeGrant,
     LearningEngine,
     LearningScheduler,
     RetryPolicy,
 )
 
-__all__ = ["KnowledgeBridge", "configure", "flush", "get_bridge", "observe_memory", "reset"]
+__all__ = ["KnowledgeBridge", "configure", "flush", "get_bridge", "observe_memory", "retrieve_knowledge", "reset"]
 
 _LOG = logging.getLogger("amo_akc")
 
@@ -54,6 +55,7 @@ class KnowledgeBridge:
         self._queue = queue.Queue(maxsize=QUEUE_LIMIT)
         self._thread = None
         self._lock = threading.Lock()
+        self._runtime_lock = threading.RLock()
         self._manager = None
         self._service = None
         self._engine = None
@@ -124,6 +126,50 @@ class KnowledgeBridge:
             except Exception:
                 pass
             self._manager = None
+
+    # ── 本地检索：纯 SQLite/FTS5，不调用任何模型或云端服务 ────────
+    def retrieve(self, query: str, *, uid: str = "", scope: str = "private",
+                 group_id: str = "", limit: int = 3, budget_chars: int = 1200) -> dict:
+        if self._closed or self._broken:
+            return {"items": [], "text": "", "total": 0, "mode": "unavailable"}
+        try:
+            if self.plugin is not None and not self.plugin.cfg_bool("enable_knowledge_recall", True):
+                return {"items": [], "text": "", "total": 0, "mode": "disabled"}
+        except Exception:
+            return {"items": [], "text": "", "total": 0, "mode": "disabled"}
+        _, _ = self._runtime()
+        if self._service is None:
+            return {"items": [], "text": "", "total": 0, "mode": "unavailable"}
+        scope = str(scope or "private").strip().lower()
+        grants = []
+        if scope == "private" and str(uid or "").strip():
+            grants.append(ScopeGrant("private", str(uid).strip()))
+        elif scope == "group" and str(group_id or "").strip():
+            # 群聊只允许全局知识 + 当前群知识，绝不带入发言者私聊资料。
+            grants.append(ScopeGrant("group", str(group_id).strip()))
+        result = self._service.retrieve(
+            str(query or "").strip(),
+            caller="terminal_runtime",
+            grants=grants,
+            limit=max(1, min(6, int(limit))),
+            budget_chars=max(300, min(3000, int(budget_chars))),
+            log=True,
+            statuses=["active", "unverified"],
+        )
+        result["retrieval_backend"] = "LOCAL_SQLITE_FTS5_TRIGRAM"
+        if not result.get("items"):
+            # 没有本地证据时只返回离线来源目录；不发起 HTTP 请求，不伪装成已查证。
+            try:
+                from .knowledge.source_catalog import find_source_routes, render_source_routes
+                routes = find_source_routes(query, limit=3)
+                result["acquisition_routes"] = routes
+                result["text"] = render_source_routes(query, limit=3)
+                result["chars"] = len(result["text"])
+            except Exception:
+                result["acquisition_routes"] = []
+        result["llm_calls"] = 0
+        result["remote_calls"] = 0
+        return result
 
     # ── 内部：线程与处理 ──────────────────────────────────────────
     def _ensure_worker(self) -> None:
@@ -205,6 +251,10 @@ class KnowledgeBridge:
         return "private", uid, "private_chat"
 
     def _runtime(self) -> tuple:
+        with self._runtime_lock:
+            return self._runtime_locked()
+
+    def _runtime_locked(self) -> tuple:
         if self._engine is not None:
             return self._engine, self._scheduler
         if self._broken:
@@ -281,6 +331,15 @@ def configure(plugin=None, **kwargs) -> KnowledgeBridge:
                 pass
         _BRIDGE = KnowledgeBridge(plugin, **kwargs)
         return _BRIDGE
+
+
+def retrieve_knowledge(plugin, query: str, **kwargs) -> dict:
+    """聊天上下文的本地知识检索入口：只查本机 SQLite，不触发模型调用。"""
+    try:
+        return get_bridge(plugin).retrieve(query, **kwargs)
+    except Exception as exc:
+        _LOG.debug("[akc] 本地检索失败（忽略）：%s", exc)
+        return {"items": [], "text": "", "total": 0, "mode": "error"}
 
 
 def observe_memory(plugin, item) -> bool:

@@ -39,6 +39,21 @@ __all__ = ["KnowledgeManager"]
 MANIFEST_NAME = "manifest.json"
 PLUGIN_NAME = "DeepSeek_Harness_Amo_Terminal"
 
+# 同一进程内多个 manager 指向同一个 AKC 文件时，共享初始化锁。
+# BEGIN IMMEDIATE 负责跨进程串行化；路径锁避免线程同时执行 WAL/迁移前置 PRAGMA。
+_PATH_LOCKS = {}
+_PATH_LOCKS_GUARD = threading.Lock()
+
+
+def _lock_for_path(path: str):
+    key = os.path.normcase(os.path.realpath(path))
+    with _PATH_LOCKS_GUARD:
+        lock = _PATH_LOCKS.get(key)
+        if lock is None:
+            lock = threading.RLock()
+            _PATH_LOCKS[key] = lock
+        return lock
+
 
 def _default_logger():
     try:
@@ -82,7 +97,7 @@ class KnowledgeManager:
         self.layout = {}
         self.degraded = []
         self.db = None
-        self._lock = threading.RLock()
+        self._lock = _lock_for_path(self.db_path)
         self._last_backup = ""
 
     # ── 对外：生命周期 ────────────────────────────────────────────

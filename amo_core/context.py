@@ -31,6 +31,7 @@ except Exception:  # pragma: no cover
     logger = logging.getLogger("amo_terminal")
 
 from .shared import *
+from .knowledge.query_gate import knowledge_query_worthy as _knowledge_query_worthy
 try:
     from .context_budget import ContextBudget
 except ImportError:  # pragma: no cover
@@ -85,12 +86,17 @@ class ContextMixin:
                 budgets.pop(next(iter(budgets)))
         return budget
 
+    @staticmethod
+    def _knowledge_query_worthy(text):
+        """兼容入口；具体规则集中在纯函数模块，便于离线测试。"""
+        return _knowledge_query_worthy(text)
+
     def _lean_parts(self, parts, umo=""):
         """统一入口：只由 ContextBudget 决定注入多少。"""
         try:
             budget = self._budget_for(umo)
             kept, audit = budget.fit(
-                parts, allow_layers=("core", "state", "memory", "task", "dialogue", "tools")
+                parts, allow_layers=("core", "state", "memory", "knowledge", "task", "dialogue", "tools")
             )
             logger.debug("[amo] %s" % audit)
             return kept
@@ -663,6 +669,28 @@ class ContextMixin:
         except Exception:
             pass
         _, memory_text = await self._recall(uid, event.message_str or "", event)
+        knowledge_text = ""
+        try:
+            _knowledge_query = event.message_str or ""
+            if (self.cfg_bool("enable_knowledge_recall", True)
+                    and self._knowledge_query_worthy(_knowledge_query)):
+                from .knowledge_bridge import retrieve_knowledge
+                _knowledge_private = bool(event.is_private_chat())
+                _knowledge_scope = "private" if _knowledge_private else "group"
+                _knowledge_group = "" if _knowledge_private else str(event.get_group_id() or "")
+                _knowledge_result = await asyncio.to_thread(
+                    retrieve_knowledge,
+                    self,
+                    _knowledge_query,
+                    uid=str(uid or ""),
+                    scope=_knowledge_scope,
+                    group_id=_knowledge_group,
+                    limit=self.cfg_int("knowledge_recall_limit", 3),
+                    budget_chars=self.cfg_int("knowledge_recall_budget_chars", 1200),
+                )
+                knowledge_text = str((_knowledge_result or {}).get("text") or "").strip()
+        except Exception as _knowledge_exc:
+            logger.debug("[amo] 本地知识检索失败（不影响聊天）: %s" % _knowledge_exc)
         self_name, self_uid, self_qq_nick, self_display = await self._self_identity(event)
         # 2026-12-03：身份变化只在她刚改过名 / 这句话提到旧名字时注入 1~2 行，
         # 不做每轮常驻的身份历史提示词。
@@ -1050,6 +1078,8 @@ class ContextMixin:
             parts.append(_state_text)
         if memory_text:
             parts.append("【关于对方的记忆】\n" + memory_text)
+        if knowledge_text:
+            parts.append("【知识资料】\n" + knowledge_text)
         if cross_text:
             parts.append(cross_text)
         if time_text:

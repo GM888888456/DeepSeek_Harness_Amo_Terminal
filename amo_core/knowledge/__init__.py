@@ -10,9 +10,9 @@
     models.py     一条知识/一个来源的形状
     manager.py    生命周期：初始化、迁移、备份、健康检查
 
-P1 只有地基：**没有**学习入口、**没有**检索、**没有**接任何现有调用点。
-P2 起 ``service.py`` 才对外提供 add/search/update/…，届时模块之间只认 service，
-不允许直接摸 ``manager.db``。
+AKC 已包含本地 SQLite 存储、版本迁移、来源/关系/冲突、学习引擎与 FTS5 trigram 检索。
+所有业务模块只经 ``KnowledgeService`` 访问，不允许直接摸 ``manager.db``；
+聊天上下文由 ``KnowledgeBridge`` 显式调用本地检索，不请求云端搜索或 Embedding API。
 
 用法（P2 之后才会真正被插件调用）::
 
@@ -83,6 +83,7 @@ from .service import KnowledgeService
 from .learning_engine import LearningEngine
 from .scheduler import LearningScheduler, RetryPolicy
 from .retriever import Retriever, package, sanitize_for_injection
+from .document_import import extract_sections, import_file, import_paths
 
 __all__ = [
     "DB_NAME",
@@ -108,6 +109,9 @@ __all__ = [
     "Retriever",
     "package",
     "sanitize_for_injection",
+    "extract_sections",
+    "import_file",
+    "import_paths",
     "KnowledgeError",
     "KnowledgeUnavailable",
     "NotFound",

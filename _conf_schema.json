@@ -200,6 +200,23 @@
     "default": true,
     "hint": "终端/金融/医疗/市场/图片这类模块调用 add 时只能写 scope=module/<模块名>，不能写全局、不能读别人的作用域；幂等键 + 内容哈希双去重。关掉后模块的知识写入直接返回 disabled。"
   },
+  "enable_knowledge_recall": {
+    "type": "bool",
+    "description": "聊天时启用本地知识检索",
+    "default": true,
+    "hint": "只查本机 plugin_data/Astrbot_Amo_knowledge/knowledge.db 的 SQLite FTS5 索引，不请求云端搜索、不调用 Embedding API，也不额外调用 LLM。群聊只读全局知识和当前群知识，私聊只读全局知识和当前用户私有知识。"
+  },
+  "knowledge_recall_limit": {
+    "type": "int",
+    "description": "每轮最多检索几条本地知识",
+    "default": 3
+  },
+  "knowledge_recall_budget_chars": {
+    "type": "int",
+    "description": "本地知识注入字符预算",
+    "default": 1200,
+    "hint": "知识资料有独立上下文预算，不挤占个人记忆和最近聊天。"
+  },
   "familiar_msg_count": {
     "type": "int",
     "description": "自动升为「熟识」所需消息数",

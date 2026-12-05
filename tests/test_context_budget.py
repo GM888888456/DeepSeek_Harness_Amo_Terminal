@@ -49,6 +49,7 @@ class BudgetTest(unittest.TestCase):
         self.assertEqual(CB.ContextBudget.layer_of("【当前状态】\n工作：已入职"), "state")
         self.assertEqual(CB.ContextBudget.layer_of("[CURRENT_STATE]\n工作状态：employed"), "state")
         self.assertEqual(CB.ContextBudget.layer_of("【关于阿墨的记忆】\n他喜欢…"), "memory")
+        self.assertEqual(CB.ContextBudget.layer_of("【知识资料】\n<knowledge-data>…"), "knowledge")
         self.assertEqual(CB.ContextBudget.layer_of("【群聊】这是群聊"), "core")
         self.assertEqual(CB.ContextBudget.layer_of("【调试】内部日志"), "drop")
 
@@ -87,7 +88,7 @@ class BudgetTest(unittest.TestCase):
         budget = CB.ContextBudget()
         budget.fit(["【心情】心情：平静。", "【群聊】这是群聊。"])
         audit = budget.audit()
-        for name in ("context=", "core=", "state=", "task="):
+        for name in ("context=", "core=", "state=", "memory=", "knowledge=", "task="):
             self.assertIn(name, audit)
 
     def test_total_spent_never_exceeds_total(self):
@@ -99,3 +100,16 @@ class BudgetTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+
+    def test_knowledge_has_an_independent_budget_from_personal_memory(self):
+        budget = CB.ContextBudget()
+        self.assertGreater(budget.allocations["knowledge"], 0)
+        self.assertGreater(budget.allocations["memory"], 0)
+        self.assertNotEqual(budget.allocations["knowledge"], budget.allocations["memory"])
+        kept, _ = budget.fit([
+            "【知识资料】\n<knowledge-data>重庆位于中国西南地区。</knowledge-data>",
+            "【关于阿墨的记忆】\n他之前告诉过你的个人经历。",
+        ])
+        self.assertEqual(len(kept), 2)

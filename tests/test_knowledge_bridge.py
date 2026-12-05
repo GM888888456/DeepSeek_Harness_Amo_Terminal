@@ -16,7 +16,7 @@ if PLUGIN not in sys.path:
     sys.path.insert(0, PLUGIN)
 
 from amo_core import knowledge_bridge as kb
-from amo_core.knowledge import KnowledgeDBState, KnowledgeManager
+from amo_core.knowledge import KnowledgeDBState, KnowledgeEntry, KnowledgeManager
 from amo_core.memory_ops import MemoryOpsMixin
 
 WAL = "SQLite 的 WAL 模式允许读写并发进行，写入不会阻塞读取"
@@ -152,3 +152,4 @@ class HookTest(BridgeCase):
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
+

@@ -30,13 +30,14 @@ LAYER_RATIOS = {
     "core": 0.30,     # 人格 + 唯一规则块 + 群名单（每轮都在）
     "state": 0.15,    # 时间/天气/心情/日程/生理/语气
     "memory": 0.10,
-    "task": 0.10,     # 关系网/承诺/临时说明
-    "dialogue": 0.25,  # 聊天本身最不该被压：8 条近聊 ≈ 350 token，够用
-    "tools": 0.10,
+    "knowledge": 0.06, # 本地 AKC 检索证据：独立小预算，不挤占个人记忆
+    "task": 0.08,     # 关系网/承诺/临时说明
+    "dialogue": 0.23,  # 聊天本身最不该被压
+    "tools": 0.08,
 }
 
 #: 层的固定顺序（也是裁剪时的优先级：后面的先让）
-LAYER_ORDER = ("core", "state", "memory", "task", "dialogue", "tools")
+LAYER_ORDER = ("core", "state", "memory", "knowledge", "task", "dialogue", "tools")
 
 #: 永远不注入模型的块
 DROP_PREFIXES = (
@@ -53,6 +54,9 @@ STATE_PREFIXES = (
 
 #: 记忆层
 MEMORY_PREFIXES = ("【关于", "【记忆】", "【长期记忆")
+
+#: 本地知识层：与个人记忆分开预算，避免教材/百科资料挤掉关系记忆
+KNOWLEDGE_PREFIXES = ("【知识资料】", "【本地知识】")
 
 #: 任务层（用到才给）
 TASK_PREFIXES = (
@@ -128,7 +132,7 @@ class ContextBudget:
         if overflow <= 0:
             return
         # 从最低优先级开始削：tools → dialogue → task → memory → state
-        for name in ("tools", "dialogue", "task", "memory", "state", "core"):
+        for name in ("tools", "dialogue", "task", "knowledge", "memory", "state", "core"):
             if overflow <= 0:
                 break
             take = min(overflow, self.allocations[name])
@@ -171,6 +175,7 @@ class ContextBudget:
         for name, prefixes in (
             ("state", STATE_PREFIXES),
             ("memory", MEMORY_PREFIXES),
+            ("knowledge", KNOWLEDGE_PREFIXES),
             ("task", TASK_PREFIXES),
             ("core", CORE_PREFIXES),
         ):

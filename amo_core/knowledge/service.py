@@ -510,7 +510,7 @@ class KnowledgeService:
                  **filters) -> dict:
         """检索 + 注入包装。
 
-        P4 只提供能力，**不接聊天**：谁要用谁显式拿 ``text`` 并计入自己的预算。
+        本方法只做本地检索与安全包装，不调用模型；调用方负责把 text 计入自己的预算。
         """
         from .retriever import Retriever
 

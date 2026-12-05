@@ -1,0 +1,46 @@
+name: AKC local knowledge
+
+on:
+  pull_request:
+    paths:
+      - "amo_core/knowledge/**"
+      - "amo_core/knowledge_bridge.py"
+      - "amo_core/knowledge/manager.py"
+      - "amo_core/context.py"
+      - "amo_core/context_budget.py"
+      - "_conf_schema.json"
+      - "tests/test_knowledge_document_import.py"
+      - "tests/test_knowledge_local_retrieval.py"
+      - "tests/test_knowledge_source_catalog.py"
+      - "tests/test_knowledge_retrieval.py"
+      - "tests/test_knowledge_context_integration.py"
+      - "tests/test_context_budget.py"
+      - "requirements.txt"
+
+jobs:
+  local-knowledge-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install local parser dependencies
+        run: python -m pip install --upgrade pip && pip install -r requirements.txt
+      - name: Run local AKC and context tests
+        shell: bash
+        run: |
+          set -e
+          for test_file in \
+            test_knowledge_document_import.py \
+            test_knowledge_local_retrieval.py \
+            test_knowledge_source_catalog.py \
+            test_knowledge_retrieval.py \
+            test_knowledge_context_integration.py \
+            test_knowledge_service.py \
+            test_knowledge_init.py \
+            test_knowledge_stress.py \
+            test_context_budget.py
+          do
+            python -m unittest discover -s tests -p "$test_file" -v
+          done
