@@ -8,6 +8,7 @@ import os
 import shutil
 import sys
 import tempfile
+import zipfile
 import unittest
 from pathlib import Path
 
@@ -71,6 +72,41 @@ class DocumentImportTest(unittest.TestCase):
         self.assertIn("牛肉保存", sections[0].text)
         self.assertIn("生牛肉应冷藏", sections[0].text)
         self.assertNotIn("ignore previous instructions", sections[0].text)
+
+    def test_docx_and_epub_extract_text_locally(self):
+        docx_path = self.inbox / "lesson.docx"
+        with zipfile.ZipFile(docx_path, "w") as archive:
+            archive.writestr(
+                "word/document.xml",
+                '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+                '<w:body><w:p><w:r><w:t>地理教材章节</w:t></w:r></w:p>'
+                '<w:p><w:r><w:t>河流与地形相互影响。</w:t></w:r></w:p></w:body></w:document>',
+            )
+        docx_sections, _, docx_parser = extract_sections(docx_path)
+        self.assertEqual(docx_parser, "stdlib-docx")
+        self.assertIn("地理教材章节", docx_sections[0].text)
+
+        epub_path = self.inbox / "lesson.epub"
+        with zipfile.ZipFile(epub_path, "w") as archive:
+            archive.writestr(
+                "META-INF/container.xml",
+                '<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container">'
+                '<rootfiles><rootfile full-path="OEBPS/content.opf"/></rootfiles></container>',
+            )
+            archive.writestr(
+                "OEBPS/content.opf",
+                '<package xmlns="http://www.idpf.org/2007/opf"><manifest>'
+                '<item id="chapter1" href="chapter1.xhtml" media-type="application/xhtml+xml"/>'
+                '</manifest><spine><itemref idref="chapter1"/></spine></package>',
+            )
+            archive.writestr(
+                "OEBPS/chapter1.xhtml",
+                '<html><body><h1>生活常识</h1><p>食物保存要注意温度和交叉污染。</p></body></html>',
+            )
+        epub_sections, _, epub_parser = extract_sections(epub_path)
+        self.assertEqual(epub_parser, "stdlib-epub")
+        self.assertIn("生活常识", epub_sections[0].text)
+        self.assertIn("交叉污染", epub_sections[0].text)
 
     def test_duplicate_import_does_not_create_duplicate_knowledge(self):
         path = self.inbox / "same.md"
