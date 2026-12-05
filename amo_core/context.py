@@ -1248,6 +1248,14 @@ class ContextMixin:
                 except Exception as exc:
                     logger.debug("[amo] 记忆终端召回异常: %s" % exc)
 
+        if allow_recall:
+            try:
+                remote_memories = await self._data_platform_recall(text, limit, event)
+                if remote_memories:
+                    memories.extend(remote_memories)
+            except Exception as exc:
+                logger.debug("[amo] 共享长期记忆合并失败: %s" % exc)
+
         unique = []
         seen = set()
         for item in memories:
@@ -1265,8 +1273,8 @@ class ContextMixin:
             source = str(item.get("source") or "")
             if str(item.get("status") or "") == "superseded":
                 label = "旧记忆（历史，不是现在）"
-            elif source == "amo_data":
-                label = "记忆"
+            elif source in ("amo_data", "amo_data_platform"):
+                label = "长期记忆" if source == "amo_data_platform" else "记忆"
             elif source == "companion":
                 label = "陪伴记忆"
             else:
