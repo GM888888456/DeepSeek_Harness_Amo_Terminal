@@ -1072,7 +1072,7 @@ class ContextMixin:
         if memory_text:
             parts.append("【关于对方的记忆】\n" + memory_text)
         if knowledge_text:
-            parts.append("【可复用知识】\n" + knowledge_text)
+            parts.append("【可复用知识（待核验内容只能作为线索，不可当作已证实事实）】\n" + knowledge_text)
         if cross_text:
             parts.append(cross_text)
         if time_text:
