@@ -9,7 +9,6 @@ import html
 import json
 import os
 import re
-import shutil
 import zipfile
 from dataclasses import dataclass
 from html.parser import HTMLParser
