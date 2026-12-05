@@ -255,6 +255,12 @@ class KnowledgeBridge:
                 "career": "WORK",
                 "product": "WORK",
             }
+            relationship_uid = str(os.environ.get("AMO_DATA_RELATIONSHIP_UID") or "").strip()
+            visibility = (
+                "RELATIONSHIP"
+                if scope_type == "private" and relationship_uid and str(scope_id) == relationship_uid
+                else "PRIVATE"
+            )
             metadata = {
                 "domain": domain_map.get(kind, "life_history"),
                 "memory_type": kind[:60],
@@ -262,6 +268,7 @@ class KnowledgeBridge:
                 "life_stage": "UNKNOWN",
                 "life_track": track_map.get(kind, "MAJOR_TURNING_POINTS"),
                 "event_category": category_map.get(kind, "OTHER"),
+                "visibility": visibility,
             }
             entry = {
                 "id": stable,
