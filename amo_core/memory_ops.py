@@ -226,7 +226,7 @@ class MemoryOpsMixin:
         for row in remote.get("items") or []:
             if not isinstance(row, dict):
                 continue
-            body = re.sub(r"\\s+", " ", str(row.get("body") or row.get("content") or "")).strip()
+            body = re.sub(r"\s+", " ", str(row.get("body") or row.get("content") or "")).strip()
             if len(body) < 2:
                 continue
             verification = str(row.get("verification") or "UNCONFIRMED").upper()
