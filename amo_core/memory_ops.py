@@ -175,7 +175,7 @@ class MemoryOpsMixin:
         text = str(query or "").lower()
         domains = []
         routes = (
-            (("婚礼", "结婚", "婚姻", "恋爱", "伴侣", "丈夫", "妻子", "青梅竹马"), 
+            (("婚礼", "结婚", "婚姻", "恋爱", "伴侣", "丈夫", "妻子", "青梅竹马", "关系"), 
              ("life_history.relationships", "life_history.wedding")),
             (("小学", "中学", "高中", "大学", "老师", "同学", "校园", "留学", "御茶水", "专业"),
              ("life_history.education",)),
