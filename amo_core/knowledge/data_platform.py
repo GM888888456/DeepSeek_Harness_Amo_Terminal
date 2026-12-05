@@ -173,7 +173,11 @@ class AmoDataGateway:
             if group_entity_id == self.owner_entity_id:
                 raise ValueError("group entity must differ from owner entity")
             participants.append(group_entity_id)
-        visibility = "GROUP" if effective_scope == "group" else "PRIVATE"
+        if effective_scope == "group":
+            visibility = "GROUP"
+        else:
+            requested_visibility = str(meta.get("visibility") or "PRIVATE").upper()
+            visibility = requested_visibility if requested_visibility in {"PRIVATE", "RELATIONSHIP", "PUBLIC"} else "PRIVATE"
         event_start = self._aware_datetime(meta.get("event_start"))
         event_end = self._aware_datetime(meta.get("event_end"))
         precision = str(meta.get("event_precision") or "").upper()
@@ -290,7 +294,7 @@ class AmoDataGateway:
             default_visibility = ["GROUP", "PUBLIC"]
         else:
             anchors = [self.owner_entity_id, *extra_ids]
-            default_visibility = ["PRIVATE", "RELATIONSHIP", "PUBLIC"]
+            default_visibility = ["PRIVATE", "PUBLIC"]
         for value in anchors:
             try:
                 normalized = str(UUID(str(value)))
