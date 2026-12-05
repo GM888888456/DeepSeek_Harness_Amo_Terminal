@@ -6,6 +6,11 @@ from uuid import uuid4
 from amo_core.memory_ops import MemoryOpsMixin
 
 
+class PrivateEvent:
+    def is_private_chat(self):
+        return True
+
+
 class RemoteGateway:
     enabled = True
 
@@ -33,7 +38,7 @@ def test_shared_recall_is_topic_routed_and_private_scoped():
     gateway = RemoteGateway()
     host = MemoryOpsMixin()
     with patch("amo_core.knowledge.AmoDataGateway.from_env", return_value=gateway):
-        items = asyncio.run(host._data_platform_recall("other-user", "你们小时候是什么关系？", 4))
+        items = asyncio.run(host._data_platform_recall("other-user", "你们小时候是什么关系？", 4, PrivateEvent()))
     assert len(items) == 1
     assert items[0]["source"] == "amo_data_platform"
     assert items[0]["life_track"] == "RELATIONSHIPS"
@@ -65,8 +70,16 @@ def test_relationship_memories_are_visible_only_to_configured_spouse_uid():
     host = MemoryOpsMixin()
     with patch.dict(os.environ, {"AMO_DATA_RELATIONSHIP_UID": "spouse-uid"}):
         with patch("amo_core.knowledge.AmoDataGateway.from_env", return_value=gateway):
-            asyncio.run(host._data_platform_recall("spouse-uid", "婚礼是什么时候？", 4))
+            asyncio.run(host._data_platform_recall("spouse-uid", "婚礼是什么时候？", 4, PrivateEvent()))
     assert gateway.calls[0][1]["visibility"] == ["PRIVATE", "RELATIONSHIP", "PUBLIC"]
+
+
+def test_shared_recall_fails_closed_without_a_message_event():
+    gateway = RemoteGateway()
+    host = MemoryOpsMixin()
+    with patch("amo_core.knowledge.AmoDataGateway.from_env", return_value=gateway):
+        assert asyncio.run(host._data_platform_recall("spouse-uid", "回忆一下", 4)) == []
+    assert gateway.calls == []
 
 
 def test_remote_recall_failure_falls_back_without_raising():
@@ -78,4 +91,4 @@ def test_remote_recall_failure_falls_back_without_raising():
 
     host = MemoryOpsMixin()
     with patch("amo_core.knowledge.AmoDataGateway.from_env", return_value=BrokenGateway()):
-        assert asyncio.run(host._data_platform_recall("other-user", "回忆一下", 4)) == []
+        assert asyncio.run(host._data_platform_recall("other-user", "回忆一下", 4, PrivateEvent())) == []
