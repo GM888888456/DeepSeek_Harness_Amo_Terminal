@@ -162,6 +162,9 @@ class KnowledgeBridge:
         engine, scheduler = self._runtime()
         if engine is None:
             self.counters["failed"] += len(batch)
+            for item in batch:
+                scope_type, scope_id, _source_type = self._scope_of(item)
+                self._push_committed_memory(item, scope_type, scope_id)
             return
         for item in batch:
             scope_type, scope_id, source_type = self._scope_of(item)
