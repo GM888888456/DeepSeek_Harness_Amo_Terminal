@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 import asyncio
 import json
+import os
 import unittest
 from unittest.mock import patch
 from uuid import uuid4
@@ -77,6 +78,11 @@ class AmoDataGatewayTests(unittest.TestCase):
                 "clarity": "PRECISE",
                 "importance": 88,
                 "emotional_context": {"mood": "determined"},
+                "life_stage": "POST_25",
+                "life_track": "DAILY_LIFE",
+                "event_category": "DAILY_LIFE",
+                "age_start_month": 312,
+                "age_end_month": 312,
             }),
         }
         group_id = str(uuid4())
@@ -93,6 +99,11 @@ class AmoDataGatewayTests(unittest.TestCase):
         self.assertEqual(payload["importance"], 88)
         self.assertEqual(payload["clarity"], "PRECISE")
         self.assertEqual(payload["emotional_context"], {"mood": "determined"})
+        self.assertEqual(payload["life_stage"], "POST_25")
+        self.assertEqual(payload["life_track"], "DAILY_LIFE")
+        self.assertEqual(payload["event_category"], "DAILY_LIFE")
+        self.assertEqual(payload["age_start_month"], 312)
+        self.assertEqual(payload["age_end_month"], 312)
         self.assertTrue(payload["idempotency_key"].startswith("terminal:knowledge:"))
         self.assertEqual(
             payload["idempotency_key"],
@@ -109,6 +120,19 @@ class AmoDataGatewayTests(unittest.TestCase):
         )
         self.assertEqual(payload["visibility"], "GROUP")
         self.assertEqual(payload["participants"], [self.owner, group_id])
+
+    def test_group_chat_id_can_resolve_through_explicit_entity_map(self):
+        group_id = "123456789"
+        entity_id = str(uuid4())
+        with patch.dict(os.environ, {
+            "AMO_DATA_GROUP_ENTITY_MAP": json.dumps({group_id: entity_id})
+        }):
+            payload = self.gateway.memory_payload(
+                {"id": "mapped-group", "content": "群聊中确认的长期事实。"},
+                scope_type="group", scope_entity_id=group_id,
+            )
+            self.assertEqual(payload["participants"], [self.owner, entity_id])
+            self.assertEqual(payload["visibility"], "GROUP")
 
     def test_group_retrieval_is_anchored_to_group_not_owner(self):
         group_id = str(uuid4())
@@ -142,7 +166,7 @@ class AmoDataGatewayTests(unittest.TestCase):
         method, payload = self.clients[0].calls[0]
         self.assertEqual(method, "create")
         self.assertEqual(payload["owner_entity_id"], self.owner)
-        self.assertEqual(payload["event_precision"], "TERM")
+        self.assertEqual(payload["event_precision"], "UNKNOWN")
         self.assertEqual(payload["visibility"], "PRIVATE")
 
     def test_retrieval_always_scopes_to_owner_and_bounds_query(self):
@@ -159,13 +183,22 @@ class AmoDataGatewayTests(unittest.TestCase):
         self.assertEqual(query["limit"], 50)
         self.assertFalse(query["include_proposed"])
 
+    def test_day_precision_without_a_grounded_date_is_downgraded_to_unknown(self):
+        payload = self.gateway.memory_payload({
+            "id": "undated-day",
+            "content": "某个具体日期发生的事情，但日期没有被提供。",
+            "metadata": {"event_precision": "DAY", "life_stage": "POST_25"},
+        })
+        self.assertEqual(payload["event_precision"], "UNKNOWN")
+        self.assertIsNone(payload["event_start"])
+
     def test_invalid_naive_event_time_is_not_sent(self):
         entry = {
             "id": "local-3", "content": "内容",
             "metadata": {"event_start": "2026-12-05T10:00:00"},
         }
         payload = self.gateway.memory_payload(entry)
-        self.assertEqual(payload["event_precision"], "TERM")
+        self.assertEqual(payload["event_precision"], "UNKNOWN")
         self.assertIsNone(payload["event_start"])
 
     def test_shared_knowledge_link_search_is_local_first_and_remote_opt_in(self):
