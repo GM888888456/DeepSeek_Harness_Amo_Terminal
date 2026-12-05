@@ -100,8 +100,9 @@ class ContextMixin:
             "解释", "定义", "含义", "原因", "步骤", "做法", "保存", "清洗",
             "烹饪", "做饭", "家务", "维修", "急救", "法律", "物理", "数学",
             "化学", "生物", "计算机", "文化", "习俗", "传统", "语法",
+            "可以吗", "能不能", "是否",
         )
-        return ("?" in body or "？" in body or body.endswith("吗") or
+        return ("?" in body or "？" in body or
                 any(term in body for term in knowledge_terms))
 
     def _lean_parts(self, parts, umo=""):
