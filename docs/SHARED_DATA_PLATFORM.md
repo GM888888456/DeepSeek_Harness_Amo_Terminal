@@ -11,7 +11,7 @@ Terminal remains the only runtime owner of conversation memory orchestration. Th
 | `AMO_DATA_OWNER_ENTITY_ID` | UUID of the canonical person entity (沈心沫) |
 | `AMO_DATA_GROUP_ENTITY_MAP` | JSON object mapping chat group IDs (e.g. QQ group number) to registered group-entity UUIDs |
 | `AMO_DATA_TIMEOUT` | General SDK timeout in seconds; interactive recall uses a shorter 1.2-second cap and background sync uses 2 seconds |
-| `AMO_DATA_RELATIONSHIP_UID` | Exact chat user ID authorized to retrieve relationship-only memories |
+| `AMO_DATA_RELATIONSHIP_UID` | Exact chat user ID authorized to read/write private and relationship-scoped shared memories |
 
 Example group mapping (replace with IDs created in the data platform):
 
@@ -46,4 +46,4 @@ Undated memories use UNKNOWN temporal precision. DAY/DATETIME precision is sent 
 - No production credentials, migration, or deployment are included in this branch.
 
 
-Relationship visibility is opt-in for the configured spouse UID. Generic private recall defaults to PRIVATE + PUBLIC and does not include RELATIONSHIP. Group recall remains GROUP + PUBLIC only. When the configured spouse's committed private memory is mirrored, it is tagged RELATIONSHIP; other private memories remain PRIVATE. Do not configure this variable for multiple users unless each is explicitly authorized.
+Relationship visibility is opt-in for the configured spouse UID. Generic private recall defaults to PRIVATE + PUBLIC and does not include RELATIONSHIP. Group recall remains GROUP + PUBLIC only. When the configured spouse's committed private memory is mirrored, it is tagged RELATIONSHIP; other private users are not mirrored into the shared owner store. Do not configure this variable for multiple users unless each is explicitly authorized.
