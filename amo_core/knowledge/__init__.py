@@ -83,6 +83,7 @@ from .service import KnowledgeService
 from .learning_engine import LearningEngine
 from .scheduler import LearningScheduler, RetryPolicy
 from .retriever import Retriever, package, sanitize_for_injection
+from .document_import import extract_sections, import_file, import_paths
 
 __all__ = [
     "DB_NAME",
@@ -108,6 +109,9 @@ __all__ = [
     "Retriever",
     "package",
     "sanitize_for_injection",
+    "extract_sections",
+    "import_file",
+    "import_paths",
     "KnowledgeError",
     "KnowledgeUnavailable",
     "NotFound",
