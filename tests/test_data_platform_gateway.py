@@ -291,8 +291,11 @@ class AmoDataGatewayTests(unittest.TestCase):
         self.assertEqual(captured["visibility"], ["GROUP", "PUBLIC"])
 
     def test_content_over_platform_limit_is_rejected_not_truncated(self):
-        with self.assertRaisesRegex(ValueError, "exceeds data-platform limit"):
-            self.gateway.memory_payload({"content": "x" * 30001})
+        with patch.dict(os.environ, {"AMO_DATA_RELATIONSHIP_UID": "spouse-uid"}):
+            with self.assertRaisesRegex(ValueError, "exceeds data-platform limit"):
+                self.gateway.memory_payload(
+                    {"content": "x" * 30001}, scope_entity_id="spouse-uid"
+                )
 
 
 if __name__ == "__main__":
