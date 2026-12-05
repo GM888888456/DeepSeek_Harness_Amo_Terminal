@@ -74,7 +74,7 @@ class AmoDataGatewayTests(unittest.TestCase):
             "confidence": 0.83,
             "metadata": json.dumps({
                 "event_start": "2026-12-05T10:00:00+08:00",
-                "event_end": "2026-12-06T18:00:00+08:00",
+                "event_end": "2026-12-05T18:00:00+08:00",
                 "clarity": "PRECISE",
                 "importance": 88,
                 "emotional_context": {"mood": "determined"},
@@ -95,7 +95,7 @@ class AmoDataGatewayTests(unittest.TestCase):
         self.assertEqual(payload["visibility"], "GROUP")
         self.assertEqual(payload["participants"], [self.owner, group_id])
         self.assertEqual(payload["verification"], "INFERRED")
-        self.assertEqual(payload["event_precision"], "RANGE")
+        self.assertEqual(payload["event_precision"], "DAY")
         self.assertEqual(payload["importance"], 88)
         self.assertEqual(payload["clarity"], "PRECISE")
         self.assertEqual(payload["emotional_context"], {"mood": "determined"})
@@ -182,6 +182,18 @@ class AmoDataGatewayTests(unittest.TestCase):
         self.assertEqual(query["entity_ids"], [self.owner])
         self.assertEqual(query["limit"], 50)
         self.assertFalse(query["include_proposed"])
+
+    def test_post25_timestamp_is_mapped_to_day_precision(self):
+        payload = self.gateway.memory_payload({
+            "id": "post25-day",
+            "content": "25岁之后有明确日期的生活事件。",
+            "metadata": {
+                "life_stage": "POST_25",
+                "event_start": "2026-12-05T00:00:00+08:00",
+            },
+        })
+        self.assertEqual(payload["event_precision"], "DAY")
+        self.assertEqual(payload["life_stage"], "POST_25")
 
     def test_day_precision_without_a_grounded_date_is_downgraded_to_unknown(self):
         payload = self.gateway.memory_payload({
