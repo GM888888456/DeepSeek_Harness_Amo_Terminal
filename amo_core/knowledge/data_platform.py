@@ -176,8 +176,13 @@ class AmoDataGateway:
         if effective_scope == "group":
             visibility = "GROUP"
         else:
-            requested_visibility = str(meta.get("visibility") or "PRIVATE").upper()
-            visibility = requested_visibility if requested_visibility in {"PRIVATE", "RELATIONSHIP", "PUBLIC"} else "PRIVATE"
+            relationship_uid = str(os.environ.get("AMO_DATA_RELATIONSHIP_UID") or "").strip()
+            if not relationship_uid or str(scope_entity_id or "") != relationship_uid:
+                raise ValueError(
+                    "private shared memory writes require the configured relationship UID"
+                )
+            requested_visibility = str(meta.get("visibility") or "RELATIONSHIP").upper()
+            visibility = requested_visibility if requested_visibility in {"PRIVATE", "RELATIONSHIP", "PUBLIC"} else "RELATIONSHIP"
         life_stage = str(meta.get("life_stage") or "UNKNOWN").upper()
         if life_stage not in _ALLOWED_LIFE_STAGE:
             life_stage = "UNKNOWN"
