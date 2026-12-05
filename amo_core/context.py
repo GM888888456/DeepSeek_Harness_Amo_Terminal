@@ -31,6 +31,7 @@ except Exception:  # pragma: no cover
     logger = logging.getLogger("amo_terminal")
 
 from .shared import *
+from .knowledge.query_gate import knowledge_query_worthy as _knowledge_query_worthy
 try:
     from .context_budget import ContextBudget
 except ImportError:  # pragma: no cover
@@ -87,23 +88,8 @@ class ContextMixin:
 
     @staticmethod
     def _knowledge_query_worthy(text):
-        """规则判断是否值得查本地知识；只做字符串匹配，不调用模型。"""
-        body = str(text or "").strip()
-        if not (3 <= len(body) <= 180):
-            return False
-        # 个人经历/聊天回忆走记忆系统；寒暄、天气和时间走各自的专用状态源。
-        if re.search(r"(你记得我|我之前说|我刚才说|我们上次|昨天我|前天我|刚才你|你上次说|我跟你说过|你怎么样|最近怎么样|吃饭了吗|睡了吗|在干嘛|天气|气温|下雨|几点)", body):
-            return False
-        knowledge_terms = (
-            "什么是", "是什么", "什么", "怎么", "如何", "为什么", "为何",
-            "哪儿", "哪里", "在哪", "哪个", "哪些", "哪一年", "什么时候",
-            "多少", "区别", "原理", "历史", "地理", "常识", "知识", "教科书",
-            "教材", "科普", "介绍", "解释", "定义", "含义", "原因", "步骤",
-            "做法", "保存", "清洗", "烹饪", "做饭", "家务", "维修", "急救",
-            "法律", "物理", "数学", "化学", "生物", "计算机", "文化", "习俗",
-            "传统", "语法", "可以吗", "能不能", "是否", "谁发明", "谁发现",
-        )
-        return any(term in body for term in knowledge_terms)
+        """兼容入口；具体规则集中在纯函数模块，便于离线测试。"""
+        return _knowledge_query_worthy(text)
 
     def _lean_parts(self, parts, umo=""):
         """统一入口：只由 ContextBudget 决定注入多少。"""
