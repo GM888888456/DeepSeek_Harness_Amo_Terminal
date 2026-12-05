@@ -208,7 +208,7 @@ class AmoDataGatewayTests(unittest.TestCase):
         asyncio.run(self.gateway.retrieve_context("private recall"))
         method, query = self.clients[0].calls[0]
         self.assertEqual(method, "retrieve")
-        self.assertEqual(query["visibility"], ["PRIVATE", "PUBLIC"])
+        self.assertEqual(query["visibility"], ["PUBLIC"])
 
     def test_private_memory_can_be_explicitly_marked_relationship_only(self):
         payload = self.gateway.memory_payload({
