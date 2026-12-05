@@ -133,6 +133,26 @@ class LearningTest(BridgeCase):
 
 
 class SharedMemorySyncTest(BridgeCase):
+    def test_spouse_private_memory_is_tagged_relationship_only(self):
+        bridge = self.bridge()
+        captured = []
+
+        class RemoteGateway:
+            enabled = True
+
+            async def create_memory(self, entry, **kwargs):
+                captured.append(entry)
+                return {"id": "remote-relationship-memory"}
+
+        with mock.patch.dict(os.environ, {"AMO_DATA_RELATIONSHIP_UID": "spouse-uid"}):
+            with mock.patch("amo_core.knowledge.AmoDataGateway.from_env",
+                            return_value=RemoteGateway()):
+                bridge._push_committed_memory(
+                    {"kind": "relationship", "content": "夫妻共同确认的一段私密经历。"},
+                    "private", "spouse-uid",
+                )
+        self.assertEqual(captured[0]["metadata"]["visibility"], "RELATIONSHIP")
+
     def test_committed_memory_is_mirrored_but_raw_chat_observation_is_not(self):
         bridge = self.bridge()
         captured = []
