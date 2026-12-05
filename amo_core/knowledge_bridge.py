@@ -176,13 +176,16 @@ class KnowledgeBridge:
                 "scope_id": scope_id,
                 "kind": item.get("kind") or "",
             }
-            result = engine.consider_safe(payload, source={
-                "source_type": source_type,
-                "origin_id": "",
-                "name": str(item.get("kind") or "")[:40],
-                "excerpt": str(item.get("content") or "")[:500],
-            }, scope_type=scope_type, scope_id=scope_id, caller="terminal",
-                screener=str(item.get("screener") or ""))
+            try:
+                result = engine.consider_safe(payload, source={
+                    "source_type": source_type,
+                    "origin_id": "",
+                    "name": str(item.get("kind") or "")[:40],
+                    "excerpt": str(item.get("content") or "")[:500],
+                }, scope_type=scope_type, scope_id=scope_id, caller="terminal",
+                    screener=str(item.get("screener") or ""))
+            except Exception as exc:
+                result = {"status": "failed", "reason": str(exc)}
             self.counters["processed"] += 1
             key = str(result.get("status") or "failed")
             if key in self.counters:
