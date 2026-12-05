@@ -1265,7 +1265,24 @@ class ContextMixin:
                 continue
             seen.add(key)
             unique.append(item)
-        memories = unique[:max(1, self.cfg_int("memory_recall_limit", 6))]
+        limit = max(1, self.cfg_int("memory_recall_limit", 6))
+        local_items = [item for item in unique if item.get("source") != "amo_data_platform"]
+        remote_items = [item for item in unique if item.get("source") == "amo_data_platform"]
+        if local_items and remote_items:
+            # Keep local recall first, but reserve shared-store capacity so a full local
+            # short-term result set cannot starve long-term life-history memories.
+            local_quota = min(len(local_items), max(1, limit // 2))
+            remote_quota = min(len(remote_items), max(1, limit - local_quota))
+            selected = local_items[:local_quota] + remote_items[:remote_quota]
+            remaining = limit - len(selected)
+            if remaining > 0:
+                selected.extend(local_items[local_quota:local_quota + remaining])
+                remaining = limit - len(selected)
+            if remaining > 0:
+                selected.extend(remote_items[remote_quota:remote_quota + remaining])
+            memories = selected
+        else:
+            memories = unique[:limit]
         if not memories:
             return [], ""
         lines = []
