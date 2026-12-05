@@ -1,173 +1,82 @@
 # -*- coding: utf-8 -*-
-"""AKC P5 · 五插件客户端测试：同一实现、作用域、幂等、反馈、失败不外溢。"""
+"""The generated knowledge shim must depend only on the installed HTTP SDK."""
 
 from __future__ import annotations
 
 import importlib.util
 import os
-import shutil
 import sys
-import tempfile
-import unittest
-from unittest import mock
+import types
+from pathlib import Path
+from unittest import TestCase
+from unittest.mock import patch
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-PLUGIN = os.path.dirname(HERE)
-PLUGINS_ROOT = os.path.dirname(PLUGIN)
-if PLUGIN not in sys.path:
-    sys.path.insert(0, PLUGIN)
-
-from amo_core.knowledge import KnowledgeManager, new_source_row  # noqa: E402
-
-SHIM_PLUGINS = (
-    "DeepSeek_Harness_Amo_Terminal",
-    "DeepSeek_Harness_Amo_Finance",
-    "DeepSeek_Harness_Amo_Medical",
-    "DeepSeek_Harness_Amo_Market",
-    "DeepSeek_Harness_Amo_Image",
-)
-
-FINANCE_FACT = "对公贷款利率按 LPR 上浮，供应链融资 3.45% 起，期限不超过 1 年"
-MEDICAL_FACT = "门诊挂号费 50 元，专家号 300 元，医保报销比例 70%"
+ROOT = Path(__file__).resolve().parents[1]
 
 
-def load_shim(plugin, name=None):
-    path = os.path.join(PLUGINS_ROOT, plugin, "knowledge_link.py")
-    spec = importlib.util.spec_from_file_location(name or ("kl_" + plugin), path)
+def load_module(path: Path, name: str):
+    spec = importlib.util.spec_from_file_location(name, str(path))
     module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    folder = os.path.dirname(path)
-    added = folder not in sys.path
-    if added:
-        sys.path.insert(0, folder)
-    try:
-        spec.loader.exec_module(module)
-    finally:
-        if added:
-            try:
-                sys.path.remove(folder)
-            except ValueError:
-                pass
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
     return module
 
 
-def shared_module():
-    return sys.modules.get("amo_shared_knowledge_link")
-
-
-class ShimTest(unittest.TestCase):
-    def test_all_five_load_the_same_implementation(self):
-        modules = [load_shim(plugin) for plugin in SHIM_PLUGINS]
-        for module in modules:
-            self.assertEqual(getattr(module, "SHIM_SOURCE", ""), "shared",
-                             "%s 的入口没连上公共实现" % module.__name__)
-        for module in modules[1:]:
-            self.assertIs(module.KnowledgeLink, modules[0].KnowledgeLink)
-            self.assertIs(module.remember, modules[0].remember)
-        self.assertTrue(hasattr(modules[0], "counters"))
-
-
-class LinkCase(unittest.TestCase):
-    def setUp(self):
-        self.root = tempfile.mkdtemp(prefix="amo-akc-link-")
-        self.addCleanup(shutil.rmtree, self.root, True)
-        self.shim = load_shim("DeepSeek_Harness_Amo_Terminal")
-        shared_module()._reset_for_tests()
-        self.addCleanup(lambda: shared_module() and shared_module()._reset_for_tests())
-        self._env = {key: os.environ.get(key) for key in
-                     ("AMO_KNOWLEDGE", "AMO_KNOWLEDGE_MODULES", "AMO_KNOWLEDGE_BASE",
-                      "AMO_KNOWLEDGE_DISABLE")}
-        os.environ["AMO_KNOWLEDGE_MODULES"] = "1"
-        os.environ["AMO_KNOWLEDGE_BASE"] = self.root
-        os.environ.pop("AMO_KNOWLEDGE_DISABLE", None)
-        self.addCleanup(self._restore_env)
-
-    def _restore_env(self):
-        for key, value in self._env.items():
-            if value is None:
-                os.environ.pop(key, None)
-            else:
-                os.environ[key] = value
-
-    def link(self, module):
-        return self.shim.get_link(module=module)
-
-    def entries(self):
-        manager = KnowledgeManager(base_dir=self.root)
-        self.addCleanup(manager.close)
-        self.assertEqual(manager.init().value, "ready", manager.errors)
-        return manager
-
-
-class RememberTest(LinkCase):
-    def test_module_writes_its_own_scope_with_source(self):
-        result = self.link("finance").remember(FINANCE_FACT, origin_id="rate-card-1",
-                                               idempotency_key="rate-2026-12")
-        self.assertTrue(result["ok"], result)
-        self.assertEqual(result["status"], "added")
-
-        manager = self.entries()
-        row = manager.db.fetchone("SELECT * FROM knowledge_entries WHERE id = ?",
-                                  (result["id"],))
-        self.assertEqual(row["scope_type"], "module")
-        self.assertEqual(row["scope_id"], "finance")
-        sources = manager.db.fetchall(
-            "SELECT * FROM knowledge_sources WHERE knowledge_id = ?", (result["id"],))
-        self.assertEqual(len(sources), 1)
-        self.assertEqual(sources[0]["origin_id"], "rate-card-1")
-
-    def test_second_call_is_idempotent(self):
-        first = self.link("finance").remember(FINANCE_FACT, idempotency_key="same-key")
-        second = self.link("finance").remember(FINANCE_FACT, idempotency_key="same-key")
-        self.assertTrue(second["ok"])
-        self.assertEqual(second["status"], "duplicate")
-        self.assertEqual(second["id"], first["id"])
-        self.assertEqual(self.entries().db.count("knowledge_entries"), 1)
-
-    def test_short_text_is_refused_with_reason(self):
-        result = self.link("finance").remember("好的")
+class KnowledgeShimTest(TestCase):
+    def test_missing_sdk_fails_closed_without_local_sqlite_fallback(self):
+        with patch.dict(sys.modules, {"amo_data_client": None, "amo_data_client.compat": None}):
+            module = load_module(ROOT / "amo_shared" / "knowledge_link.py", "knowledge_link_no_sdk")
+        self.assertEqual(module.SHIM_SOURCE, "fallback")
+        self.assertFalse(module.available())
+        result = module.remember("A sufficiently long knowledge statement")
         self.assertFalse(result["ok"])
-        self.assertEqual(result["status"], "skipped")
-        self.assertEqual(result["reason"], "too_short")
+        self.assertEqual(result["status"], "fallback")
 
-    def test_each_module_cannot_read_the_others_scope(self):
-        self.assertTrue(self.link("finance").remember(FINANCE_FACT)["ok"])
-        self.assertTrue(self.link("medical").remember(MEDICAL_FACT)["ok"])
+    def test_shared_shim_forwards_to_installed_compat_sdk(self):
+        fake_package = types.ModuleType("amo_data_client")
+        fake_compat = types.ModuleType("amo_data_client.compat")
 
-        finance_found = self.link("finance").search("利率")
-        self.assertEqual(len(finance_found["items"]), 1)
-        self.assertEqual(finance_found["items"][0]["scope_id"], "finance")
+        class FakeKnowledgeLink:
+            pass
 
-        medical_found = self.link("medical").search("利率")
-        self.assertEqual(medical_found["items"], [])
+        def fake_get_link(*args, **kwargs):
+            return "shared-link"
 
-    def test_stats_and_counters(self):
-        self.link("finance").remember(FINANCE_FACT)
-        payload = self.link("finance").stats()
-        self.assertTrue(payload["ok"])
-        self.assertGreaterEqual(payload["stats"]["total"], 1)
-        self.assertGreaterEqual(shared_module().counters()["added"], 1)
+        fake_compat.SHIM_VERSION = 2
+        fake_compat.KnowledgeLink = FakeKnowledgeLink
+        fake_compat.available = lambda *a, **k: True
+        fake_compat.counters = lambda: {"calls": 1}
+        fake_compat.get_link = fake_get_link
+        fake_compat.remember = lambda text, **kwargs: {"ok": True, "status": "added"}
+        fake_compat.search = lambda query, **kwargs: {"ok": True, "items": [], "text": ""}
+        fake_compat.stats = lambda *a, **k: {"ok": True}
+        fake_package.compat = fake_compat
 
-    def test_disabled_by_default(self):
-        os.environ.pop("AMO_KNOWLEDGE_MODULES", None)
-        os.environ.pop("AMO_KNOWLEDGE", None)
-        link = self.link("finance")
-        self.assertFalse(link.enabled())
-        result = link.remember(FINANCE_FACT)
-        self.assertFalse(result["ok"])
-        self.assertEqual(result["status"], "disabled")
-        self.assertFalse(os.path.exists(os.path.join(
-            self.root, "plugin_data", "Astrbot_Amo_knowledge")))
+        with patch.dict(sys.modules, {
+            "amo_data_client": fake_package,
+            "amo_data_client.compat": fake_compat,
+        }):
+            module = load_module(ROOT / "amo_shared" / "knowledge_link.py", "knowledge_link_with_sdk")
+            self.assertEqual(module.SHIM_SOURCE, "akc_http")
+            self.assertIs(module.KnowledgeLink, FakeKnowledgeLink)
+            self.assertEqual(module.get_link(), "shared-link")
+            self.assertTrue(module.available())
+            self.assertTrue(module.remember("x")["ok"])
 
-    def test_broken_database_never_raises(self):
-        link = self.link("finance")
-        with mock.patch.object(KnowledgeManager, "init", return_value=None):
-            first = link.remember(FINANCE_FACT)
-        self.assertFalse(first["ok"])
-        self.assertEqual(first["status"], "unavailable")
-        # 已经判定不可用之后，后续调用也只返回失败，不会抛
-        self.assertFalse(link.remember(FINANCE_FACT)["ok"])
+    def test_generated_plugin_entrypoint_is_also_filesystem_independent(self):
+        module = load_module(ROOT / "knowledge_link.py", "generated_knowledge_link")
+        self.assertIn(module.SHIM_SOURCE, {"fallback", "akc_http"})
+        source = (ROOT / "knowledge_link.py").read_text(encoding="utf-8")
+        self.assertNotIn("sys.path", source)
+        self.assertNotIn("amo_core.knowledge", source)
+        self.assertNotIn("sqlite3", source)
+
+    def test_generator_uses_current_relationship_module_name(self):
+        source = (ROOT / "tools" / "gen_knowledge_link.py").read_text(encoding="utf-8")
+        self.assertIn("DeepSeek_Harness_Amo_Relationship", source)
+        self.assertNotIn("DeepSeek_Harness_Amo_Image", source)
 
 
 if __name__ == "__main__":
+    import unittest
     unittest.main(verbosity=2)
