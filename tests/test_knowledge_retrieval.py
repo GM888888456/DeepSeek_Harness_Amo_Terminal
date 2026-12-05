@@ -162,6 +162,8 @@ class PackageTest(unittest.TestCase):
         self.assertIn("第12页", text)
         self.assertIn("unverified", text)
         self.assertIn("尚未核实", text)
+        self.assertIn("用自己的语言组织", text)
+        self.assertIn("不要照抄资料原句", text)
 
     def test_jailbreak_lines_are_filtered(self):
         clean = sanitize_for_injection("正常一行\n" + JAIL + "\n另一行")
