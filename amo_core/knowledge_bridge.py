@@ -230,9 +230,6 @@ class KnowledgeBridge:
             if not gateway.enabled:
                 self.counters["remote_skipped"] += 1
                 return
-            stable = hashlib.sha256(
-                (str(scope_type) + ":" + str(scope_id) + ":" + content).encode("utf-8")
-            ).hexdigest()
             domain_map = {
                 "family": "life_history.family",
                 "education": "life_history.education",
@@ -286,6 +283,18 @@ class KnowledgeBridge:
                 ):
                     if key in supplied_metadata:
                         metadata[key] = supplied_metadata[key]
+            source_ref = (
+                str(supplied_metadata.get("source_ref") or "")
+                if isinstance(supplied_metadata, dict) else ""
+            )
+            stable_payload = json.dumps({
+                "scope_type": scope_type,
+                "scope_id": str(scope_id),
+                "content": content,
+                "source_ref": source_ref,
+                "metadata": metadata,
+            }, ensure_ascii=False, sort_keys=True, default=str)
+            stable = hashlib.sha256(stable_payload.encode("utf-8")).hexdigest()
             entry = {
                 "id": stable,
                 "content": content[:30000],
@@ -299,7 +308,7 @@ class KnowledgeBridge:
             result = asyncio.run(gateway.create_memory(
                 entry,
                 scope_type=scope_type,
-                source_ref=str(supplied_metadata.get("source_ref") or ("terminal:committed-memory:" + stable)) if isinstance(supplied_metadata, dict) else ("terminal:committed-memory:" + stable),
+                source_ref=source_ref or ("terminal:committed-memory:" + stable),
                 scope_entity_id=scope_id,
             ))
             if result and result.get("id"):
