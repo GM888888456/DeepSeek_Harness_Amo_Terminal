@@ -28,12 +28,12 @@ Do not put API tokens in Git, plugin JSON committed to the repository, or log ou
 1. The current local memory provider is queried first.
 2. If the recall policy allows this turn, Terminal performs a bounded shared-store retrieval and merges only non-duplicate results.
 3. Retrieval is topic-routed to relevant life-history/persona domains. Proposed records are excluded.
-4. Private recall is anchored to the owner entity and returns PRIVATE/PUBLIC records by default; only the configured spouse UID may also retrieve RELATIONSHIP records. Group recall is anchored only to the mapped group entity and may return GROUP/PUBLIC records. Group recall never requests PRIVATE or RELATIONSHIP data.
+4. Private recall is anchored to the owner entity and returns PUBLIC records by default; only the configured spouse UID may retrieve PRIVATE and RELATIONSHIP records. Group recall is anchored only to the mapped group entity and may return GROUP/PUBLIC records. Group recall never requests PRIVATE or RELATIONSHIP data.
 5. The remote request has a 1.2-second timeout. Failures leave local recall untouched.
 
 ## Write path
 
-Only memories that have already been committed by the existing memory writer are eligible for background mirroring. Raw chat-message observations are not mirrored as long-term memories. The existing queue/thread keeps HTTP latency off the live reply path. Writes use stable idempotency keys, preserve scope, and start as UNCONFIRMED Growth memories. A failed remote write does not roll back the local committed memory.
+Only memories that have already been committed by the existing memory writer and originate from the configured spouse UID are eligible for private background mirroring. Other private users are not merged into the shared owner memory. Raw chat-message observations are not mirrored as long-term memories. The existing queue/thread keeps HTTP latency off the live reply path. Writes use stable idempotency keys, preserve scope, and start as UNCONFIRMED Growth memories. A failed remote write does not roll back the local committed memory.
 
 Undated memories use UNKNOWN temporal precision. DAY/DATETIME precision is sent only with a grounded timezone-aware timestamp. A group memory is skipped if its group ID has no valid entity mapping; it is never silently reclassified as private.
 
