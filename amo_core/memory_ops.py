@@ -75,7 +75,7 @@ class MemoryOpsMixin:
                 result = False
             if result:
                 self._memory_committed(uid, content)
-                self._knowledge_observe(uid, content, kind, scope, group_id)
+                self._knowledge_observe(uid, content, kind, scope, group_id, metadata=metadata)
                 return True
         return False
 
