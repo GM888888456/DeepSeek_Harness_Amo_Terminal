@@ -132,6 +132,39 @@ class LearningTest(BridgeCase):
         self.assertEqual(bridge.counters["dropped"], 1)
 
 
+class SharedMemorySyncTest(BridgeCase):
+    def test_committed_memory_is_mirrored_but_raw_chat_observation_is_not(self):
+        bridge = self.bridge()
+        captured = []
+
+        class RemoteGateway:
+            enabled = True
+
+            async def create_memory(self, entry, **kwargs):
+                captured.append((entry, kwargs))
+                return {"id": "remote-memory-1"}
+
+        with mock.patch("amo_core.knowledge.AmoDataGateway.from_env",
+                        return_value=RemoteGateway()):
+            bridge._push_committed_memory(
+                {"kind": "relationship", "content": "沈心沫和墨辞烟从小一起长大。"},
+                "private", "user-1",
+            )
+            bridge._push_committed_memory(
+                {"kind": "message", "content": "刚才群里有人发了一张图片。",
+                 "screener": "chat_message"},
+                "group", "group-1",
+            )
+
+        self.assertEqual(len(captured), 1)
+        entry, kwargs = captured[0]
+        self.assertEqual(entry["metadata"]["domain"], "life_history.relationships")
+        self.assertEqual(entry["metadata"]["event_precision"], "UNKNOWN")
+        self.assertEqual(kwargs["scope_type"], "private")
+        self.assertEqual(bridge.counters["remote_added"], 1)
+        self.assertEqual(bridge.counters["remote_skipped"], 1)
+
+
 class HookTest(BridgeCase):
     def test_observe_memory_never_raises(self):
         self.assertFalse(kb.observe_memory(object(), {"content": WAL}))
