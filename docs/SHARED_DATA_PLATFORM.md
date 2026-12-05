@@ -46,4 +46,4 @@ Undated memories use UNKNOWN temporal precision. DAY/DATETIME precision is sent 
 - No production credentials, migration, or deployment are included in this branch.
 
 
-Relationship visibility is opt-in for the configured spouse UID. Generic private recall defaults to PRIVATE + PUBLIC and does not include RELATIONSHIP. Group recall remains GROUP + PUBLIC only. When the configured spouse's committed private memory is mirrored, it is tagged RELATIONSHIP; other private users are not mirrored into the shared owner store. Do not configure this variable for multiple users unless each is explicitly authorized.
+Relationship visibility is opt-in for the configured spouse UID. Generic private recall defaults to PUBLIC only; the configured spouse UID can additionally retrieve PRIVATE and RELATIONSHIP. Group recall remains GROUP + PUBLIC only. When the configured spouse's committed private memory is mirrored, it is tagged RELATIONSHIP; other private users are not mirrored into the shared owner store. Do not configure this variable for multiple users unless each is explicitly authorized.
