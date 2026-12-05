@@ -178,6 +178,17 @@ class AmoDataGateway:
         else:
             requested_visibility = str(meta.get("visibility") or "PRIVATE").upper()
             visibility = requested_visibility if requested_visibility in {"PRIVATE", "RELATIONSHIP", "PUBLIC"} else "PRIVATE"
+        life_stage = str(meta.get("life_stage") or "UNKNOWN").upper()
+        if life_stage not in _ALLOWED_LIFE_STAGE:
+            life_stage = "UNKNOWN"
+        stage_precision = {
+            "PRE_PRIMARY": "YEAR",
+            "PRIMARY": "TERM",
+            "MIDDLE": "TERM",
+            "HIGH": "TERM",
+            "UNIVERSITY": "MONTH",
+            "POST_25": "DAY",
+        }.get(life_stage)
         event_start = self._aware_datetime(meta.get("event_start"))
         event_end = self._aware_datetime(meta.get("event_end"))
         precision = str(meta.get("event_precision") or "").upper()
@@ -186,10 +197,12 @@ class AmoDataGateway:
                 "DATETIME" if event_start else "UNKNOWN"
             )
         if event_start and precision == "UNKNOWN":
-            precision = "DATETIME"
+            precision = "RANGE" if event_end else (stage_precision or "DATETIME")
+        if stage_precision and event_start:
+            precision = stage_precision
         if not event_start:
             event_end = None
-            if precision in {"DAY", "DATETIME", "RANGE"}:
+            if precision in {"DAY", "DATETIME", "RANGE"} or (stage_precision and precision != stage_precision):
                 precision = "UNKNOWN"
         elif event_end and datetime.fromisoformat(event_end) < datetime.fromisoformat(event_start):
             event_start, event_end, precision = None, None, "UNKNOWN"
@@ -208,9 +221,6 @@ class AmoDataGateway:
         clarity = str(meta.get("clarity") or "UNKNOWN").upper()
         if clarity not in _ALLOWED_CLARITY:
             clarity = "UNKNOWN"
-        life_stage = str(meta.get("life_stage") or "UNKNOWN").upper()
-        if life_stage not in _ALLOWED_LIFE_STAGE:
-            life_stage = "UNKNOWN"
         life_track = str(meta.get("life_track") or "MAJOR_TURNING_POINTS").upper()
         if life_track not in _ALLOWED_LIFE_TRACK:
             life_track = "MAJOR_TURNING_POINTS"
