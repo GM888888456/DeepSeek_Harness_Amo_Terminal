@@ -43,3 +43,8 @@ Undated memories use UNKNOWN temporal precision. DAY/DATETIME precision is sent 
 - Test private and group recall separately before enabling the bridge in production.
 - Local AKC remains available as a fallback; this gateway does not migrate or delete local SQLite data.
 - No production credentials, migration, or deployment are included in this branch.
+
+
+| `AMO_DATA_RELATIONSHIP_UID` | Exact chat user ID authorized to retrieve relationship-only memories |
+
+Relationship visibility is opt-in for the configured spouse UID. Generic private recall defaults to PRIVATE + PUBLIC and does not include RELATIONSHIP. Group recall remains GROUP + PUBLIC only. When the configured spouse's committed private memory is mirrored, it is tagged RELATIONSHIP; other private memories remain PRIVATE. Do not configure this variable for multiple users unless each is explicitly authorized.
