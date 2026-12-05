@@ -673,7 +673,7 @@ class ContextMixin:
         try:
             _knowledge_query = event.message_str or ""
             if (
-                not is_group
+                event.is_private_chat()
                 and search_knowledge is not None
                 and should_recall_knowledge(_knowledge_query)
             ):
