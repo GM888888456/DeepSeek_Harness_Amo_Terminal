@@ -15,7 +15,7 @@ import queue
 import threading
 import time
 
-from .knowledge.classifier import classify, reject_reason, looks_like_knowledge
+from .knowledge_rules import classify, reject_reason, looks_like_knowledge
 
 try:
     from amo_data_client.compat import get_link as _get_shared_link
