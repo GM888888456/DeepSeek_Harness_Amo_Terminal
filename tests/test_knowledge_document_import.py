@@ -53,7 +53,9 @@ class DocumentImportTest(unittest.TestCase):
         entry = found["items"][0]
         self.assertEqual(entry["category"], "world")
         self.assertEqual(entry["source_type"], "document")
-        metadata = json.loads(entry["metadata"])
+        metadata = entry["metadata"]
+        if isinstance(metadata, str):
+            metadata = json.loads(metadata)
         self.assertTrue(metadata["local_document"])
         self.assertEqual(metadata["file_name"], "重庆地理常识.txt")
         sources = self.service.sources(entry["id"])
