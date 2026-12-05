@@ -152,6 +152,20 @@ class AmoDataGatewayTests(unittest.TestCase):
                 "群内约定", visibility=["GROUP", "PUBLIC"]
             ))
 
+    def test_private_visibility_requires_configured_spouse_uid(self):
+        with self.assertRaisesRegex(ValueError, "configured relationship UID"):
+            asyncio.run(self.gateway.retrieve_context(
+                "relationship recall", visibility=["PRIVATE", "RELATIONSHIP", "PUBLIC"]
+            ))
+        with patch.dict(os.environ, {"AMO_DATA_RELATIONSHIP_UID": "spouse-uid"}):
+            asyncio.run(self.gateway.retrieve_context(
+                "relationship recall", scope_entity_id="spouse-uid",
+                visibility=["PRIVATE", "RELATIONSHIP", "PUBLIC"],
+            ))
+        method, query = self.clients[0].calls[0]
+        self.assertEqual(method, "retrieve")
+        self.assertEqual(query["visibility"], ["PRIVATE", "RELATIONSHIP", "PUBLIC"])
+
     def test_group_retrieval_rejects_private_visibility(self):
         with self.assertRaisesRegex(ValueError, "cannot include private"):
             asyncio.run(self.gateway.retrieve_context(
