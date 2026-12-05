@@ -192,6 +192,20 @@ class AmoDataGatewayTests(unittest.TestCase):
         self.assertEqual(payload["event_precision"], "UNKNOWN")
         self.assertIsNone(payload["event_start"])
 
+    def test_private_retrieval_does_not_include_relationship_visibility_by_default(self):
+        asyncio.run(self.gateway.retrieve_context("private recall"))
+        method, query = self.clients[0].calls[0]
+        self.assertEqual(method, "retrieve")
+        self.assertEqual(query["visibility"], ["PRIVATE", "PUBLIC"])
+
+    def test_private_memory_can_be_explicitly_marked_relationship_only(self):
+        payload = self.gateway.memory_payload({
+            "id": "spouse-memory",
+            "content": "夫妻之间确认的私密共同经历。",
+            "metadata": {"visibility": "RELATIONSHIP"},
+        })
+        self.assertEqual(payload["visibility"], "RELATIONSHIP")
+
     def test_invalid_naive_event_time_is_not_sent(self):
         entry = {
             "id": "local-3", "content": "内容",
