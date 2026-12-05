@@ -161,13 +161,14 @@ class AmoDataGatewayTests(unittest.TestCase):
 
     def test_create_memory_uses_shared_sdk_contract(self):
         entry = {"id": "local-2", "content": "长期记忆内容", "category": "general"}
-        result = asyncio.run(self.gateway.create_memory(entry))
+        with patch.dict(os.environ, {"AMO_DATA_RELATIONSHIP_UID": "spouse-uid"}):
+            result = asyncio.run(self.gateway.create_memory(entry, scope_entity_id="spouse-uid"))
         self.assertEqual(result["verification"], "UNCONFIRMED")
         method, payload = self.clients[0].calls[0]
         self.assertEqual(method, "create")
         self.assertEqual(payload["owner_entity_id"], self.owner)
         self.assertEqual(payload["event_precision"], "UNKNOWN")
-        self.assertEqual(payload["visibility"], "PRIVATE")
+        self.assertEqual(payload["visibility"], "RELATIONSHIP")
 
     def test_retrieval_always_scopes_to_owner_and_bounds_query(self):
         result = asyncio.run(self.gateway.retrieve_context(
@@ -184,23 +185,25 @@ class AmoDataGatewayTests(unittest.TestCase):
         self.assertFalse(query["include_proposed"])
 
     def test_post25_timestamp_is_mapped_to_day_precision(self):
-        payload = self.gateway.memory_payload({
-            "id": "post25-day",
-            "content": "25岁之后有明确日期的生活事件。",
-            "metadata": {
-                "life_stage": "POST_25",
-                "event_start": "2026-12-05T00:00:00+08:00",
-            },
-        })
+        with patch.dict(os.environ, {"AMO_DATA_RELATIONSHIP_UID": "spouse-uid"}):
+            payload = self.gateway.memory_payload({
+                "id": "post25-day",
+                "content": "25岁之后有明确日期的生活事件。",
+                "metadata": {
+                    "life_stage": "POST_25",
+                    "event_start": "2026-12-05T00:00:00+08:00",
+                },
+            }, scope_entity_id="spouse-uid")
         self.assertEqual(payload["event_precision"], "DAY")
         self.assertEqual(payload["life_stage"], "POST_25")
 
     def test_day_precision_without_a_grounded_date_is_downgraded_to_unknown(self):
-        payload = self.gateway.memory_payload({
-            "id": "undated-day",
-            "content": "某个具体日期发生的事情，但日期没有被提供。",
-            "metadata": {"event_precision": "DAY", "life_stage": "POST_25"},
-        })
+        with patch.dict(os.environ, {"AMO_DATA_RELATIONSHIP_UID": "spouse-uid"}):
+            payload = self.gateway.memory_payload({
+                "id": "undated-day",
+                "content": "某个具体日期发生的事情，但日期没有被提供。",
+                "metadata": {"event_precision": "DAY", "life_stage": "POST_25"},
+            }, scope_entity_id="spouse-uid")
         self.assertEqual(payload["event_precision"], "UNKNOWN")
         self.assertIsNone(payload["event_start"])
 
@@ -211,19 +214,29 @@ class AmoDataGatewayTests(unittest.TestCase):
         self.assertEqual(query["visibility"], ["PUBLIC"])
 
     def test_private_memory_can_be_explicitly_marked_relationship_only(self):
-        payload = self.gateway.memory_payload({
-            "id": "spouse-memory",
-            "content": "夫妻之间确认的私密共同经历。",
-            "metadata": {"visibility": "RELATIONSHIP"},
-        })
+        with patch.dict(os.environ, {"AMO_DATA_RELATIONSHIP_UID": "spouse-uid"}):
+            payload = self.gateway.memory_payload({
+                "id": "spouse-memory",
+                "content": "夫妻之间确认的私密共同经历。",
+                "metadata": {"visibility": "RELATIONSHIP"},
+            }, scope_entity_id="spouse-uid")
         self.assertEqual(payload["visibility"], "RELATIONSHIP")
+
+    def test_private_memory_write_rejects_unconfigured_or_unapproved_user(self):
+        with patch.dict(os.environ, {}, clear=True):
+            with self.assertRaisesRegex(ValueError, "configured relationship UID"):
+                self.gateway.memory_payload(
+                    {"id": "private-memory", "content": "不应跨用户写入的私密信息。"},
+                    scope_entity_id="unapproved-user",
+                )
 
     def test_invalid_naive_event_time_is_not_sent(self):
         entry = {
             "id": "local-3", "content": "内容",
             "metadata": {"event_start": "2026-12-05T10:00:00"},
         }
-        payload = self.gateway.memory_payload(entry)
+        with patch.dict(os.environ, {"AMO_DATA_RELATIONSHIP_UID": "spouse-uid"}):
+            payload = self.gateway.memory_payload(entry, scope_entity_id="spouse-uid")
         self.assertEqual(payload["event_precision"], "UNKNOWN")
         self.assertIsNone(payload["event_start"])
 
