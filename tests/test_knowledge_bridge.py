@@ -133,6 +133,16 @@ class LearningTest(BridgeCase):
 
 
 class SharedMemorySyncTest(BridgeCase):
+    def test_non_spouse_private_memory_is_not_mirrored_to_shared_owner_store(self):
+        bridge = self.bridge()
+        with mock.patch("amo_core.knowledge.AmoDataGateway.from_env") as gateway_factory:
+            bridge._push_committed_memory(
+                {"kind": "fact", "content": "普通私聊中的用户个人信息。"},
+                "private", "unapproved-user",
+            )
+        gateway_factory.assert_not_called()
+        self.assertEqual(bridge.counters["remote_skipped"], 1)
+
     def test_spouse_private_memory_is_tagged_relationship_only(self):
         bridge = self.bridge()
         captured = []
@@ -164,12 +174,13 @@ class SharedMemorySyncTest(BridgeCase):
                 captured.append((entry, kwargs))
                 return {"id": "remote-memory-1"}
 
-        with mock.patch("amo_core.knowledge.AmoDataGateway.from_env",
-                        return_value=RemoteGateway()):
-            bridge._push_committed_memory(
-                {"kind": "relationship", "content": "沈心沫和墨辞烟从小一起长大。"},
-                "private", "user-1",
-            )
+        with mock.patch.dict(os.environ, {"AMO_DATA_RELATIONSHIP_UID": "user-1"}):
+            with mock.patch("amo_core.knowledge.AmoDataGateway.from_env",
+                            return_value=RemoteGateway()):
+                bridge._push_committed_memory(
+                    {"kind": "relationship", "content": "沈心沫和墨辞烟从小一起长大。"},
+                    "private", "user-1",
+                )
             bridge._push_committed_memory(
                 {"kind": "message", "content": "刚才群里有人发了一张图片。",
                  "screener": "chat_message"},
