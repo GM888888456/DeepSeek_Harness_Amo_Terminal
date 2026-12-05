@@ -36,7 +36,7 @@ from .shared import *
 
 class MemoryOpsMixin:
 
-    async def _write_memory_checked(self, uid, content, kind="fact", tier=1, scope="private", group_id=""):
+    async def _write_memory_checked(self, uid, content, kind="fact", tier=1, scope="private", group_id="", metadata=None):
         """写一条记忆并返回是否真的成功；失败打 warning，调用方据此决定要不要标记。
 
         scope/group_id 必须一路传到数据终端：群聊写入 private、群聊却按 group 读，
@@ -62,7 +62,7 @@ class MemoryOpsMixin:
                 result = {"ok": False}
             if isinstance(result, dict) and result.get("ok"):
                 self._memory_committed(uid, content)
-                self._knowledge_observe(uid, content, kind, scope, group_id)
+                self._knowledge_observe(uid, content, kind, scope, group_id, metadata=metadata)
                 return True
             logger.warning(
                 "[amo] 记忆没写进去（%s）: %s" % ((result or {}).get("reason", "?"), str(content)[:40])
@@ -80,7 +80,7 @@ class MemoryOpsMixin:
         return False
 
     def _knowledge_observe(self, uid, content, kind="fact", scope="private", group_id="",
-                           screener=""):
+                           screener="", metadata=None):
         """AKC 旁路学习：把「可能有长期价值的知识」丢进知识库线程，立刻返回。
 
         - 开关、规则筛（人物事实/太短/问题）、写入全部在 knowledge_bridge 里；
@@ -96,6 +96,7 @@ class MemoryOpsMixin:
                 "scope": scope,
                 "group_id": str(group_id or ""),
                 "screener": str(screener or ""),
+                "metadata": dict(metadata) if isinstance(metadata, dict) else {},
             })
         except Exception as exc:
             logger.debug("[amo] AKC 观察失败（忽略）: %s" % exc)
