@@ -179,6 +179,32 @@ class SharedMemorySyncTest(BridgeCase):
         gateway_factory.assert_not_called()
         self.assertEqual(bridge.counters["remote_skipped"], 1)
 
+    def test_shared_mirror_is_not_vetoed_by_local_akc_skip(self):
+        bridge = self.bridge()
+
+        class LocalEngine:
+            def consider_safe(self, *args, **kwargs):
+                return {"status": "skipped", "reason": "local AKC is knowledge-only"}
+
+        class Scheduler:
+            def enqueue(self, *args, **kwargs):
+                return None
+
+            def run(self, **kwargs):
+                return 0
+
+        item = {
+            "kind": "fact",
+            "content": "用户已经确认的一条长期人物事实。",
+            "uid": "spouse-uid",
+            "scope": "private",
+        }
+        with mock.patch.object(bridge, "_runtime", return_value=(LocalEngine(), Scheduler())):
+            with mock.patch.object(bridge, "_push_committed_memory") as push:
+                bridge._handle([item])
+        push.assert_called_once_with(item, "private", "spouse-uid")
+        self.assertEqual(bridge.counters["skipped"], 1)
+
     def test_spouse_private_memory_is_tagged_relationship_only(self):
         bridge = self.bridge()
         captured = []
