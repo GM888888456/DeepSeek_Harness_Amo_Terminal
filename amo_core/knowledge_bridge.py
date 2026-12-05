@@ -193,6 +193,8 @@ class KnowledgeBridge:
             metadata = {
                 "category": profile.get("category"),
                 "topic": profile.get("topic"),
+                "title": profile.get("title"),
+                "summary": profile.get("summary"),
                 "confidence": profile.get("confidence"),
                 "reason": profile.get("reason"),
                 "source_type": source_type,
