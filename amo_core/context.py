@@ -32,6 +32,11 @@ except Exception:  # pragma: no cover
 
 from .shared import *
 try:
+    from .knowledge_bridge import search_knowledge, should_recall_knowledge
+except Exception:  # pragma: no cover
+    search_knowledge = None
+    should_recall_knowledge = lambda _text: False
+try:
     from .context_budget import ContextBudget
 except ImportError:  # pragma: no cover
     from context_budget import ContextBudget  # type: ignore
@@ -663,6 +668,22 @@ class ContextMixin:
         except Exception:
             pass
         _, memory_text = await self._recall(uid, event.message_str or "", event)
+        # 通用知识只在私聊且问题确实像知识查询时检索；不把整库塞进常驻提示词。
+        knowledge_text = ""
+        try:
+            _knowledge_query = event.message_str or ""
+            if (
+                not is_group
+                and search_knowledge is not None
+                and should_recall_knowledge(_knowledge_query)
+            ):
+                _knowledge_result = await asyncio.to_thread(
+                    search_knowledge, _knowledge_query, self, limit=3, budget_chars=520
+                )
+                if _knowledge_result.get("ok"):
+                    knowledge_text = str(_knowledge_result.get("text") or "").strip()
+        except Exception as _knowledge_exc:
+            logger.debug("[amo] 共享知识检索失败: %s" % _knowledge_exc)
         self_name, self_uid, self_qq_nick, self_display = await self._self_identity(event)
         # 2026-12-03：身份变化只在她刚改过名 / 这句话提到旧名字时注入 1~2 行，
         # 不做每轮常驻的身份历史提示词。
@@ -1050,6 +1071,8 @@ class ContextMixin:
             parts.append(_state_text)
         if memory_text:
             parts.append("【关于对方的记忆】\n" + memory_text)
+        if knowledge_text:
+            parts.append("【可复用知识】\n" + knowledge_text)
         if cross_text:
             parts.append(cross_text)
         if time_text:
