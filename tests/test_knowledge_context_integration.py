@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import sys
 import unittest
@@ -43,3 +44,21 @@ class KnowledgeQueryGateTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
+
+
+
+    def test_context_calls_local_bridge_off_event_loop_and_injects_separate_layer(self):
+        import inspect
+        source = inspect.getsource(ContextMixin)
+        self.assertIn("retrieve_knowledge", source)
+        self.assertIn("asyncio.to_thread", source)
+        self.assertIn('parts.append("【知识资料】', source)
+        self.assertIn('"knowledge"', source)
+
+    def test_local_retrieval_configuration_defaults_on_with_small_budget(self):
+        schema_path = os.path.join(ROOT, "_conf_schema.json")
+        with open(schema_path, "r", encoding="utf-8") as handle:
+            schema = json.load(handle)
+        self.assertTrue(schema["enable_knowledge_recall"]["default"])
+        self.assertEqual(schema["knowledge_recall_limit"]["default"], 3)
+        self.assertEqual(schema["knowledge_recall_budget_chars"]["default"], 1200)
