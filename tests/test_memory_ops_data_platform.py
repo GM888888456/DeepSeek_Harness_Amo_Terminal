@@ -72,6 +72,7 @@ def test_relationship_memories_are_visible_only_to_configured_spouse_uid():
         with patch("amo_core.knowledge.AmoDataGateway.from_env", return_value=gateway):
             asyncio.run(host._data_platform_recall("spouse-uid", "婚礼是什么时候？", 4, PrivateEvent()))
     assert gateway.calls[0][1]["visibility"] == ["PRIVATE", "RELATIONSHIP", "PUBLIC"]
+    assert gateway.calls[0][1]["scope_entity_id"] == "spouse-uid"
 
 
 def test_shared_recall_fails_closed_without_a_message_event():
