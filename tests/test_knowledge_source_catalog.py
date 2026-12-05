@@ -23,6 +23,7 @@ class SourceCatalogTest(unittest.TestCase):
             "高中物理教科书": "cn_curriculum",
             "日本学校课程": "jp_curriculum",
             "牛肉食品安全保存": "life_safety",
+            "生活小常识": "everyday_life",
             "Python数据库": "computing",
         }
         for query, route_id in expected.items():
