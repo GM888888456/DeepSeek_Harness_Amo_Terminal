@@ -200,15 +200,17 @@ class MemoryOpsMixin:
             gateway = AmoDataGateway.from_env(logger=logger, timeout=1.2)
             if not gateway.enabled:
                 return []
-            scope = "private"
-            group_id = ""
-            if event is not None:
-                try:
-                    if not event.is_private_chat():
-                        scope = "group"
-                        group_id = str(event.get_group_id() or "")
-                except Exception:
-                    pass
+            # Fail closed: without a trustworthy message event, do not assume a private scope.
+            if event is None:
+                return []
+            try:
+                is_private = bool(event.is_private_chat())
+                scope = "private" if is_private else "group"
+                group_id = "" if is_private else str(event.get_group_id() or "")
+            except Exception:
+                return []
+            if scope == "group" and not group_id:
+                return []
             visibility = ["GROUP", "PUBLIC"] if scope == "group" else ["PRIVATE", "PUBLIC"]
             relationship_uid = str(os.environ.get("AMO_DATA_RELATIONSHIP_UID") or "").strip()
             if scope == "private" and relationship_uid and str(uid or "") == relationship_uid:
