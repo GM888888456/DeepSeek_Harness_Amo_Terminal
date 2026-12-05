@@ -218,6 +218,12 @@ class KnowledgeBridge:
         if len(content) < 8:
             self.counters["remote_skipped"] += 1
             return
+        relationship_uid = str(os.environ.get("AMO_DATA_RELATIONSHIP_UID") or "").strip()
+        if scope_type == "private" and (
+            not relationship_uid or str(scope_id) != relationship_uid
+        ):
+            self.counters["remote_skipped"] += 1
+            return
         try:
             from .knowledge import AmoDataGateway
             gateway = AmoDataGateway.from_env(logger=self.logger, timeout=2.0)
