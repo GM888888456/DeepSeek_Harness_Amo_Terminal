@@ -211,7 +211,7 @@ class MemoryOpsMixin:
                 return []
             if scope == "group" and not group_id:
                 return []
-            visibility = ["GROUP", "PUBLIC"] if scope == "group" else ["PRIVATE", "PUBLIC"]
+            visibility = ["GROUP", "PUBLIC"] if scope == "group" else ["PUBLIC"]
             relationship_uid = str(os.environ.get("AMO_DATA_RELATIONSHIP_UID") or "").strip()
             if scope == "private" and relationship_uid and str(uid or "") == relationship_uid:
                 visibility = ["PRIVATE", "RELATIONSHIP", "PUBLIC"]
