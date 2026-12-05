@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import sys
@@ -142,6 +143,25 @@ class PackageTest(unittest.TestCase):
 
         tiny = package(items, budget_chars=20)
         self.assertEqual(tiny, "")       # 放不下就不给空壳
+
+    def test_local_document_package_includes_source_and_page_locator(self):
+        item = {
+            "id": "doc-1",
+            "content": "重庆位于中国西南部，长江和嘉陵江在主城区交汇。",
+            "category": "world",
+            "status": "unverified",
+            "verification_level": "single_source",
+            "metadata": json.dumps({
+                "local_document": True,
+                "file_name": "中国地理教材.pdf",
+                "page": 12,
+            }, ensure_ascii=False),
+        }
+        text = package([item], budget_chars=1200)
+        self.assertIn("中国地理教材.pdf", text)
+        self.assertIn("第12页", text)
+        self.assertIn("unverified", text)
+        self.assertIn("尚未核实", text)
 
     def test_jailbreak_lines_are_filtered(self):
         clean = sanitize_for_injection("正常一行\n" + JAIL + "\n另一行")
