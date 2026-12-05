@@ -17,10 +17,13 @@ from typing import Any
 from uuid import UUID
 
 
-_ALLOWED_PRECISION = {"YEAR", "TERM", "MONTH", "DAY", "DATETIME", "RANGE"}
+_ALLOWED_PRECISION = {"YEAR", "TERM", "MONTH", "DAY", "DATETIME", "RANGE", "UNKNOWN"}
 _ALLOWED_CLARITY = {"VAGUE", "PARTIAL", "CLEAR", "PRECISE", "UNKNOWN"}
 _ALLOWED_VERIFICATION = {"PROPOSED", "UNCONFIRMED", "OBSERVED", "INFERRED"}
 _ALLOWED_VISIBILITY = {"PRIVATE", "RELATIONSHIP", "GROUP", "PUBLIC"}
+_ALLOWED_LIFE_STAGE = {"PRE_PRIMARY", "PRIMARY", "MIDDLE", "HIGH", "UNIVERSITY", "EARLY_ADULT", "POST_25", "UNKNOWN"}
+_ALLOWED_LIFE_TRACK = {"FAMILY_HOME", "EDUCATION", "FRIENDS_SOCIAL", "INTERESTS_SKILLS", "WORK_INDEPENDENCE", "RELATIONSHIPS", "DAILY_LIFE", "HEALTH_DEVELOPMENT", "MAJOR_TURNING_POINTS"}
+_ALLOWED_EVENT_CATEGORY = {"IDENTITY", "EDUCATION_TRANSITION", "ACADEMIC_EXPERIENCE", "FRIENDSHIP", "FAMILY", "INTEREST", "SKILL", "WORK", "RELATIONSHIP", "HEALTH", "MILESTONE", "DAILY_LIFE", "OTHER"}
 
 
 class AmoDataGateway:
@@ -53,9 +56,9 @@ class AmoDataGateway:
             self.config_error = "AMO_DATA_OWNER_ENTITY_ID must be a UUID"
 
     @classmethod
-    def from_env(cls, *, logger=None, client_factory=None):
+    def from_env(cls, *, logger=None, client_factory=None, timeout=None):
         try:
-            timeout = float(os.environ.get("AMO_DATA_TIMEOUT", "8"))
+            timeout = float(timeout if timeout is not None else os.environ.get("AMO_DATA_TIMEOUT", "8"))
         except (TypeError, ValueError):
             timeout = 8.0
         return cls(
@@ -94,6 +97,30 @@ class AmoDataGateway:
         if value.tzinfo is None or value.utcoffset() is None:
             return None
         return value.isoformat()
+
+    @staticmethod
+    def _resolve_group_entity_id(value: str) -> str:
+        raw = str(value or "").strip()
+        try:
+            return str(UUID(raw))
+        except (TypeError, ValueError, AttributeError):
+            pass
+        mapping_raw = str(os.environ.get("AMO_DATA_GROUP_ENTITY_MAP") or "").strip()
+        if mapping_raw:
+            try:
+                mapping = json.loads(mapping_raw)
+            except (TypeError, ValueError):
+                mapping = {}
+            if isinstance(mapping, dict):
+                mapped = mapping.get(raw)
+                try:
+                    return str(UUID(str(mapped)))
+                except (TypeError, ValueError, AttributeError):
+                    pass
+        raise ValueError(
+            "group memory requires a registered group entity UUID; "
+            "map the chat group ID in AMO_DATA_GROUP_ENTITY_MAP"
+        )
 
     @staticmethod
     def _metadata(row):
@@ -142,10 +169,7 @@ class AmoDataGateway:
             raise ValueError("unsupported memory scope: %s" % effective_scope)
         participants = [self.owner_entity_id]
         if effective_scope == "group":
-            try:
-                group_entity_id = str(UUID(str(scope_entity_id)))
-            except (TypeError, ValueError, AttributeError):
-                raise ValueError("group memory requires a registered group entity UUID")
+            group_entity_id = self._resolve_group_entity_id(scope_entity_id)
             if group_entity_id == self.owner_entity_id:
                 raise ValueError("group entity must differ from owner entity")
             participants.append(group_entity_id)
@@ -155,14 +179,16 @@ class AmoDataGateway:
         precision = str(meta.get("event_precision") or "").upper()
         if precision not in _ALLOWED_PRECISION:
             precision = "RANGE" if event_start and event_end else (
-                "DATETIME" if event_start else "TERM"
+                "DATETIME" if event_start else "UNKNOWN"
             )
+        if event_start and precision == "UNKNOWN":
+            precision = "DATETIME"
         if not event_start:
             event_end = None
-            if precision in ("DATETIME", "RANGE"):
-                precision = "TERM"
+            if precision in {"DAY", "DATETIME", "RANGE"}:
+                precision = "UNKNOWN"
         elif event_end and datetime.fromisoformat(event_end) < datetime.fromisoformat(event_start):
-            event_start, event_end, precision = None, None, "TERM"
+            event_start, event_end, precision = None, None, "UNKNOWN"
 
         try:
             importance = max(0, min(100, int(meta.get("importance", 50))))
@@ -178,6 +204,25 @@ class AmoDataGateway:
         clarity = str(meta.get("clarity") or "UNKNOWN").upper()
         if clarity not in _ALLOWED_CLARITY:
             clarity = "UNKNOWN"
+        life_stage = str(meta.get("life_stage") or "UNKNOWN").upper()
+        if life_stage not in _ALLOWED_LIFE_STAGE:
+            life_stage = "UNKNOWN"
+        life_track = str(meta.get("life_track") or "MAJOR_TURNING_POINTS").upper()
+        if life_track not in _ALLOWED_LIFE_TRACK:
+            life_track = "MAJOR_TURNING_POINTS"
+        event_category = str(meta.get("event_category") or "OTHER").upper()
+        if event_category not in _ALLOWED_EVENT_CATEGORY:
+            event_category = "OTHER"
+        def _age_month(key):
+            try:
+                value = meta.get(key)
+                return None if value is None else max(0, min(1200, int(value)))
+            except (TypeError, ValueError):
+                return None
+        age_start_month = _age_month("age_start_month")
+        age_end_month = _age_month("age_end_month")
+        if age_start_month is not None and age_end_month is not None and age_end_month < age_start_month:
+            age_start_month, age_end_month = None, None
         emotional_context = meta.get("emotional_context")
         if not isinstance(emotional_context, dict):
             emotional_context = {}
@@ -210,6 +255,11 @@ class AmoDataGateway:
             "confidence": confidence,
             "source_ref": stable_ref,
             "idempotency_key": idempotency_key,
+            "life_stage": life_stage,
+            "life_track": life_track,
+            "event_category": event_category,
+            "age_start_month": age_start_month,
+            "age_end_month": age_end_month,
         }
 
     async def health(self) -> dict[str, Any]:
@@ -235,10 +285,7 @@ class AmoDataGateway:
         ids = []
         extra_ids = entity_ids if isinstance(entity_ids, (list, tuple, set)) else []
         if scope == "group":
-            try:
-                anchor_id = str(UUID(str(scope_entity_id)))
-            except (TypeError, ValueError, AttributeError):
-                raise ValueError("group retrieval requires a registered group entity UUID")
+            anchor_id = self._resolve_group_entity_id(scope_entity_id)
             anchors = [anchor_id, *extra_ids]
             default_visibility = ["GROUP", "PUBLIC"]
         else:
