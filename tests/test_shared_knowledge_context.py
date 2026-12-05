@@ -64,3 +64,13 @@ def test_knowledge_bridge_no_longer_opens_local_sqlite():
     assert "KnowledgeService" not in source
     assert "sqlite3" not in source
     assert "amo_data_client.compat" in source
+
+
+def test_context_injects_knowledge_only_for_private_relevant_queries():
+    from pathlib import Path
+
+    source = (Path(__file__).parents[1] / "amo_core" / "context.py").read_text(encoding="utf-8")
+    assert "event.is_private_chat()" in source
+    assert "should_recall_knowledge(_knowledge_query)" in source
+    assert "【可复用知识】" in source
+    assert "asyncio.to_thread(" in source
