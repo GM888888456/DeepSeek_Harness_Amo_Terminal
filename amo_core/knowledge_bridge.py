@@ -257,6 +257,11 @@ def get_bridge(plugin=None, **kwargs) -> KnowledgeBridge:
             _BRIDGE = KnowledgeBridge(plugin, **kwargs)
         elif plugin is not None and _BRIDGE.plugin is None:
             _BRIDGE.plugin = plugin
+            if _get_shared_link is not None:
+                try:
+                    _BRIDGE.link = _get_shared_link(plugin, module="knowledge", logger=_BRIDGE.logger)
+                except Exception:
+                    _BRIDGE.link = None
         return _BRIDGE
 
 
