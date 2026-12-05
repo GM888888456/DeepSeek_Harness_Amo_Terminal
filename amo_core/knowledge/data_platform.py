@@ -304,7 +304,7 @@ class AmoDataGateway:
             default_visibility = ["GROUP", "PUBLIC"]
         else:
             anchors = [self.owner_entity_id, *extra_ids]
-            default_visibility = ["PRIVATE", "PUBLIC"]
+            default_visibility = ["PUBLIC"]
         for value in anchors:
             try:
                 normalized = str(UUID(str(value)))
