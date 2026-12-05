@@ -290,7 +290,7 @@ class KnowledgeBridge:
                 entry,
                 scope_type=scope_type,
                 source_ref="terminal:committed-memory:" + stable,
-                scope_entity_id=scope_id if scope_type == "group" else "",
+                scope_entity_id=scope_id,
             ))
             if result and result.get("id"):
                 self.counters["remote_added"] += 1
