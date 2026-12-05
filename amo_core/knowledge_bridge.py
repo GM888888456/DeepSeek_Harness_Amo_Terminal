@@ -276,6 +276,16 @@ class KnowledgeBridge:
                 "event_category": category_map.get(kind, "OTHER"),
                 "visibility": visibility,
             }
+            supplied_metadata = item.get("metadata")
+            if isinstance(supplied_metadata, dict):
+                for key in (
+                    "domain", "memory_type", "event_precision", "event_start", "event_end",
+                    "life_stage", "life_track", "event_category",
+                    "age_start_month", "age_end_month", "importance", "clarity",
+                    "emotional_context",
+                ):
+                    if key in supplied_metadata:
+                        metadata[key] = supplied_metadata[key]
             entry = {
                 "id": stable,
                 "content": content[:30000],
