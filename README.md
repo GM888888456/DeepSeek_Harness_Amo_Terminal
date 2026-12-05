@@ -2074,3 +2074,8 @@ data/config/Astrbot_Amo_forever_config.json
 感谢以下同学提交的 PR：
 
 - **CAIHONHUPUP**：#27 礼物命令与逛街提示、#28 面板删除档案、#29 / #30 方言开关与普通话选项
+
+
+## AKC 本地知识中心
+
+Terminal 的知识检索直接使用本机 SQLite/FTS5，不在每轮聊天中请求云端搜索或 Embedding API，也不额外调用 LLM。教材、历史地理资料和生活常识可通过离线导入器写入同一知识库，检索结果按私聊/群聊作用域隔离，并有独立上下文预算。详见 [本地知识检索与资料导入](docs/LOCAL_KNOWLEDGE_RUNTIME.md)。
