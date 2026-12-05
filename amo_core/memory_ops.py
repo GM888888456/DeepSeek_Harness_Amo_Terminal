@@ -218,7 +218,9 @@ class MemoryOpsMixin:
             remote = await asyncio.wait_for(
                 gateway.retrieve_context(
                     str(text or ""), domains=self._data_platform_domains(text),
-                    scope_type=scope, scope_entity_id=group_id, visibility=visibility,
+                    scope_type=scope,
+                    scope_entity_id=group_id if scope == "group" else str(uid or ""),
+                    visibility=visibility,
                     limit=max(1, min(12, to_int(limit, 6))),
                     include_proposed=False,
                 ),
