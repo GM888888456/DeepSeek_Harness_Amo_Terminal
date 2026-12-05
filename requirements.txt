@@ -1,0 +1,2 @@
+# Optional local PDF text extraction for AKC; all parsing runs on the host.
+pypdf>=5,<7
