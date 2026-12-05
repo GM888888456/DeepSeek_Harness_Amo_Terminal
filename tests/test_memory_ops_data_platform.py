@@ -34,6 +34,23 @@ class RemoteGateway:
         }
 
 
+def test_committed_memory_hook_forwards_structured_metadata_to_bridge():
+    host = MemoryOpsMixin()
+    metadata = {
+        "life_stage": "POST_25",
+        "life_track": "DAILY_LIFE",
+        "event_precision": "DAY",
+        "event_start": "2026-12-05T00:00:00+08:00",
+    }
+    with patch("amo_core.knowledge_bridge.observe_memory") as observe:
+        host._knowledge_observe(
+            "spouse-uid", "25岁以后的一件有日期的生活事件。",
+            "fact", "private", metadata=metadata,
+        )
+    payload = observe.call_args.args[1]
+    assert payload["metadata"] == metadata
+
+
 def test_shared_recall_is_topic_routed_and_private_scoped():
     gateway = RemoteGateway()
     host = MemoryOpsMixin()
