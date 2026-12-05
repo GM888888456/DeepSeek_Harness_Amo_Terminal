@@ -190,15 +190,15 @@
   },
   "enable_knowledge_learn": {
     "type": "bool",
-    "description": "把聊天里值得长期保留的知识写进知识库（AKC）",
+    "description": "把聊天里值得长期保留的可复用知识写入共享 PostgreSQL 知识库",
     "default": true,
-    "hint": "只收可复用的知识（技术/科学/历史/文化/技能等）；人物事实（他的生日、工作、住址、心情、宠物）一律不写入，仍留在记忆里。写入是旁路线程，失败不影响聊天；数据在 plugin_data/Astrbot_Amo_knowledge/knowledge.db。"
+    "hint": "只收可复用知识；人物事实仍走长期记忆链路。通过 AMO_DATA_API_URL、AMO_DATA_API_TOKEN、AMO_DATA_OWNER_ENTITY_ID 接入共享 PostgreSQL；写入在旁路线程执行，失败不影响聊天。群聊知识在群实体映射完成前默认不写入。"
   },
   "enable_knowledge_module": {
     "type": "bool",
-    "description": "允许五个模块把结论写进知识库（只写自己的模块作用域）",
+    "description": "允许 Terminal/Finance/Relationship/Medical/Market 模块把结论写入共享知识库",
     "default": true,
-    "hint": "终端/金融/医疗/市场/图片这类模块调用 add 时只能写 scope=module/<模块名>，不能写全局、不能读别人的作用域；幂等键 + 内容哈希双去重。关掉后模块的知识写入直接返回 disabled。"
+    "hint": "每个模块只写自己的 module.<模块名> 域，不能读取其他模块域；幂等键 + 内容哈希双去重。关掉后模块知识写入直接返回 disabled。"
   },
   "familiar_msg_count": {
     "type": "int",

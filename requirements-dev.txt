@@ -1,2 +1,5 @@
 pytest>=7
 pyflakes>=3.0
+
+# AstrBot runtime API used by the plugin modules and unit tests
+astrbot>=4.30.3,<4.31
