@@ -55,6 +55,7 @@ class KnowledgeBridge:
         self._queue = queue.Queue(maxsize=QUEUE_LIMIT)
         self._thread = None
         self._lock = threading.Lock()
+        self._runtime_lock = threading.RLock()
         self._manager = None
         self._service = None
         self._engine = None
@@ -240,6 +241,10 @@ class KnowledgeBridge:
         return "private", uid, "private_chat"
 
     def _runtime(self) -> tuple:
+        with self._runtime_lock:
+            return self._runtime_locked()
+
+    def _runtime_locked(self) -> tuple:
         if self._engine is not None:
             return self._engine, self._scheduler
         if self._broken:
