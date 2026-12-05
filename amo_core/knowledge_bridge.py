@@ -157,6 +157,16 @@ class KnowledgeBridge:
             statuses=["active", "unverified"],
         )
         result["retrieval_backend"] = "LOCAL_SQLITE_FTS5_TRIGRAM"
+        if not result.get("items"):
+            # 没有本地证据时只返回离线来源目录；不发起 HTTP 请求，不伪装成已查证。
+            try:
+                from .knowledge.source_catalog import find_source_routes, render_source_routes
+                routes = find_source_routes(query, limit=3)
+                result["acquisition_routes"] = routes
+                result["text"] = render_source_routes(query, limit=3)
+                result["chars"] = len(result["text"])
+            except Exception:
+                result["acquisition_routes"] = []
         result["llm_calls"] = 0
         result["remote_calls"] = 0
         return result
