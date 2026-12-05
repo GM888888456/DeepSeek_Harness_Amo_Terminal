@@ -113,7 +113,9 @@ class KnowledgeBridge:
         waited = 0.0
         step = 0.02
         while waited <= deadline:
-            if self._queue.empty() and self._inflight == 0:
+            with self._queue.mutex:
+                pending = self._queue.unfinished_tasks
+            if pending == 0 and self._inflight == 0:
                 return True
             threading.Event().wait(step)
             waited += step
@@ -169,6 +171,11 @@ class KnowledgeBridge:
                 self._warn_once("handle", "共享知识处理失败：%s" % exc)
             finally:
                 self._inflight -= len(batch)
+                for _ in batch:
+                    try:
+                        self._queue.task_done()
+                    except ValueError:
+                        pass
 
     def _handle(self, batch) -> None:
         if self.link is None:
