@@ -196,8 +196,9 @@ class KnowledgeBridge:
                     scheduler.enqueue(payload, error=str(result.get("reason") or ""))
                 except Exception:
                     pass
-            if key not in {"failed", "skipped"}:
-                self._push_committed_memory(item, scope_type, scope_id)
+            # The upstream memory write already succeeded. AKC's local learning
+            # filter is independent and must not veto the canonical shared-store mirror.
+            self._push_committed_memory(item, scope_type, scope_id)
         try:
             scheduler.run(limit=min(3, self.batch))
         except Exception as exc:
