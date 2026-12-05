@@ -74,3 +74,14 @@ def test_context_injects_knowledge_only_for_private_relevant_queries():
     assert "should_recall_knowledge(_knowledge_query)" in source
     assert "【可复用知识】" in source
     assert "asyncio.to_thread(" in source
+
+
+def test_bridge_search_uses_shared_knowledge_link():
+    link = FakeSharedLink()
+    bridge = KnowledgeBridge(enabled=True, link=link)
+    result = bridge.search("SQLite WAL 是什么？", limit=2, budget_chars=240)
+    assert result["ok"] is True
+    assert result["text"] == "SQLite WAL 的简要说明"
+    assert link.searches[0][0] == "SQLite WAL 是什么？"
+    assert link.searches[0][1]["limit"] == 2
+    bridge.close()
