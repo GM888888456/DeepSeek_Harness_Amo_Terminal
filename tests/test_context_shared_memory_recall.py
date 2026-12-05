@@ -15,7 +15,7 @@ class FakeHub:
         self.allowed = allowed
         self.rows = rows or []
 
-    async def should_recall(self, text, private):
+    def should_recall(self, text, private):
         return self.allowed
 
     async def recall(self, uid, text, limit, scope, group_id, event=None):
