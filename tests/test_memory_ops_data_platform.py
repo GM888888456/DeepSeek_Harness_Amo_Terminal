@@ -43,7 +43,7 @@ def test_shared_recall_is_topic_routed_and_private_scoped():
     assert items[0]["source"] == "amo_data_platform"
     assert items[0]["life_track"] == "RELATIONSHIPS"
     assert gateway.calls[0][1]["scope_type"] == "private"
-    assert gateway.calls[0][1]["visibility"] == ["PRIVATE", "PUBLIC"]
+    assert gateway.calls[0][1]["visibility"] == ["PUBLIC"]
     assert "life_history.relationships" in gateway.calls[0][1]["domains"]
 
 
