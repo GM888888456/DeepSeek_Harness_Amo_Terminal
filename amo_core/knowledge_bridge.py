@@ -18,6 +18,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import hashlib
 import logging
 import os
 import queue
@@ -63,7 +65,8 @@ class KnowledgeBridge:
         self._inflight = 0
         self.counters = {"queued": 0, "dropped": 0, "processed": 0, "added": 0,
                          "attached": 0, "similar": 0, "conflict": 0, "skipped": 0,
-                         "failed": 0}
+                         "failed": 0, "remote_added": 0, "remote_failed": 0,
+                         "remote_skipped": 0}
 
     # ── 开关 ──────────────────────────────────────────────────────
     def enabled(self) -> bool:
@@ -189,10 +192,101 @@ class KnowledgeBridge:
                     scheduler.enqueue(payload, error=str(result.get("reason") or ""))
                 except Exception:
                     pass
+            if key not in {"failed", "skipped"}:
+                self._push_committed_memory(item, scope_type, scope_id)
         try:
             scheduler.run(limit=min(3, self.batch))
         except Exception as exc:
             self._warn_once("scheduler", "重试队列执行失败：%s" % exc)
+
+    def _push_committed_memory(self, item, scope_type: str, scope_id: str) -> None:
+        """Push only already-committed memories to the shared PostgreSQL store.
+
+        Raw chat-message observations are intentionally excluded. The local queue/thread
+        isolates network latency from the live reply path; failure never rolls back local memory.
+        """
+        kind = str(item.get("kind") or "fact").strip().lower()
+        if str(item.get("screener") or "") == "chat_message" or kind in {
+            "message", "chat_message", "dialogue", "conversation",
+        }:
+            self.counters["remote_skipped"] += 1
+            return
+        content = str(item.get("content") or "").strip()
+        if len(content) < 8:
+            self.counters["remote_skipped"] += 1
+            return
+        try:
+            from .knowledge import AmoDataGateway
+            gateway = AmoDataGateway.from_env(logger=self.logger, timeout=2.0)
+            if not gateway.enabled:
+                self.counters["remote_skipped"] += 1
+                return
+            stable = hashlib.sha256(
+                (str(scope_type) + ":" + str(scope_id) + ":" + content).encode("utf-8")
+            ).hexdigest()
+            domain_map = {
+                "family": "life_history.family",
+                "education": "life_history.education",
+                "relationship": "life_history.relationships",
+                "wedding": "life_history.wedding",
+                "skill": "life_history.skills",
+                "career": "life_history.career",
+                "product": "life_history.product",
+                "persona": "persona",
+            }
+            track_map = {
+                "family": "FAMILY_HOME",
+                "education": "EDUCATION",
+                "relationship": "RELATIONSHIPS",
+                "wedding": "RELATIONSHIPS",
+                "skill": "INTERESTS_SKILLS",
+                "career": "WORK_INDEPENDENCE",
+                "product": "WORK_INDEPENDENCE",
+            }
+            category_map = {
+                "family": "FAMILY",
+                "education": "ACADEMIC_EXPERIENCE",
+                "relationship": "RELATIONSHIP",
+                "wedding": "RELATIONSHIP",
+                "skill": "SKILL",
+                "career": "WORK",
+                "product": "WORK",
+            }
+            metadata = {
+                "domain": domain_map.get(kind, "life_history"),
+                "memory_type": kind[:60],
+                "event_precision": "UNKNOWN",
+                "life_stage": "UNKNOWN",
+                "life_track": track_map.get(kind, "MAJOR_TURNING_POINTS"),
+                "event_category": category_map.get(kind, "OTHER"),
+            }
+            entry = {
+                "id": stable,
+                "content": content[:30000],
+                "category": kind,
+                "title": str(item.get("title") or kind)[:300],
+                "summary": content[:500],
+                "status": "active",
+                "verification_level": "UNCONFIRMED",
+                "metadata": metadata,
+            }
+            result = asyncio.run(gateway.create_memory(
+                entry,
+                scope_type=scope_type,
+                source_ref="terminal:committed-memory:" + stable,
+                scope_entity_id=scope_id if scope_type == "group" else "",
+            ))
+            if result and result.get("id"):
+                self.counters["remote_added"] += 1
+            else:
+                self.counters["remote_failed"] += 1
+        except ValueError as exc:
+            # An unmapped QQ group is not sent as a fake UUID or leaked to private scope.
+            self.counters["remote_skipped"] += 1
+            self._warn_once("remote-scope", "共享记忆未写入（群实体未映射或参数无效）：%s" % exc)
+        except Exception as exc:
+            self.counters["remote_failed"] += 1
+            self._warn_once("remote-write", "共享长期记忆写入失败（本地记忆不受影响）：%s" % exc)
 
     def _scope_of(self, item) -> tuple:
         raw_scope = str(item.get("scope") or "private").lower()
