@@ -16,6 +16,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 
 from .database import now_ms
@@ -63,30 +64,53 @@ def sanitize_for_injection(text: str) -> str:
 
 
 def package(items, *, budget_chars: int = 600, tag: str = "知识") -> str:
-    """把检索结果包成一段有边界、有预算的文本。"""
+    """把本地命中包装成有来源线索、有安全边界、有字符预算的资料块。"""
     if not items:
         return ""
     lines = [_HEADER]
     used = len(_HEADER) + len(_FOOTER)
     added = 0
     for index, item in enumerate(items, 1):
-        summary = sanitize_for_injection(item.get("summary") or item.get("content") or "")
-        summary = re.sub(r"\s+", " ", summary).strip()
-        if len(summary) > 160:
-            summary = summary[:158] + "…"
+        metadata = item.get("metadata") or {}
+        if isinstance(metadata, str):
+            try:
+                metadata = json.loads(metadata)
+            except (TypeError, ValueError):
+                metadata = {}
+        is_document = bool(metadata.get("local_document"))
+        if is_document:
+            file_name = sanitize_for_injection(metadata.get("file_name") or item.get("title") or "本地文档")
+            page = metadata.get("page")
+            section = sanitize_for_injection(metadata.get("section_title") or "")
+            locator = ("第%s页" % page) if page else (section or "正文")
+            source_label = "%s · %s" % (file_name[:80], locator[:60])
+            body = item.get("content") or item.get("summary") or ""
+        else:
+            source_label = sanitize_for_injection(item.get("title") or "")
+            body = item.get("summary") or item.get("content") or ""
+        body = sanitize_for_injection(body)
+        body = re.sub(r"\s+", " ", body).strip()
+        if len(body) > 280:
+            body = body[:278] + "…"
         verify = str(item.get("verification_level") or "none")
-        line = "- [%s%d][%s/%s] %s\n" % (tag, index, item.get("category") or "general",
-                                          verify, summary)
+        label = "[%s%d][%s/%s]" % (
+            tag, index, item.get("category") or "general", verify
+        )
+        line = "- %s %s%s\n" % (
+            label,
+            (source_label + "：") if source_label else "",
+            body,
+        )
         if used + len(line) > int(budget_chars):
             break
         lines.append(line)
         used += len(line)
         added += 1
     if not added:
-        # 预算连一条都放不下时宁可不给，别只返回一句「下面是资料」的空壳
         return ""
     lines.append(_FOOTER)
     return "".join(lines)
+
 
 
 class Retriever:
