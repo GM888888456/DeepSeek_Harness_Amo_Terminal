@@ -8,7 +8,11 @@ on:
       - "amo_core/context.py"
       - "amo_core/context_budget.py"
       - "_conf_schema.json"
-      - "tests/test_knowledge*.py"
+      - "tests/test_knowledge_document_import.py"
+      - "tests/test_knowledge_local_retrieval.py"
+      - "tests/test_knowledge_source_catalog.py"
+      - "tests/test_knowledge_retrieval.py"
+      - "tests/test_knowledge_context_integration.py"
       - "tests/test_context_budget.py"
       - "requirements.txt"
 
@@ -22,7 +26,19 @@ jobs:
           python-version: "3.11"
       - name: Install local parser dependencies
         run: python -m pip install --upgrade pip && pip install -r requirements.txt
-      - name: Run AKC knowledge tests
-        run: python -m unittest discover -s tests -p "test_knowledge*.py" -v
-      - name: Run context budget tests
-        run: python -m unittest discover -s tests -p "test_context_budget.py" -v
+      - name: Run local AKC and context tests
+        shell: bash
+        run: |
+          set -e
+          for test_file in \
+            test_knowledge_document_import.py \
+            test_knowledge_local_retrieval.py \
+            test_knowledge_source_catalog.py \
+            test_knowledge_retrieval.py \
+            test_knowledge_context_integration.py \
+            test_knowledge_service.py \
+            test_knowledge_stress.py \
+            test_context_budget.py
+          do
+            python -m unittest discover -s tests -p "$test_file" -v
+          done
