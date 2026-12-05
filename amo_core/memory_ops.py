@@ -193,7 +193,7 @@ class MemoryOpsMixin:
                 domains.extend(targets)
         return list(dict.fromkeys(domains))[:12]
 
-    async def _data_platform_recall(self, text, limit=6, event=None):
+    async def _data_platform_recall(self, uid, text, limit=6, event=None):
         """共享 PostgreSQL 长期记忆：本地记忆优先，远端只补充有来源的相关记录。"""
         try:
             from .knowledge import AmoDataGateway
@@ -209,10 +209,14 @@ class MemoryOpsMixin:
                         group_id = str(event.get_group_id() or "")
                 except Exception:
                     pass
+            visibility = ["GROUP", "PUBLIC"] if scope == "group" else ["PRIVATE", "PUBLIC"]
+            relationship_uid = str(os.environ.get("AMO_DATA_RELATIONSHIP_UID") or "").strip()
+            if scope == "private" and relationship_uid and str(uid or "") == relationship_uid:
+                visibility = ["PRIVATE", "RELATIONSHIP", "PUBLIC"]
             remote = await asyncio.wait_for(
                 gateway.retrieve_context(
                     str(text or ""), domains=self._data_platform_domains(text),
-                    scope_type=scope, scope_entity_id=group_id,
+                    scope_type=scope, scope_entity_id=group_id, visibility=visibility,
                     limit=max(1, min(12, to_int(limit, 6))),
                     include_proposed=False,
                 ),
