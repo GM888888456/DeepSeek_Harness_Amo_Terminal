@@ -236,7 +236,10 @@ def import_file(service, manager, path, *, category="general", topic="", scope_t
             )
             source = {
                 "source_type": KnowledgeSourceType.DOCUMENT.value,
-                "origin_id": str(relative).replace(os.sep, "/"),
+                "origin_id": "%s#section=%d&page=%s&chunk=%d" % (
+                    str(relative).replace(os.sep, "/"), section_index,
+                    section.page or 0, chunk_index,
+                ),
                 "name": source_path.name,
                 "excerpt": chunk[:2000],
                 "authority": "external",
