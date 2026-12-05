@@ -1250,7 +1250,7 @@ class ContextMixin:
 
         if allow_recall:
             try:
-                remote_memories = await self._data_platform_recall(text, limit, event)
+                remote_memories = await self._data_platform_recall(uid, text, limit, event)
                 if remote_memories:
                     memories.extend(remote_memories)
             except Exception as exc:
