@@ -5,6 +5,7 @@ on:
     paths:
       - "amo_core/knowledge/**"
       - "amo_core/knowledge_bridge.py"
+      - "amo_core/knowledge/manager.py"
       - "amo_core/context.py"
       - "amo_core/context_budget.py"
       - "_conf_schema.json"
@@ -37,6 +38,7 @@ jobs:
             test_knowledge_retrieval.py \
             test_knowledge_context_integration.py \
             test_knowledge_service.py \
+            test_knowledge_init.py \
             test_knowledge_stress.py \
             test_context_budget.py
           do
